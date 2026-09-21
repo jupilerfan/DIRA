@@ -1,0 +1,344 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""On-disk run state: dira/runs/<name>/ with labels, cached features, iterations, ledger."""
+
+from __future__ import annotations
+
+import atexit
+import json
+import os
+import shutil
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from functools import wraps
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from dira import casefile, config, memory, read, spatial
+from dira.agents import runner
+from dira.core import Case, part_path, read_json, write_atomic
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+# what a labeler's unit server serves (`agents.unit_server`); the judge sees its panels only
+LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS)
+LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job"]
+LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object"]
+PROGRESS = "progress.json"
+# constants that runs created before them lack
+LEGACY = {"iters_per_epoch": 1, "starts_per_minute": 0, "transport": "acp"}
+_CASES: dict[tuple, Case] = {}
+# drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
+# rasterio's own cleanup (they raise in their finalizers otherwise)
+atexit.register(_CASES.clear)
+
+
+RESUMABLE = ("labelers", "max_iters", "iters_per_epoch", "budget_usd", "brief", "name")
+
+
+def load_case(project: Project) -> Case:
+    """The run's case from the snapshot of case.py and config.toml taken when the run was
+    created, so later edits to the project's files never change what saved labels and
+    features mean."""
+    path = project.root / "case.py"
+    key = (str(project.root), path.stat().st_mtime_ns)
+    if key not in _CASES:
+        _CASES.clear()
+        _CASES[key] = casefile.load_case(project.snapshot, path)
+    return _CASES[key]
+
+
+def timed(fn: Callable[[Project], dict], name: str) -> Callable[[Project], dict]:
+    """A stage that records its wall-clock span in the project's timing.jsonl."""
+
+    @wraps(fn)
+    def wrapper(project: Project) -> dict:
+        t, t0 = project.iteration, time.time()
+        try:
+            return fn(project)
+        finally:
+            project.timing(name, t, t0)
+
+    return wrapper
+
+
+class Project:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.meta = json.loads((self.root / "project.json").read_text())
+        self._features: np.ndarray | None = None
+
+    @classmethod
+    def create(cls, root: Path, cfg: config.Config) -> Project:
+        root = Path(root)
+        if (root / "project.json").exists():
+            raise FileExistsError(f"project exists: {root}")
+        c = casefile.load_case(cfg)
+        k = config.constants_for(cfg, c.unit_m)
+        root.mkdir(parents=True, exist_ok=True)
+        meta = {
+            "name": cfg.name,
+            "project_dir": str(cfg.project_dir.resolve()),
+            "image": str(cfg.image),
+            "out_dir": str(cfg.out_dir.resolve()),
+            "constants": k,
+            "active_cells": [],
+            "iteration": 0,
+            "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "n_units": c.n_units,
+            "n_cells": len(c.cells),
+            "side": int(c.dataset.side),
+            "unit_m": float(c.unit_m),
+            "classes": c.classes,
+        }
+        write_atomic(root / "project.json", json.dumps(meta, indent=1))
+        p = cls(root)
+        p._snapshot(cfg)
+        return p
+
+    def _snapshot(self, cfg: config.Config) -> None:
+        shutil.copyfile(cfg.case_path, self.root / "case.py")
+        self.meta["config"] = json.loads(json.dumps(cfg.data, default=str))
+        self.save()
+
+    @property
+    def snapshot(self) -> config.Config:
+        """The config this run was created with. A run from before snapshots takes the live
+        files once, so its labels stop following them too."""
+        if "config" not in self.meta:
+            self._snapshot(config.load(self.project_dir))
+        return config.Config(self.project_dir, self.meta["config"])
+
+    def drift(self, cfg: config.Config) -> list[str]:
+        """What the live `cfg` and case.py change about this run's case: every project
+        setting but the loop constants, and the case file itself."""
+        saved, live = self.snapshot.project, cfg.project
+        keys = sorted((set(saved) | set(live)) - set(RESUMABLE))
+        out = [k for k in keys if saved.get(k) != live.get(k)]
+        if cfg.case_path.read_bytes() != (self.root / "case.py").read_bytes():
+            out.append("case.py")
+        return out
+
+    @property
+    def project_dir(self) -> Path:
+        return Path(self.meta["project_dir"])
+
+    @property
+    def case(self) -> Case:
+        return load_case(self)
+
+    @property
+    def k(self) -> dict:
+        return LEGACY | self.meta["constants"]
+
+    @property
+    def iteration(self) -> int:
+        return int(self.meta["iteration"])
+
+    def save(self) -> None:
+        write_atomic(self.root / "project.json", json.dumps(self.meta, indent=1))
+
+    def it_dir(self, t: int | None = None) -> Path:
+        d = self.root / "iterations" / f"{self.iteration if t is None else t:03d}"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def iterations(self) -> list[tuple[int, Path]]:
+        dirs = sorted((self.root / "iterations").glob("[0-9]*"))
+        return [(int(d.name), d) for d in dirs]
+
+    def features(self) -> np.ndarray:
+        if self._features is not None:
+            return self._features
+        path = self.root / "features.npy"
+        if path.exists():
+            self._features = np.load(path, mmap_mode="r")
+            return self._features
+        X = self.case.encoder.encode_all()
+        if not isinstance(X, np.memmap):  # an encoder without its own cache: keep one in the run
+            np.save(path, np.asarray(X, dtype=np.float32))
+            X = np.load(path, mmap_mode="r")
+        self._features = X
+        return X
+
+    def labels(self) -> pd.DataFrame:
+        import pandas as pd
+
+        path = self.root / "labels.parquet"
+        if path.exists():
+            df = pd.read_parquet(path)
+            for c, t in zip(LABEL_COLUMNS, LABEL_DTYPES):
+                if c not in df:
+                    df[c] = pd.Series(dtype=t)
+            return df
+        cols = {c: pd.Series(dtype=t) for c, t in zip(LABEL_COLUMNS, LABEL_DTYPES)}
+        return pd.DataFrame(cols)
+
+    def write_labels(self, df: pd.DataFrame) -> None:
+        tmp = part_path(self.root / "labels.parquet")
+        for c in LABEL_COLUMNS:
+            if c not in df:
+                df[c] = None
+        df[LABEL_COLUMNS].reset_index(drop=True).to_parquet(tmp, index=False)
+        os.replace(tmp, self.root / "labels.parquet")
+
+    def active_labels(self) -> pd.DataFrame:
+        df = self.labels()
+        return df[(~df["dropped"]) & (df["label"] >= 0)]
+
+    def ledger(self, entry: dict) -> None:
+        with (self.root / "ledger.jsonl").open("a") as f:
+            f.write(json.dumps({"t": time.time(), "iteration": self.iteration} | entry) + "\n")
+
+    def timing(self, name: str, iteration: int, t0: float, **extra) -> None:
+        t1 = round(time.time(), 3)
+        rec = {"name": name, "iteration": iteration, "t0": round(t0, 3), "t1": t1}
+        with (self.root / "timing.jsonl").open("a") as f:
+            f.write(json.dumps(rec | extra) + "\n")
+
+    def progress(self, **fields: Any) -> dict:
+        """Merge `fields` into progress.json, the file `status` polls; counts the finished
+        iterations (those with a next.json) every time."""
+        cur = self.read_progress()
+        cur |= fields
+        cur["iterations_done"] = len(list((self.root / "iterations").glob("*/next.json")))
+        cur["t"] = round(time.time(), 3)
+        write_atomic(self.root / PROGRESS, json.dumps(cur, indent=1))
+        return cur
+
+    def read_progress(self) -> dict:
+        try:
+            return read_json(self.root / PROGRESS, {})
+        except json.JSONDecodeError:  # a write in flight
+            return {}
+
+    def status(self) -> dict:
+        from dira.stop import history
+
+        return {
+            "name": self.meta["name"],
+            "image": self.meta["image"],
+            "iteration": self.iteration,
+            "classes": self.meta["classes"],
+            "n_units": self.meta["n_units"],
+            "n_cells": self.meta["n_cells"],
+            "active_cells": self.meta["active_cells"],
+            "n_labels": int(len(self.active_labels())),
+            "usd": round(self.spent_usd(), 2),
+            "constants": self.k,
+            "out_dir": self.meta["out_dir"],
+            "history": history(self),
+        }
+
+    def ledger_entries(self) -> list[dict]:
+        return runner.read_jsonl(self.root / "ledger.jsonl")
+
+    def accounted_jobs(self) -> set[str]:
+        """The label jobs the ledger has ingested: their labels and cost are on disk."""
+        return {j for e in self.ledger_entries() for j in e.get("jobs", ())}
+
+    def spent_usd(self) -> float:
+        return sum(e.get("usd") or 0.0 for e in self.ledger_entries())
+
+    def remaining_usd(self) -> float | None:
+        usd_max = self.k.get("usd_max")
+        return None if usd_max is None else max(0.0, float(usd_max) - self.spent_usd())
+
+    def _acp(self) -> bool:
+        """Whether jobs run as sessions of one Copilot `--acp` process, not a process each."""
+        from dira.agents import runners
+
+        k = self.k
+        return k["transport"] == "acp" and runners.get(k["runner"]).acp
+
+    def pool(self):
+        """The run's Copilot session pool (`dira.agents.acp`) when `_acp`, else None."""
+        if not self._acp():
+            return None
+        from dira.agents import acp, runners
+
+        return acp.pool_for(self, runners.get(self.k["runner"]))
+
+    def warm(self) -> None:
+        """Start what the first wave's jobs would otherwise wait for: the pool's process and
+        first sessions, or the HTTP unit server the CLI jobs share, off the wave's critical
+        path."""
+        from dira.agents import runners, unit_http
+
+        pool = self.pool()
+        if pool is not None:
+            pool.warm()
+        elif runners.get(self.k["runner"]).http_unit:
+            unit_http.server_for(self)
+
+    def run(self, job: runner.Job, model: str | None = None) -> runner.Result:
+        from contextlib import nullcontext
+
+        from dira.agents import runners, unit_http
+
+        k = self.k
+        pool = self.pool()
+        bound = nullcontext()  # a CLI job on the shared HTTP server binds its token for its life
+        if pool is None and job.mcp is not None and job.mcp.url is not None:
+            srv = unit_http.server_for(self)  # restarted since the job was built: its new port
+            job.mcp = replace(job.mcp, url=srv.url)
+            token = dict(job.mcp.headers)[unit_http.HEADER]
+            bound = srv.bound(token, Path(job.run_dir).resolve())
+        with bound:
+            return runner.run_job(
+                job,
+                runners.get(k["runner"]),
+                model=model or k["model"],
+                effort=k["effort"],
+                timeout_s=k["timeout_s"],
+                attempt_fn=None if pool is None else pool.attempt,
+            )
+
+    def unit_mcp(self, run_dir: Path, unit: int | None = None) -> runner.McpSpec:
+        args = ["-P", "-m", "dira.agents.unit_server", "--project", str(self.root.resolve())]
+        args += ["--run-dir", str(run_dir.resolve())]
+        if unit is not None:
+            args += ["--unit", str(unit)]
+        return runner.McpSpec(command=sys.executable, args=tuple(args))
+
+    def unit_job_mcp(self, run_dir: Path) -> runner.McpSpec | None:
+        """A labeler's unit server: None when the Copilot session pool attaches it, the run's
+        shared HTTP server (named by a per-job header) when the runner reaches it, else a stdio
+        server launched per job."""
+        from dira.agents import runners, unit_http
+
+        if self._acp():
+            return None  # the pool binds the HTTP server per session
+        if runners.get(self.k["runner"]).http_unit:
+            import uuid
+
+            srv = unit_http.server_for(self)
+            headers = ((unit_http.HEADER, uuid.uuid4().hex),)
+            return runner.McpSpec(url=srv.url, headers=headers)
+        return self.unit_mcp(run_dir)
+
+    def unit_job(
+        self,
+        prompt: str,
+        run_dir: Path,
+        schema: dict,
+        role: str,
+        image: Path | None = None,
+    ) -> runner.Job:
+        """One sub-agent job; the run dir's name is its id in the memory. Labelers get `read`
+        (bound by their claim) and the memory tools; the judge gets its one sheet and no tools."""
+        tools = LABELER_TOOLS if role == "labeler" else ()
+        mcp = self.unit_job_mcp(run_dir) if tools else None
+        job = runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
+        job.starts_per_minute = int(self.k["starts_per_minute"])
+        return job
+
+    def rng(self, salt: int = 0, t: int | None = None) -> np.random.Generator:
+        it = self.iteration if t is None else int(t)
+        return np.random.default_rng([int(self.k["seed"]), it, salt])

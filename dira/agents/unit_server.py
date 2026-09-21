@@ -1,0 +1,119 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Per-job MCP server: `read` over the case's datasets plus the spatial memory tools.
+
+Bound by `--project` (the run dir under dira/runs), `--run-dir` (tool log; its name is the job's
+id in the memory) and optionally `--unit`, which pre-binds `read` (tests, tools). Otherwise
+`read` is bound when the job claims a task, when `claim_task` pins a goal at x and y of a view,
+when `review_mistake` moves it to a lookalike, or at start when an earlier attempt of the same
+job already holds one. The judge has no tools and runs without this server.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import inspect
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from dira import memory, read, spatial
+from dira.agents.runner import MCP_NAME
+from dira.project import LABELER_TOOLS
+
+
+def logged(fn, log_path: Path | None):
+    @functools.wraps(fn)
+    def wrapper(**kwargs):
+        t0 = time.time()
+        ok, n_img = False, 0
+        try:
+            out = fn(**kwargs)
+            ok = True
+            if isinstance(out, list):
+                n_img = sum(1 for x in out if not isinstance(x, str))
+            return out
+        except ToolError:
+            raise
+        except Exception as exc:
+            raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+        finally:
+            if log_path is not None:
+                rec = {"t": round(t0, 3), "tool": fn.__name__, "args": kwargs, "ok": ok}
+                rec |= {"n_images": n_img, "dur_ms": math.ceil((time.time() - t0) * 1000)}
+                with log_path.open("a") as f:
+                    f.write(json.dumps(rec, default=str) + "\n")
+
+    return wrapper
+
+
+def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
+    """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the case's datasets
+    (bound to `unit`, to the task the job already holds, or later by a claim), the memory tools
+    and the explorer's. `project` is shared: the case and its GDAL handles load once per process."""
+    case = project.case
+    log = run_dir / "tools.jsonl" if run_dir else None
+    job = run_dir.name if run_dir else "tool"
+    mem = memory.Memory(project.root)
+    ex = spatial.Explorer(project, case, mem, job)
+    fns: dict = read.tools(case.datasets, unit, ex)
+    bind = fns["read"].bind
+    held = mem.held(job)  # a claim left by the harness or an earlier attempt of this job
+    if unit is None and held is not None and held.unit is not None:
+        bind(int(held.unit))
+    fns |= memory.tools(
+        mem,
+        job,
+        bind,
+        ds=case.dataset,
+        classes=case.classes,
+        labels=lambda: spatial.label_arrays(project),
+        iteration=project.iteration,
+        locate=ex.locate,
+    )
+    fns |= ex.tools(bind)
+    return {name: logged(fns[name], log) for name in LABELER_TOOLS}
+
+
+def make_server(case_name: str, fns: dict) -> MCPServer:
+    """The unit server over `fns`, each tool described by its docstring."""
+    server = MCPServer(
+        MCP_NAME,
+        instructions=f"Imagery and the spatial memory for {case_name}.",
+        log_level="WARNING",
+    )
+    for name, fn in fns.items():
+        doc = inspect.cleandoc(fn.__doc__ or "")
+        server.add_tool(fn, name=name, description=doc, structured_output=False)
+    return server
+
+
+def build_server(project_dir: Path, unit: int | None, run_dir: Path | None) -> MCPServer:
+    from dira.project import Project
+
+    project = Project(project_dir)
+    return make_server(project.case.name, job_tools(project, unit, run_dir))
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--run-dir")
+    ap.add_argument("--unit", type=int)
+    a = ap.parse_args(argv)
+    project_dir = Path(a.project)
+    unit = a.unit
+    run_dir = Path(a.run_dir) if a.run_dir else None
+    print(f"[{MCP_NAME}] stdio server for {run_dir.name if run_dir else 'a tool'}", file=sys.stderr)
+    build_server(project_dir, unit, run_dir).run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

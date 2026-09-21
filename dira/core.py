@@ -1,0 +1,114 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""The contract between the loop and a user's case: `Case` composes the `Dataset`s the agents
+read, the `Encoder` that turns units into features and the `Trainer` that learns the map."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+import numpy as np
+
+from dira.dataset import Dataset
+from dira.oracles import Oracle, UncertaintyOracle
+
+
+class Encoder(Protocol):
+    def encode_all(self) -> np.ndarray:
+        """Features for every unit, shape (n_units, d), float32, NaN allowed."""
+        ...
+
+
+class Model(Protocol):
+    def predict_proba(self, X: np.ndarray) -> np.ndarray: ...
+
+
+class Trainer(Protocol):
+    def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> Model:
+        """y holds contiguous class codes 0..k-1 present in this fit."""
+        ...
+
+
+@dataclass
+class Case:
+    name: str
+    classes: list[str]
+    datasets: list[Dataset]  # what `read` serves; the first is the case's own imagery
+    encoder: Encoder
+    trainer: Trainer
+    colors: list[str] = field(default_factory=list)
+    oracle: Oracle = field(default_factory=UncertaintyOracle)  # picks the batch fill
+
+    @property
+    def dataset(self) -> Dataset:
+        """The case's own imagery: geometry, cell views and the film come from it."""
+        return self.datasets[0]
+
+    @property
+    def unit_cell(self) -> np.ndarray:
+        return self.dataset.unit_cell
+
+    @property
+    def cells(self) -> list[dict]:
+        return self.dataset.cells
+
+    @property
+    def unit_xy(self) -> np.ndarray | None:
+        return self.dataset.unit_xy
+
+    @property
+    def unit_m(self) -> float:
+        return self.dataset.unit_m
+
+    @property
+    def n_units(self) -> int:
+        return self.dataset.n_units
+
+    @property
+    def cell_ids(self) -> list[int]:
+        return [int(c["id"]) for c in self.cells]
+
+    def units_in(self, cells) -> np.ndarray:
+        return self.dataset.units_in(cells)
+
+    def xy(self) -> np.ndarray:
+        if self.unit_xy is None:
+            raise ValueError(f"case {self.name} has no unit_xy")
+        return self.unit_xy
+
+    def site(self, unit: int, map_class=None, unc=None) -> dict:
+        """A task's site fields: cell and coordinates, plus the map's class and uncertainty at
+        the unit when a map is given."""
+        ll = self.dataset.lonlat(int(unit))
+        meta = {
+            "cell": int(self.unit_cell[unit]),
+            "lat": None if ll is None else round(ll[1], 5),
+            "lon": None if ll is None else round(ll[0], 5),
+        }
+        if map_class is not None and unc is not None and map_class[unit] >= 0:
+            meta["predicted"] = self.classes[int(map_class[unit])]
+            meta["uncertainty"] = round(float(unc[unit]), 3)
+        return meta
+
+
+def read_json(path: Path, default=None):
+    """The JSON object in `path`, or `default` when the file is missing."""
+    path = Path(path)
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def write_atomic(path: Path, text: str) -> None:
+    tmp = part_path(path)
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def part_path(path: Path) -> Path:
+    """A temp name beside `path` for a large file written then `os.replace`d into place; the
+    process id keeps concurrent writers apart."""
+    return path.with_name(f"{path.stem}.{os.getpid()}.part{path.suffix}")

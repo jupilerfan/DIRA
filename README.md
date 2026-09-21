@@ -1,0 +1,195 @@
+# DIRA
+
+![DIRA: over Kariobangi and Dandora in Nairobi, a class map of buildings, vegetation, bare ground and roads laid as a mosaic in honey, black, green and cobalt, with the DIRA wordmark and the Microsoft AI for Good Lab lockup over its darkened left; a light slider line with a drag handle cuts it from the raw aerial view of the Nairobi River valley and Dandora on the right, where a few pins mark labelled buildings and vegetation.](docs/assets/dira-cover.png)
+*Dira* is Swahili for compass.
+
+DIRA (Distributed Imagery Reasoning Agents) turns remote sensing imagery into a map by using Vision-language models to create and improve on its own labels. It connects to your coding assistant through the Model Context Protocol (MCP).
+
+DIRA can be used in Copilot CLI, Claude Code, or Codex. It uses `Oracles` to know where to label, it then assigns those locations in parallel to VLMs for labeling, and fits a `Trainer` model on the labels to create a map that is used for generate feedback and prepare the next iteration of labeling. This process does not require ground-truth data and instead relies on the VLM's reasoning capability and feature-label alignment to generate feedback.
+
+At the end, you get a core set of labels, a map, and a diagnostic report.
+
+## Install
+
+Install DIRA using [uv](https://docs.astral.sh/uv/) and register it in the coding CLI you use:
+
+```console
+uv tool install --from git+https://github.com/microsoft/DIRA.git dira-mcp
+uv tool upgrade dira-mcp                         # [OPTIONAL] Upgrade
+claude mcp add --scope user dira -- dira serve   # Claude Code
+copilot mcp add dira -- dira serve               # GitHub Copilot CLI
+codex mcp add dira -- dira serve                 # Codex, shared with the ChatGPT app
+```
+
+For Coding CLIs that have no `mcp add`, paste this into its MCP configuration:
+
+```json
+{ "mcpServers": { "dira": { "command": "dira", "args": ["serve"] } } }
+```
+
+## Use
+
+![DIRA workflow: the Dataset supplies imagery, the Oracle chooses sites, and the Encoder extracts features. Blue arrows highlight the loop: VLMs label sites, the Trainer learns a map, and the Judge returns targeted goals.](docs/assets/dira-workflow.svg)
+
+### From imagery to a map
+
+On NAIP aerial imagery of Talbot County, Maryland, VLM labels accumulate on the left while
+the predicted land-cover map improves on the right. No starting labels are supplied.
+
+![NAIP mapping from start to finish: an aerial image gains class-colored label markers while the predicted map develops over ten iterations.](docs/assets/dira-labeling.gif)
+
+### Judge-guided navigation
+
+The judge turns map errors into short goals. Three parallel labellers zoom into the imagery
+and label useful sites. This separate NAIP run replays their recorded navigation and labels.
+
+![Three parallel labellers follow the judge's goals, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
+
+*Imagery: USDA NAIP. Goals are shortened for readability.
+[Animation sources and rebuild instructions](docs/animations/README.md).*
+
+### Map your own image
+
+Ask your coding assistant to map an image:
+
+> Use DIRA to map crop land in @data/site.tif
+
+The assistant follows this workflow:
+1. Reads the image details and suggest a loop configuration.
+2. Asks you to confirm the classes and how to prepare the labellers.
+3. Saves `dira/config.toml`, creates `dira/case.py` for the config, and saves any heuristics you provide.
+4. It `run`s to start the loop in the background.
+5. It keeps calling `status` until the run finishes, and reports progress after each iteration.
+
+Each iteration updates these files in `dira/out/<name>/`:
+
+| File | Contents |
+|---|---|
+| `map.tif` | The predicted map. Band 1 contains class codes. Band 2 contains confidence as a percentage. |
+| `labels.geojson` | labels with their class, confidence, reason, iteration, job, and `dropped` flag. |
+| `report.md` | Iterations showing label counts, F1 and judge scores, spending, followed by class shares. |
+| `diagnostics.html` | A diagnostics page to analyze both the produced knowledge base and latency. |
+
+### Project files and defaults
+
+DIRA stores project state in the project's `dira/` folder:
+
+- `config.toml` stores settings.
+- `case.py` connects the dataset, encoder, trainer, and oracle.
+- `BRIEF.md` holds the labelers' brief, if you use one.
+- `cache/` holds prepared imagery and cached data.
+- `runs/<name>/` holds labels, agent memory, and every job's transcript.
+- `out/<name>/` holds the map, labels, report, and diagnostics page.
+
+Machine-wide defaults for the runner and models go in `~/.config/dira/config.toml`:
+
+```toml
+[runner]
+name = "copilot"            # copilot | claude | codex
+labeler_model = "gpt-6-astra"
+judge_model = "gpt-6-astra"
+```
+
+Set `remember=true` in the `setup` tool, or pass `--remember` to `dira setup`, to save the runner
+and models as machine-wide defaults. Starting an existing run resumes it without repeating
+finished jobs, with the settings it was created with: to map the same image differently, give
+the new run its own `name`.
+
+## Customize DIRA
+
+Edit `dira/case.py` to customize the four components below:
+
+```python
+from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintyOracle
+
+
+def build(cfg) -> Case:
+    p = cfg["project"]
+    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), cell_m=p.get("cell_m"),
+                         cache_dir=cfg.cache_dir)
+    return Case(
+        name=cfg.name,
+        classes=list(p["classes"]),
+        datasets=[data],
+        encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
+        trainer=RandomForestTrainer(),
+        oracle=UncertaintyOracle(),
+    )
+```
+
+### Dataset: read the imagery
+
+A `Dataset` defines the image bands, mapping unit size, and square grid. It provides `window`, `region`, and `lonlat`. For raster data, subclass `dira.LatticeDataset`. For other data, subclass `dira.Dataset`.
+
+### Encoder: turn imagery into features
+
+An `Encoder` provides `encode_all()`, which returns a `float32` array with shape `(n_units, d)`.
+Each row describes one unit using `d` features.
+
+The default `PixelStatsEncoder` calculates each band's mean and standard deviation within
+each unit. `DinoV2Encoder` requires the `dinov2` extra. Any encoder that uses PyTorch must run in a separate process through `dira.SubprocessEncoder`.
+
+### Oracle: choose where to label next
+
+An `Oracle` provides `pick(where, candidates, n) -> units`. The `where` object contains the
+current map, uncertainty, features, and spacing rule.
+
+The default `UncertaintyOracle` selects the least certain units in each predicted class.
+`DiversityOracle` clusters a sample of the candidates in feature space and selects the unit
+nearest each cluster centre; set `oracle=DiversityOracle()` in `case.py` to use it.
+
+### Trainer: learn from the labels
+
+A `Trainer` provides `fit(X, y, w) -> model`. The returned model must provide `predict_proba`.
+For example, you can use XGBoost:
+
+```python
+import xgboost as xgb
+
+
+class XGBoostTrainer:
+    def fit(self, X, y, w):
+        clf = xgb.XGBClassifier(n_estimators=200, max_depth=6, colsample_bytree=0.3, n_jobs=4)
+        clf.fit(X, y, sample_weight=w)
+        return clf
+```
+
+An epoch is `iters_per_epoch` iterations (default `min(max_iters, 3)`). The judge reviews the
+map once at the end of each epoch; between reviews, the loop still trains after every wave and
+picks the next sites from the model's mistakes and uncertainty. Set `iters_per_epoch = 0` in
+`[project]` to run without a judge.
+
+Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
+`timeout_s`, `effort`, `new_cells_per_iter`, `min_sep_m`, and `similarity_uncertainty_split`.
+
+## Develop
+
+Run `uv sync` to install dependencies, then `make verify` to run all checks: Ruff, ty, pytest,
+Bandit, and pip-audit. The test suite is expected to finish in under 30 seconds.
+
+Tests must never call a real coding CLI. `tests/fixtures/fake_cli.py` stands in for all three
+supported CLIs.
+
+DIRA is available under the [MIT license](LICENSE).
+
+## Contributing
+
+This project welcomes contributions and suggestions. Most contributions require you to agree to a
+Contributor License Agreement (CLA) declaring that you have the right to, and actually do, grant us
+the rights to use your contribution. For details, visit https://cla.opensource.microsoft.com.
+
+When you submit a pull request, a CLA bot will automatically determine whether you need to provide
+a CLA and decorate the PR appropriately (e.g., status check, comment). Simply follow the instructions
+provided by the bot. You will only need to do this once across all repos using our CLA.
+
+This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
+For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or
+contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
+
+## Trademarks
+
+This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft
+trademarks or logos is subject to and must follow
+[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks/usage/general).
+Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
+Any use of third-party trademarks or logos are subject to those third-party's policies.

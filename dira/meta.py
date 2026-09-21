@@ -1,0 +1,84 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Task records for the spatial memory: what an agent needs to judge whether a site helps the
+judge, posted at the unit's leaf view by the harness (`system`) or, for goals, by the judge."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from dira import quadtree
+from dira.memory import Memory
+from dira.project import Project
+from dira.train import model_for
+
+
+def describe(project: Project, units) -> list[dict]:
+    """One meta dict per unit: its site, the labels its cell holds and, once a map exists, the
+    map's class with its uncertainty and runner-up."""
+    case, t = project.case, project.iteration
+    it = project.it_dir(t)
+    units = np.asarray(units, dtype=int)
+    labeled = project.active_labels()["unit"].to_numpy()
+    per_cell = np.bincount(case.unit_cell[labeled], minlength=int(case.unit_cell.max()) + 1)
+    rows = [case.site(int(u)) for u in units]
+    for r in rows:
+        r["labels_in_cell"] = int(per_cell[r["cell"]])
+    if len(units) and (it / "map_class.npy").exists():
+        map_class = np.load(it / "map_class.npy")
+        X = np.asarray(project.features()[units], dtype=np.float32)
+        P = model_for(project, t).predict_proba(X)
+        order = np.argsort(-P, axis=1)
+        for i, r in enumerate(rows):
+            pred = int(map_class[units[i]])  # the despeckled map the agents and judge see
+            ru = int(order[i, 0] if order[i, 0] != pred else order[i, 1])
+            r["predicted"] = case.classes[pred]
+            r["uncertainty"] = round(float(1.0 - P[i, pred]), 3)
+            r["runner_up"] = f"{case.classes[ru]} {P[i, ru]:.2f}"
+    return rows
+
+
+def leaf(ds, unit: int) -> str:
+    return quadtree.path_of_unit(ds, int(unit), quadtree.depth(int(ds.side)))
+
+
+def post_tasks(
+    project: Project,
+    mem: Memory,
+    units,
+    kind: str,
+    extra: list[dict] | None = None,
+) -> list[str]:
+    """One task record per unit at its leaf view, for the wave that labels it (seeds now,
+    everything else next iteration); a unit that comes back reopens its record."""
+    if len(units) == 0:
+        return []
+    t = project.iteration
+    wave = t if kind == "seed" else t + 1
+    have = mem.by_unit()
+    ds = project.case.dataset
+    ids = []
+    for i, (u, m) in enumerate(zip(units, describe(project, units))):
+        u = int(u)
+        m |= (extra or [{}] * len(units))[i]
+        if u in have:
+            mem.reopen(have[u].id, kind, wave, m)
+            ids.append(have[u].id)
+        else:
+            ids.append(mem.add(kind, leaf(ds, u), "system", wave, unit=u, meta=m))
+    return ids
+
+
+def post_goals(project: Project, mem: Memory, goals: list[dict]) -> list[str]:
+    """One open `goal` task per non-empty judge goal, at the view it points to, for the next
+    wave. Its explorer pins the unit with `claim_task`; `view` keeps the judge's hint."""
+    t = project.iteration
+    ids = []
+    for g in goals:
+        text = " ".join(str(g.get("goal", "")).split())
+        if not text:
+            continue
+        path = str(g.get("path") or "").strip()
+        ids.append(mem.add("goal", path, "judge", t + 1, text, meta={"view": path or None}))
+    return ids

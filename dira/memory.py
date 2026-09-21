@@ -1,0 +1,571 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Spatial memory: one append-only memory.jsonl per project, replayed into records under a lock.
+
+Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path "",
+creator `system`), judge findings (one per view the judge saw, creator `judge`), notes agents
+leave for the agents after them, and tasks (`seed`, `uncertain`, `random`, `mistake`, `goal`,
+`similar`) that go open, claimed, done; a task's iteration is the wave that labels it. A record
+is its events: the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`,
+`locate`, `review` and `done`; kind, meta, status and holder are read off them. Every write
+replays the log under an exclusive lock, checks, then appends, so a claim is atomic across the
+unit-server processes and the harness. The `read_memory`, `claim_task` and `write_memory`
+tools are built here; the region views behind `read(path=...)`, the x/y pin of `claim_task` and
+`review_mistake` (which need imagery, the map and the features) live in `dira.spatial`.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from dira.quadtree import CENSUS_ZOOM, census, depth, join, parse
+
+PATH = "memory.jsonl"
+TASK_KINDS = ("seed", "uncertain", "random", "mistake", "goal", "similar")
+KINDS = ("brief", "judge", "note", *TASK_KINDS)
+OPENINGS = ("add", "reopen")
+OPS = (*OPENINGS, "claim", "release", "locate", "review", "done")
+TOOLS = ("read_memory", "claim_task", "write_memory")
+MAX_PREFERENCES = 5
+DIGEST_NOTES = 30  # newest notes shown by the plain `read_memory()` call
+DIGEST_LINES = 60  # records shown by a scoped `read_memory(path=...)` call
+REASON_CHARS = 120  # of an earlier labeler's reason on a mistake line
+FIELDS = (
+    ("unit", "unit: {}"),
+    ("cell", "cell: {}"),
+    ("path", "path: {}"),
+    ("lat", "lat: {:.5f}"),
+    ("lon", "lon: {:.5f}"),
+    ("view", "view: {}"),
+    ("found_by", "found by: {}"),
+    ("goal", "goal: {}"),
+    ("predicted", "predicted: {}"),
+    ("uncertainty", "uncertainty: {:.2f}"),
+    ("runner_up", "runner-up: {}"),
+    ("labels_in_cell", "labels in cell: {}"),
+    ("label", "label: {}"),
+    ("model", "model says: {}"),
+    ("oof_confidence", "model confidence: {:.2f}"),
+    ("labeler_reason", "earlier reason: {}"),
+    ("wrong", "map says: {}"),
+    ("mistake", "from: {}"),
+    ("review", "review: {}"),
+)
+
+
+def _opening(span: list[dict]) -> dict:
+    """One opening as `history` reports it: its fields plus the status, holder and meta it
+    reached before the next reopening. `span` starts at the opening event."""
+    ev = span[0]
+    status = "open" if ev["kind"] in TASK_KINDS else ""
+    by, meta = None, dict(ev.get("meta") or {})
+    for e in span[1:]:
+        if e["op"] in OPENINGS:
+            break
+        if e["op"] == "claim":
+            status, by = "claimed", e["by"]
+        elif e["op"] == "release":
+            status, by = "open", None
+        elif e["op"] == "done":
+            status, by = "done", e["by"]
+        elif e["op"] == "locate":
+            meta |= e.get("meta") or {}
+        elif e["op"] == "review":
+            meta |= {"review": e["decision"], "reviewer": e["by"]}
+    fields = {"kind": ev["kind"], "iteration": int(ev["iteration"]), "n": ev["n"]}
+    return fields | {"status": status, "by": by, "meta": meta}
+
+
+@dataclass
+class Record:
+    id: str
+    path: str
+    creator: str
+    text: str = ""
+    unit: int | None = None
+    events: list[dict] = field(default_factory=list)  # every op on the record, in log order
+
+    @property
+    def history(self) -> list[dict]:
+        """The openings (the `add` and every `reopen`), each with the state it reached."""
+        ev = self.events
+        return [_opening(ev[i:]) for i, e in enumerate(ev) if e["op"] in OPENINGS]
+
+    @property
+    def current(self) -> dict:
+        return self.history[-1]
+
+    @property
+    def kind(self) -> str:
+        return self.current["kind"]
+
+    @property
+    def iteration(self) -> int:
+        return self.current["iteration"]
+
+    @property
+    def meta(self) -> dict:
+        return self.current["meta"]
+
+    @property
+    def status(self) -> str:
+        return self.current["status"]
+
+    @property
+    def by(self) -> str | None:
+        return self.current["by"]
+
+    @property
+    def task(self) -> bool:
+        return self.kind in TASK_KINDS
+
+    @property
+    def jobs(self) -> list[str]:
+        return [e["by"] for e in self.events if e["op"] == "claim"]
+
+
+def _apply(st: dict[str, Record], r: dict, n: int) -> None:
+    ev = {k: v for k, v in r.items() if k != "id"} | {"n": n}
+    if r["op"] == "add":
+        rec = Record(r["id"], r.get("path") or "", r["creator"], r.get("text") or "", r.get("unit"))
+        st[r["id"]] = rec
+    else:
+        rec = st[r["id"]]
+        if r["op"] == "locate":
+            rec.unit, rec.path = int(r["unit"]), r.get("path") or rec.path
+        elif r["op"] == "reopen" and r.get("text"):
+            rec.text = r["text"]
+    rec.events.append(ev)
+
+
+def _replay(text: str) -> tuple[dict[str, Record], int]:
+    st: dict[str, Record] = {}
+    n = 0
+    for line in text.splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # a torn last line
+        if isinstance(r, dict) and r.get("op") in OPS:
+            n += 1
+            _apply(st, r, n)
+    return st, n
+
+
+def replay(text: str) -> dict[str, Record]:
+    return _replay(text)[0]
+
+
+def shallowest(recs: list[Record]) -> list[Record]:
+    return sorted(recs, key=lambda x: (len(p := parse(x.path)), p, x.id))
+
+
+def path_of(path, n: int) -> tuple[int, ...]:
+    """A tool's `path` argument as quadrant digits, or a ToolError; `n` is the last zoom."""
+    try:
+        q = parse(path)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    if len(q) > n:
+        raise ToolError(f"path has {len(q)} digits; zoom {n} is the last")
+    return q
+
+
+class Memory:
+    def __init__(self, root: Path):
+        self.path = Path(root) / PATH
+
+    def state(self) -> dict[str, Record]:
+        if not self.path.exists():
+            return {}
+        with self.path.open("r") as f:
+            fcntl.flock(f, fcntl.LOCK_SH)
+            return replay(f.read())
+
+    def _mutate(
+        self, fn: Callable[[dict[str, Record]], list[dict]]
+    ) -> tuple[dict[str, Record], list[dict]]:
+        """Replay under the lock, append what `fn(state)` returns; the state and the records."""
+        written = []
+        with self.path.open("a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.seek(0)
+            st, n = _replay(f.read())
+            for r in fn(st):
+                r = {"t": round(time.time(), 3)} | r
+                f.write(json.dumps(r) + "\n")
+                n += 1
+                _apply(st, r, n)
+                written.append(r)
+            f.flush()
+        return st, written
+
+    # ---- harness side
+    @staticmethod
+    def _add(st, kind, path, creator, iteration, text, unit, meta) -> dict:
+        if kind not in KINDS:
+            raise ValueError(f"unknown kind {kind!r}")
+        rec = {"op": "add", "id": f"M{len(st) + 1:04d}", "kind": kind, "path": path}
+        rec |= {"creator": creator, "iteration": int(iteration), "text": text or ""}
+        return rec | {"unit": None if unit is None else int(unit), "meta": meta or {}}
+
+    def add(
+        self,
+        kind: str,
+        path: str,
+        creator: str,
+        iteration: int,
+        text: str = "",
+        unit: int | None = None,
+        meta: dict | None = None,
+    ) -> str:
+        """A record; for a task, `iteration` is the wave that labels it."""
+        _, written = self._mutate(
+            lambda st: [self._add(st, kind, path, creator, iteration, text, unit, meta)]
+        )
+        return written[0]["id"]
+
+    def reopen(self, id: str, kind: str, iteration: int, meta: dict, text: str = "") -> None:
+        rec = {"op": "reopen", "id": id, "kind": kind, "iteration": int(iteration)}
+        self._mutate(lambda st: [rec | {"meta": meta or {}, "text": text}])
+
+    def done(self, id: str, by: str, text: str = "") -> None:
+        self._mutate(lambda st: [{"op": "done", "id": id, "by": by, "text": text}])
+
+    def release(self, id: str) -> None:
+        def go(st):
+            return [{"op": "release", "id": id}] if st[id].status == "claimed" else []
+
+        self._mutate(go)
+
+    # ---- queries
+    def records(self, st: dict[str, Record] | None = None) -> list[Record]:
+        return list((self.state() if st is None else st).values())
+
+    def tasks(self, *status: str, st: dict[str, Record] | None = None) -> list[Record]:
+        return [x for x in self.records(st) if x.task and (not status or x.status in status)]
+
+    def of_kind(self, kind: str, st: dict[str, Record] | None = None) -> list[Record]:
+        return [x for x in self.records(st) if x.kind == kind]
+
+    def notes(self, st: dict[str, Record] | None = None) -> list[Record]:
+        return self.of_kind("note", st)
+
+    def brief(self, st: dict[str, Record] | None = None) -> Record | None:
+        return next(iter(self.of_kind("brief", st)), None)
+
+    def judge_latest(self, st: dict[str, Record] | None = None) -> list[Record]:
+        """The judge records of the latest iteration that has any, summary (path "") first."""
+        recs = self.of_kind("judge", st)
+        if not recs:
+            return []
+        t = max(x.iteration for x in recs)
+        return sorted((x for x in recs if x.iteration == t), key=lambda x: (x.path != "", x.id))
+
+    def at(self, path, st: dict[str, Record] | None = None) -> list[Record]:
+        """Records at `path`, at a view enclosing it, or inside it; shallowest first."""
+        q = parse(path)
+        recs = self.records(st)
+        return shallowest([x for x in recs if (p := parse(x.path))[: len(q)] == q[: len(p)]])
+
+    def by_unit(self, st: dict[str, Record] | None = None) -> dict[int, Record]:
+        return {int(x.unit): x for x in self.records(st) if x.task and x.unit is not None}
+
+    def live_units(self, st: dict[str, Record] | None = None) -> set[int]:
+        """Units with an open or claimed task."""
+        return {int(x.unit) for x in self.tasks("open", "claimed", st=st) if x.unit is not None}
+
+    def held(self, job: str, st: dict[str, Record] | None = None) -> Record | None:
+        return next((x for x in self.tasks("claimed", st=st) if x.by == job), None)
+
+    def claims(self, st: dict[str, Record] | None = None) -> dict[str, Record]:
+        """Job id to the task it claimed last, unless that claim was released (a failed job); a
+        later reopening of the task for another wave does not undo it."""
+        best: dict[str, tuple[int, Record]] = {}
+        for rec in self.tasks(st=st):
+            stands: dict[str, int] = {}
+            holder = None
+            for e in rec.events:
+                if e["op"] == "claim":
+                    holder = e["by"]
+                    stands[holder] = e["n"]
+                elif e["op"] == "release" and holder is not None:
+                    stands.pop(holder, None)
+                    holder = None
+            for job, n in stands.items():
+                if n > best.get(job, (-1, rec))[0]:
+                    best[job] = (n, rec)
+        return {job: rec for job, (_, rec) in sorted(best.items())}
+
+    def unit_of_jobs(self, st: dict[str, Record] | None = None) -> dict[str, int]:
+        return {j: int(x.unit) for j, x in self.claims(st).items() if x.unit is not None}
+
+    def order(self, job: str, st: dict[str, Record] | None = None) -> list[Record]:
+        """The open tasks as one job sees them: shuffled by job id (concurrent jobs rank from
+        different orders, a rerun sees the same), goals last."""
+        open_ = self.tasks("open", st=st)
+        random.Random(job).shuffle(open_)  # nosec B311
+        return sorted(open_, key=lambda x: x.kind == "goal")
+
+    # ---- agent side
+    def pick(self, tasks: list[str] | None, by: str) -> tuple[Record, str]:
+        """Grant the first open task of `tasks` (ids in order of preference); with none of them
+        open, the first of the job's own order. One claim turn always lands a task."""
+        wanted = list(dict.fromkeys(str(t).strip() for t in tasks or []))[:MAX_PREFERENCES]
+
+        def go(st):
+            if self.held(by, st) is not None:
+                return []
+            open_ids = {x.id for x in self.tasks("open", st=st)}
+            tid = next((t for t in wanted if t in open_ids), None)
+            if tid is None:
+                order = self.order(by, st)
+                if not order:
+                    taken = [t for t in wanted if t in st]
+                    raise ToolError(f"no open task: {', '.join(taken) or 'none listed'} taken")
+                tid = order[0].id
+            return [{"op": "claim", "id": tid, "by": by}]
+
+        st, written = self._mutate(go)
+        mine = self.held(by, st)
+        if mine is None:
+            raise ToolError(f"{by} holds nothing after claiming")  # never: go() claimed or held
+        if not written:
+            return mine, f"you already hold {mine.id}"
+        before = wanted[: wanted.index(mine.id)] if mine.id in wanted else wanted
+        taken = [t for t in before if t in st]
+        note = f"{', '.join(taken)} {'was' if len(taken) == 1 else 'were'} taken" if taken else ""
+        if mine.id not in wanted:
+            fallback = "none of your choices was open, so the first open task is yours"
+            note = f"{note}; {fallback}" if note else fallback
+        return mine, note
+
+    def locate(self, id: str, by: str, unit: int, path: str, meta: dict) -> Record:
+        def go(st):
+            rec = st.get(id)
+            if rec is None or rec.status != "claimed" or rec.by != by:
+                raise ToolError(f"{id} is not a task you hold")
+            if rec.unit is not None:
+                raise ToolError(f"{id} already sits at unit {rec.unit}")
+            other = self.by_unit(st).get(int(unit))
+            if other is not None:
+                raise ToolError(f"unit {unit} already has task {other.id}; look elsewhere")
+            return [{"op": "locate", "id": id, "unit": int(unit), "path": path, "meta": meta}]
+
+        return self._mutate(go)[0][id]
+
+    def review(
+        self,
+        id: str,
+        by: str,
+        decision: str,
+        reason: str,
+        lookalike: Callable[[dict[str, Record]], tuple[int, str, dict] | None] | None = None,
+    ) -> tuple[Record, Record | None]:
+        """Record a mistake verdict. `defend` closes the mistake and, when `lookalike(state)`
+        names a free unit, opens a `similar` task there claimed by the same job, all under one
+        lock; `drop` only records the verdict (the harness applies it after the wave)."""
+        why = " ".join(reason.split())
+        if decision not in ("drop", "defend"):
+            raise ToolError("decision must be drop or defend")
+        if not why:
+            raise ToolError("say why (reason)")
+
+        def go(st):
+            rec = st.get(id)
+            if rec is None or rec.status != "claimed" or rec.by != by or rec.kind != "mistake":
+                raise ToolError(f"{id} is not a mistake task you hold")
+            if rec.meta.get("review"):
+                raise ToolError(f"{id} is already reviewed: {rec.meta['review']}")
+            ev = {"op": "review", "id": id, "by": by, "decision": decision, "reason": why}
+            if decision == "drop":
+                return [ev]
+            found = lookalike(st) if lookalike is not None else None
+            done = {"op": "done", "id": id, "by": by, "text": f"defend: {why}"}
+            if found is None:
+                return [ev, done]
+            unit, path, meta = found
+            meta = meta | {"mistake": id}
+            sim = self._add(st, "similar", path, by, rec.iteration, "", unit, meta)
+            claim = {"op": "claim", "id": sim["id"], "by": by, "reason": f"lookalike of {id}"}
+            return [ev | {"similar": sim["id"]}, done, sim, claim]
+
+        st, written = self._mutate(go)
+        sim = next((w for w in written if w["op"] == "add"), None)
+        return st[id], st[sim["id"]] if sim else None
+
+    # ---- rendering
+    @staticmethod
+    def fields(rec: Record) -> list[tuple[str, str]]:
+        meta = {"unit": rec.unit, "path": rec.path or "whole"} | rec.meta
+        if rec.kind == "goal":
+            meta["goal"] = rec.text
+        if meta.get("labeler_reason"):
+            meta["labeler_reason"] = str(meta["labeler_reason"])[:REASON_CHARS]
+        have = [(k, fmt) for k, fmt in FIELDS if meta.get(k) is not None]
+        pairs = [fmt.format(meta[k]).partition(": ") for k, fmt in have]
+        return [(label, value) for label, _, value in pairs]
+
+    def line(self, rec: Record) -> str:
+        if not rec.task:
+            return f"{rec.path or 'whole'} · {rec.creator} · iteration {rec.iteration} · {rec.text}"
+        bits = [rec.id, rec.kind] + [f"{k}: {v}" for k, v in self.fields(rec)]
+        reopened = len(rec.history) - 1
+        if reopened:
+            bits.append(f"reopened: {reopened}")
+        return " · ".join(bits)
+
+    def render(self, rec: Record) -> str:
+        head = f"# {rec.id} · {rec.kind} · path {rec.path or 'whole'} · by {rec.creator}"
+        if rec.task:
+            head += f" · {rec.status}" + (f" by {rec.by}" if rec.by else "")
+        lines = [head, self.line(rec) if rec.task else rec.text]
+        for k, h in enumerate(rec.history[:-1]):
+            lines.append(f"earlier opening {k + 1}: {h['kind']}, iteration {h['iteration']}")
+        for e in rec.events:
+            if e["op"] in OPENINGS:
+                continue
+            when = time.strftime("%H:%M", time.localtime(e["t"]))
+            what = e.get("reason") or e.get("text") or ""
+            if e["op"] == "review":
+                what = f"{e['decision']}: {what}"
+            lines.append(f"[{e.get('by')} {e['op']} {when}] {what}")
+        return "\n".join(lines)
+
+
+def briefing(mem: Memory, job: str, st: dict[str, Record] | None = None) -> list[str]:
+    """What a labeler's prompt carries and the digest refreshes: the brief, the latest judge
+    findings and the open tasks in this job's order."""
+    st = mem.state() if st is None else st
+    brief = mem.brief(st)
+    out = ["# Brief", (brief.text.strip() if brief else "No brief: work from the imagery.")]
+    judge = mem.judge_latest(st)
+    if judge:
+        head, views = judge[0], judge[1:]
+        out.append(f"# Judge, iteration {head.iteration}: {head.text}")
+        out += [f'view "{x.path}": {x.text}' for x in views]
+    else:
+        out.append("# Judge: no verdict yet")
+    open_ = mem.order(job, st)
+    out.append(f"# Open tasks ({len(open_)}); claim with `claim_task`, ids in order of preference")
+    return out + [mem.line(x) for x in open_]
+
+
+def tools(
+    mem: Memory,
+    job: str,
+    bind: Callable[[int], None],
+    *,
+    ds,
+    classes: list[str],
+    labels: Callable[[], tuple],
+    iteration: int,
+    locate: Callable[[Record, float | None, float | None], Record],
+) -> dict[str, Callable]:
+    """The memory tools of one job. `locate(record, x, y)` pins a held goal task at a spot of the
+    latest view the job read (`dira.spatial.Explorer.locate`)."""
+    n = depth(int(ds.side))
+
+    def digest(st: dict[str, Record]) -> str:
+        """The plain `read_memory()` reply: the prompt's briefing refreshed, plus the label
+        census, the held task and the newest notes."""
+        out = briefing(mem, job, st)
+        units, codes = labels()
+        out.append(f"# Labels by zoom-{CENSUS_ZOOM} view (paths of {CENSUS_ZOOM} digits)")
+        out += census(ds, units, codes, classes)
+        held = mem.held(job, st)
+        if held is not None:
+            where = (
+                f"`read` serves unit {held.unit}" if held.unit is not None else "no location yet"
+            )
+            out.append(f"# You hold {held.id} ({held.kind}); {where}")
+            if held.kind == "goal":
+                out.append(f"goal: {held.text}")
+                if held.meta.get("view"):
+                    out.append(f'The judge pointed at view "{held.meta["view"]}"; start there.')
+                if held.unit is None:
+                    out.append(
+                        "`read` with a `path` shows a view of the region; `claim_task` with `x` "
+                        "and `y`, percent of the latest view, pins your location."
+                    )
+        notes = mem.notes(st)
+        newest = sorted(notes, key=lambda x: x.id)[-DIGEST_NOTES:]
+        older = len(notes) - len(newest)
+        tail = f", {older} older: `read_memory(path=...)` scopes them" if older else ""
+        out.append(f"# Notes ({len(newest)}{tail}), shallowest first")
+        out += [mem.line(x) for x in shallowest(newest)] or ["none yet: you are the first to write"]
+        return "\n".join(out)
+
+    def read_memory(
+        path: str | None = None,
+        kind: str | None = None,
+        creator: str | None = None,
+        id: str | None = None,
+    ) -> str:
+        """The shared spatial memory, for when your prompt is not enough. Plain: the prompt's
+        brief, judge findings and open tasks refreshed, plus the labels each zoom-2 view holds
+        and the newest notes. `path`: every record at that view, above it and inside it (notes,
+        judge findings, tasks). `kind`
+        (brief, judge, note, seed, uncertain, random, mistake, goal, similar) and `creator`
+        (system, judge or a job id) filter. `id`: one record in full with its history."""
+        st = mem.state()
+        if id is not None:
+            if id not in st:
+                raise ToolError(f"no record {id}")
+            return mem.render(st[id])
+        if path is None and kind is None and creator is None:
+            return digest(st)
+        if kind is not None and kind not in KINDS:
+            raise ToolError(f"kind must be one of {', '.join(KINDS)}")
+        if path is not None:
+            q = join(path_of(path, n))
+            recs, where = mem.at(q, st), f'at "{q or "whole"}", above and inside'
+        else:
+            recs, where = shallowest(mem.records(st)), "everywhere"
+        recs = [x for x in recs if kind in (None, x.kind) and creator in (None, x.creator)]
+        out = [f"# {len(recs)} records {where}, shallowest first"]
+        shown = recs[:DIGEST_LINES]
+        out += [mem.line(x) if x.task else f"{x.id} · {x.kind} · {mem.line(x)}" for x in shown]
+        if len(recs) > len(shown):
+            out.append(f"+{len(recs) - len(shown)} more: a longer path or a kind narrows it")
+        return "\n".join(out) if len(out) > 1 else out[0] + "\nnone here"
+
+    def claim_task(
+        tasks: list[str] | None = None, x: float | None = None, y: float | None = None
+    ) -> str:
+        """Claim one task: up to five open task ids in order of preference. The first still open
+        is yours; if all are taken, the first open task is. The reply names the granted task and
+        `read` now serves its location. A goal task has no location: `read` views with a `path`,
+        then call again with `x` and `y`, percent from the left and top of the latest view, to
+        pin it there; `read` then serves that unit."""
+        rec, note = mem.pick(tasks, job)
+        pinned = ""
+        if x is not None or y is not None:
+            rec = locate(rec, x, y)
+            pinned = f"\n`read` now serves unit {rec.unit}."
+        if rec.unit is not None:
+            bind(int(rec.unit))
+        head = f"granted {rec.id}" + (f"; {note}" if note else "")
+        return head + "\n" + mem.render(rec) + pinned
+
+    def write_memory(text: str, path: str) -> str:
+        """Leave a note for the agents after you: a rule, a test or a view that helps them label
+        other locations. `path` is the view it applies to (quadrant digits joined by "/", "" for
+        the whole region); agents reading that view or above see it."""
+        path = join(path_of(path, n))
+        words = text.split()
+        if not words:
+            raise ToolError("empty note")
+        mem.add("note", path, job, iteration, " ".join(words))
+        return f'noted at "{path or "whole"}"'
+
+    return {"read_memory": read_memory, "claim_task": claim_task, "write_memory": write_memory}

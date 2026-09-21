@@ -1,0 +1,205 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""dira/config.toml: the answers the head agent saves, in two layers (machine defaults under
+~/.config/dira, the project's own dira/config.toml), and the loop constants derived from them."""
+
+from __future__ import annotations
+
+import json
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+USER_PATH = (
+    Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dira" / "config.toml"
+)
+DEFAULTS: dict[str, dict[str, Any]] = {
+    "project": {
+        "labelers": 9,
+        "max_iters": 5,
+        "encoder": "pixels",
+        "trainer": "rf",
+    },
+    "runner": {"name": "", "labeler_model": "", "judge_model": "", "effort": "high"},
+    "web": {"enabled": False},
+    "advanced": {},
+}
+ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
+BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed
+BRIEF = "BRIEF.md"
+MAX_WORKERS = 24
+EPOCH_ITERS = 3  # the judge reviews the map every this many iterations, at most max_iters
+
+
+def epoch_for(max_iters: int) -> int:
+    return min(int(max_iters), EPOCH_ITERS)
+
+
+@dataclass
+class Config:
+    project_dir: Path  # the dira/ folder inside the user's project
+    data: dict[str, dict[str, Any]]
+    layers: dict[str, dict] = field(default_factory=dict)  # "user" and "project" as read
+
+    def __getitem__(self, section: str) -> dict[str, Any]:
+        return self.data.get(section, {})
+
+    @property
+    def project(self) -> dict[str, Any]:
+        return self.data["project"]
+
+    @property
+    def image(self) -> Path:
+        p = Path(str(self.project["image"])).expanduser()
+        return p if p.is_absolute() else (self.project_dir.parent / p).resolve()
+
+    @property
+    def name(self) -> str:
+        n = str(self.project.get("name") or self.image.stem)
+        if n in (".", "..") or "/" in n or "\\" in n:
+            raise ValueError(f"name {n!r} must be a plain folder name: it becomes dira/runs/{n}")
+        return n
+
+    @property
+    def classes(self) -> list[str]:
+        return [str(c) for c in self.project["classes"]]
+
+    @property
+    def run_root(self) -> Path:
+        return self.project_dir / "runs" / self.name
+
+    @property
+    def out_dir(self) -> Path:
+        return self.project_dir / "out" / self.name
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.project_dir / "cache"
+
+    @property
+    def case_path(self) -> Path:
+        return self.project_dir / "case.py"
+
+    @property
+    def brief_path(self) -> Path:
+        return self.project_dir / BRIEF
+
+
+def _read(path: Path) -> dict:
+    return tomllib.loads(path.read_text()) if path.exists() else {}
+
+
+def merge(base: dict, over: dict) -> dict:
+    out = {k: dict(v) if isinstance(v, dict) else v for k, v in base.items()}
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load(project_dir: Path) -> Config:
+    project_dir = Path(project_dir)
+    user, project = _read(USER_PATH), _read(project_dir / "config.toml")
+    return Config(
+        project_dir, merge(merge(DEFAULTS, user), project), {"user": user, "project": project}
+    )
+
+
+def missing(cfg: Config) -> list[str]:
+    have = cfg.layers.get("project", {}).get("project", {})
+    return [k for k in ASKED if have.get(k) in (None, "", [])]
+
+
+def toml_value(v: Any) -> str:
+    """A TOML literal for a scalar, a flat list, or a flat table (also the values Codex's
+    `-c key=value` takes)."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return (
+            "{" + ", ".join(f"{json.dumps(str(k))} = {toml_value(x)}" for k, x in v.items()) + "}"
+        )
+    return json.dumps(str(v))
+
+
+def dumps(data: dict) -> str:
+    lines: list[str] = []
+
+    def table(name: str, d: dict) -> None:
+        scalars = {k: v for k, v in d.items() if not isinstance(v, dict)}
+        subs = {k: v for k, v in d.items() if isinstance(v, dict)}
+        if scalars or not subs:
+            lines.append(f"[{name}]")
+            lines.extend(f"{k} = {toml_value(v)}" for k, v in scalars.items())
+            lines.append("")
+        for k, v in subs.items():
+            table(f"{name}.{k}", v)
+
+    for name, d in data.items():
+        table(name, d)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def save(config_dir: Path, **sections: dict) -> Path:
+    """Merge `sections` into `config_dir`/config.toml (created when missing): the project's
+    dira/ folder, or `USER_PATH.parent` for the machine-wide defaults."""
+    path = Path(config_dir) / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = merge(
+        _read(path), {k: {a: b for a, b in v.items() if b is not None} for k, v in sections.items()}
+    )
+    path.write_text(dumps(data))
+    return path
+
+
+def brief_pending(cfg: Config) -> bool:
+    """The agent promised to research a brief and has not written it yet."""
+    return cfg.project.get("brief") == "research" and not cfg.brief_path.exists()
+
+
+def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
+    """The loop constants from the few saved knobs; `[advanced]` overrides any of them.
+    `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
+    from dira.agents import runners
+
+    p, r = cfg.project, cfg["runner"]
+    labelers, iters = int(p["labelers"]), int(p["max_iters"])
+    unit = p.get("unit_m") if unit_m is None else unit_m
+    # the judge runs once per epoch; 0 turns it off
+    epoch = epoch_for(iters) if p.get("iters_per_epoch") is None else int(p["iters_per_epoch"])
+    name = str(r.get("name") or runners.default_name())
+    default_model = runners.get(name).default_model
+    model = r.get("labeler_model") or default_model
+    k: dict[str, Any] = {
+        "batch_size": labelers,
+        "workers": min(labelers, MAX_WORKERS),
+        "new_cells_per_iter": max(1, round(labelers / 10)),
+        "similarity_uncertainty_split": 0.5,
+        "min_sep_m": None if unit is None else 14 * float(unit),
+        "n_panels": 4,
+        "eps": 0.01,
+        "delta": 0.1,
+        "max_iters": iters,
+        "iters_per_epoch": epoch,
+        "n_max": labelers * iters,
+        "usd_max": p.get("budget_usd"),
+        "runner": name,
+        "model": model,
+        "judge_model": r.get("judge_model") or model,
+        "effort": str(r.get("effort") or "high"),
+        "timeout_s": 600,
+        "seed": 0,
+        "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
+        "starts_per_minute": 0,
+        "transport": "acp",  # Copilot: sessions of one process; "cli": a process per job
+    }
+    return k | dict(cfg["advanced"])

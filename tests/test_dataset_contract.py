@@ -1,0 +1,153 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Every `RasterDataset` satisfies the contract the `read` tool and the panels rely on, whatever
+the input raster looks like: the demo world, an awkward multiband image, or a time stack."""
+
+import inspect
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+
+from dira import chips, read
+from dira.core import Case
+from dira.dataset import Dataset
+from dira.demo import CLASSES, COLORS
+from dira.encoders.pixels import PixelStatsEncoder
+from dira.raster import RasterDataset
+from dira.trainers import RandomForestTrainer
+from tests.fixtures import is_red, png_array, rasters
+
+
+@pytest.fixture(scope="module", params=["demo", "multiband", "stack"])
+def case(request, world, tmp_path_factory):
+    root = tmp_path_factory.mktemp(request.param)
+    if request.param == "demo":
+        ds = RasterDataset(world, 10.0, stretch=(0, 255))
+    elif request.param == "stack":
+        ds = RasterDataset(rasters.stack(root / "st.tif"), cache_dir=root / "cache")
+    else:
+        ds = RasterDataset(rasters.multiband(root / "mb.tif"), 10.0, cache_dir=root / "cache")
+    return Case("t", CLASSES, [ds], PixelStatsEncoder(ds), RandomForestTrainer(), COLORS)
+
+
+def _unit(ds: Dataset) -> int:
+    return int(ds.units_in([c["id"] for c in ds.cells])[0])
+
+
+def _steps(ds: Dataset) -> int:
+    return len(ds.times) if ds.times else 1
+
+
+def test_declaration(case):
+    ds = case.dataset
+    assert isinstance(ds, Dataset) and ds.description and ds.bands and ds.unit_m > 0
+    assert ds.n_units == len(ds.unit_cell) == case.n_units == ds.side * ds.side
+    assert {c["id"] for c in ds.cells} == set(range(len(ds.cells)))
+    assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
+    doc = read.describe(case.datasets, _unit(ds))
+    assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
+    assert ds.region(0, 0, 1, 1, 32, [0]).shape == (1, len(ds.bands), 32, 32)
+    h, w = ds.grid_shape()
+    assert h <= ds.side and w <= ds.side and ds.unit_transform() is not None
+
+
+def test_window_shapes(case):
+    ds = case.dataset
+    u = _unit(ds)
+    for w in (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m):
+        arr = ds.window(u, w, None)
+        assert arr.dtype == np.float32 and arr.shape[:2] == (_steps(ds), len(ds.bands))
+        assert arr.shape[2] == arr.shape[3] > 0
+
+
+def test_read_default_image_is_outlined_at_the_center(case):
+    ds = case.dataset
+    u = _unit(ds)
+    read_ = read.tools(case.datasets, u)["read"]
+    out = read_(buffer=4 * ds.unit_m)
+    assert len(out) == 2 and isinstance(out[0], str) and "outlined in red" in out[0]
+    arr = png_array(out[1].data)
+    assert arr.shape == (read.OUT_PX, read.OUT_PX, 3)
+    mid = (read.OUT_PX - 1) / 2
+    ys, xs = np.nonzero(is_red(arr))
+    assert len(ys) > 40
+    assert abs((ys.min() + ys.max()) / 2 - mid) <= 1.5
+    assert abs((xs.min() + xs.max()) / 2 - mid) <= 1.5
+    assert ys.max() - ys.min() >= 8  # a hollow frame the fake labeler can sample inside
+    for b in (2 * ds.unit_m, 50 * ds.unit_m):
+        assert f"{2 * b:g} m across" in read_(buffer=b)[0]
+    params = {"bands", "buffer", "expression"} | ({"period", "stat"} if ds.times else set())
+    assert set(inspect.signature(read_).parameters) == params
+
+
+def test_read_images_and_tables(case):
+    ds = case.dataset
+    u = _unit(ds)
+    read_ = read.tools(case.datasets, u)["read"]
+    names = list(ds.bands)
+    b = 4 * ds.unit_m
+    gray = read_(bands=[names[-1]], buffer=b)
+    assert len(gray) == 2 and "grayscale" in gray[0]
+    rgb = read_(bands=names[-3:], buffer=b)
+    assert len(rgb) == 2 and ("RGB =" in rgb[0] or "true color" in rgb[0])
+    lines = read_().splitlines()
+    n = 1 + _steps(ds)
+    assert len(lines) == n and "n_px" in lines[0] and all(b in lines[0] for b in names)
+    one = read_(expression=f"{names[0]} * 2").splitlines()
+    assert len(one) == n and f"{names[0]} * 2" in one[0]
+    with pytest.raises(ValueError):
+        read_(period=[1] if ds.times is None else [_steps(ds) + 1])
+    for bad in (
+        {"bands": ["nope"]},
+        {"expression": "__import__('os')"},
+        {"bands": [names[0], names[0]], "buffer": b},
+        {"buffer": 0},
+        {"buffer": 101 * ds.unit_m},
+        {"type": "csv"},
+        {"stat": "argmax"},
+    ):
+        with pytest.raises(ValueError):
+            read_(**bad)
+
+
+def test_dataset_reads_never_overlap(case, monkeypatch):
+    """The model may issue two `read` calls in one turn; GDAL handles are not thread-safe."""
+    ds = case.dataset
+    state = {"active": 0, "peak": 0}
+    lock = threading.Lock()
+    original = type(ds).window
+
+    def slow(self, unit, width_m, times):
+        with lock:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time.sleep(0.02)
+        out = original(self, unit, width_m, times)
+        with lock:
+            state["active"] -= 1
+        return out
+
+    monkeypatch.setattr(type(ds), "window", slow)
+    tool = read.tools(case.datasets, _unit(ds))["read"]
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda i: tool(buffer=8.0 + i), range(8)))
+    assert state["peak"] == 1
+
+
+def test_sheet_grid_is_near_square():
+    tile = np.zeros((8, 8, 3), dtype=np.uint8)
+    for n, (cols, rows) in {
+        1: (1, 1),
+        2: (2, 1),
+        3: (2, 2),
+        4: (2, 2),
+        5: (3, 2),
+        9: (3, 3),
+    }.items():
+        arr = png_array(chips.sheet([(f"Step {i}", tile) for i in range(n)], out_px=8, gap=2))
+        h = rows * (8 + chips.HEADER_PX) + (rows - 1) * 2
+        assert arr.shape[:2] == (h, cols * 8 + (cols - 1) * 2)

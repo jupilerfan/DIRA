@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="432" viewBox="0 0 1160 432" role="img" aria-labelledby="title desc">
+  <title id="title">DIRA's building blocks and feedback loop</title>
+  <desc id="desc">The Dataset supplies imagery to the VLMs and Encoder. The Oracle selects useful sites, and the Encoder extracts features. The blue arrows highlight the repeating loop: VLMs label sites, the Trainer learns a map, and the Judge reviews it at epoch boundaries and returns targeted goals for the next labels.</desc>
+  <defs>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity=".05"/>
+    </filter>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1 L7 4 L1 7" fill="none" stroke="#888" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="loop-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#2563eb"/>
+    </marker>
+    <g id="dataset-icon" class="icon">
+      <rect x="2" y="2" width="20" height="20" rx="3"/>
+      <path d="M2 9 H22 M9 2 V22 M16 9 V22 M9 16 H22"/>
+    </g>
+    <g id="encoder-icon" class="icon">
+      <path d="M4 3 V21 M12 3 V21 M20 3 V21"/>
+      <path d="M1 8 H7 M9 16 H15 M17 10 H23" stroke-width="3"/>
+    </g>
+    <g id="oracle-icon" class="icon">
+      <circle cx="12" cy="12" r="8"/>
+      <path d="M12 1 V5 M12 19 V23 M1 12 H5 M19 12 H23"/>
+      <circle cx="12" cy="12" r="2"/>
+    </g>
+    <g id="vlm-icon" class="icon">
+      <path d="M5 3 H19 Q22 3 22 6 V15 Q22 18 19 18 H10 L4 22 V18 Q2 18 2 15 V6 Q2 3 5 3 Z"/>
+      <path d="M7 8 H17 M7 13 H14"/>
+    </g>
+    <g id="trainer-icon" class="icon">
+      <path d="M3 3 V21 H22 M7 16 L12 11 L16 13 L22 5"/>
+    </g>
+    <g id="judge-icon" class="icon">
+      <rect x="3" y="2" width="18" height="20" rx="3"/>
+      <path d="M7 12 L11 16 L18 8"/>
+    </g>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #222; }
+      .name { font-size: 23px; font-weight: 600; }
+      .detail { font-size: 16px; fill: #666; }
+      .label { font-size: 14px; fill: #777; text-anchor: middle; }
+      .node { fill: #fff; stroke: #d8d8d8; filter: url(#shadow); }
+      .input { fill: #f3f3f3; }
+      .icon { fill: none; stroke: #777; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .edge { fill: none; stroke: #888; stroke-width: 1.5; marker-end: url(#arrow); }
+      .loop { fill: none; stroke: #2563eb; stroke-width: 2.5; marker-end: url(#loop-arrow); }
+      .accent { fill: #2563eb; }
+      .feedback { fill: #2563eb; font-size: 16px; font-weight: 500; text-anchor: middle; }
+    </style>
+  </defs>
+  <rect x=".5" y=".5" width="1159" height="431" rx="16" fill="#fafafa" stroke="#e8e8e8"/>
+
+  <rect x="318" y="28" width="220" height="104" rx="12" class="node input"/>
+  <use href="#dataset-icon" x="340" y="51"/>
+  <text x="376" y="73" class="name">Dataset</text>
+  <text x="340" y="107" class="detail">Read the imagery</text>
+  <path d="M538 80 H610" class="edge"/>
+  <text x="574" y="65" class="label">imagery</text>
+  <path d="M428 132 V204" class="edge"/>
+  <text x="460" y="175" class="label">views</text>
+
+  <rect x="610" y="28" width="220" height="104" rx="12" class="node input"/>
+  <use href="#encoder-icon" x="632" y="51"/>
+  <text x="668" y="73" class="name">Encoder</text>
+  <text x="632" y="107" class="detail">Extract features</text>
+  <path d="M720 132 V204" class="edge"/>
+  <text x="761" y="175" class="label">features</text>
+
+  <rect x="32" y="204" width="236" height="110" rx="12" class="node"/>
+  <use href="#oracle-icon" x="54" y="226"/>
+  <text x="90" y="248" class="name">Oracle</text>
+  <text x="54" y="284" class="detail">Choose useful sites</text>
+  <path d="M268 260 H318" class="edge"/>
+  <text x="293" y="244" class="label">sites</text>
+
+  <rect x="318" y="204" width="220" height="110" rx="12" class="node"/>
+  <use href="#vlm-icon" x="340" y="226"/>
+  <text x="376" y="248" class="name">VLM</text>
+  <text x="340" y="284" class="detail">Label in parallel</text>
+  <path d="M538 260 H610" class="loop"/>
+  <text x="574" y="244" class="label accent">labels</text>
+
+  <rect x="610" y="204" width="220" height="110" rx="12" class="node"/>
+  <use href="#trainer-icon" x="632" y="226"/>
+  <text x="668" y="248" class="name">Trainer</text>
+  <text x="632" y="284" class="detail">Learn &amp; predict</text>
+  <path d="M830 260 H902" class="loop"/>
+  <text x="866" y="244" class="label accent">map</text>
+
+  <rect x="902" y="204" width="226" height="110" rx="12" class="node"/>
+  <use href="#judge-icon" x="924" y="226"/>
+  <text x="960" y="248" class="name">Judge</text>
+  <text x="924" y="284" class="detail">Review the map</text>
+  <path d="M1015 314 V372 Q1015 388 999 388 H444 Q428 388 428 372 V314" class="loop"/>
+  <text x="722" y="370" class="feedback">Targeted goals for the next round</text>
+</svg>

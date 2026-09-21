@@ -1,0 +1,157 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Judge: side-by-side views of imagery and map, one sub-agent, a 1 to 10 score.
+
+The live judge draws `n_panels` fresh views of the spatial quadtree per iteration (random paths at
+distinct zooms in distinct cells, imagery beside map, the quadrant grid on both) and writes
+judge.json (what the stop rule reads). Its findings go to the spatial memory: one `judge` record
+per view at that view's path, one at the whole region with the score and what would reach 10,
+and the `goal` tasks it posts: location-free asks, each pointing at a view, for explorers to
+claim. The sheet keeps its native size.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from dira import meta, quadtree, read, spatial
+from dira.agents import prompts
+from dira.core import read_json
+from dira.memory import Memory
+from dira.project import Project
+
+PANEL_COVER = 0.5  # a view needs this share of imaged units to be judged
+
+
+def pick_panels(project: Project, t: int) -> list[str]:
+    """`n_panels` view paths at distinct zooms (2 to the leaf) in distinct cells, each imaged at
+    least PANEL_COVER; a zoom with nothing imaged enough falls back to its best-covered view."""
+    k, case = project.k, project.case
+    rng = project.rng(5, t)
+    n = int(k["n_panels"])
+    ds = case.dataset
+    depth = quadtree.depth(int(ds.side))
+    zooms = list(range(min(2, depth), depth + 1))
+    out: list[str] = []
+    cells: set[int] = set()
+
+    def cover(p: str) -> float:
+        return quadtree.imaged_share(ds, p)
+
+    def cell_of(p: str) -> int:
+        return panel_meta(project, p)["cell"]
+
+    for z in np.resize(rng.permutation(zooms), n):
+        every = ["/".join(q) for q in itertools.product("1234", repeat=int(z))]
+        paths = [every[i] for i in rng.permutation(len(every))]
+        path = next((p for p in paths if cover(p) >= PANEL_COVER and cell_of(p) not in cells), None)
+        if path is None:
+            path = max(paths, key=cover)
+        cells.add(cell_of(path))
+        out.append(path)
+    return out
+
+
+def panel_meta(project: Project, path: str) -> dict:
+    case = project.case
+    ds = case.dataset
+    unit = quadtree.center_unit(ds, path)
+    depth = quadtree.depth(int(ds.side))
+    cell = int(case.unit_cell[unit])
+    zoom = len(quadtree.parse(path))
+    return {"path": path, "zoom": zoom, "depth": depth, "cell": cell, "unit": unit}
+
+
+def render_panels(
+    project: Project, panels: list[str], metas: list[dict], out_dir: Path, t: int
+) -> list[Path]:
+    case = project.case
+    ds = case.dataset
+    map_class = np.load(project.it_dir(t) / "map_class.npy")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for i, (path, m) in enumerate(zip(panels, metas)):
+        title = f'panel {i + 1} · path "{path}" · zoom {m["zoom"]} of {m["depth"]}'
+        rows = read.default_rows(ds, m["unit"])
+        exprs = read.default_exprs(ds)
+        img = spatial.view_image(case, path, rows, exprs, map_class, None, title=title)
+        paths.append(out_dir / f"panel_{i + 1}.png")
+        img.save(paths[-1])
+    return paths
+
+
+def sheet_panels(paths: list[Path], out: Path, gap: int = 12) -> Path:
+    imgs = [Image.open(p).convert("RGB") for p in paths]
+    pw, ph = max(i.width for i in imgs), max(i.height for i in imgs)
+    cols = math.ceil(math.sqrt(len(imgs)))
+    rows = math.ceil(len(imgs) / cols)
+    w = cols * pw + (cols - 1) * gap
+    sheet = Image.new("RGB", (w, rows * ph + (rows - 1) * gap), (255, 255, 255))
+    for i, img in enumerate(imgs):
+        sheet.paste(img, ((i % cols) * (pw + gap), (i // cols) * (ph + gap)))
+    sheet.save(out)
+    return out
+
+
+def due(project: Project, t: int | None = None) -> bool:
+    """Whether iteration `t` (default: current) closes an epoch: the judge runs every
+    `iters_per_epoch` iterations (0: never)."""
+    m = int(project.k["iters_per_epoch"])
+    t = project.iteration if t is None else t
+    return m > 0 and (t + 1) % m == 0
+
+
+def judge(project: Project, t: int | None = None) -> dict:
+    """Score iteration `t` (default: current) on fresh views, file the findings and the goal
+    tasks in the memory, and write judge.json (what the stop rule reads)."""
+    t = project.iteration if t is None else t
+    if not due(project, t):
+        return {"iteration": t, "skipped": True}
+    it = project.it_dir(t)
+    filed = read_json(it / "judge.json")  # a resumed iteration: its findings are already filed
+    if filed is not None:
+        return filed
+    panels = pick_panels(project, t)
+    out_dir = it / "panels"
+    metas = [panel_meta(project, p) for p in panels]
+    paths = render_panels(project, panels, metas, out_dir, t)
+    sheet = sheet_panels(paths, out_dir / "panels.png")
+    ds = project.case.dataset
+    prompt = prompts.judge(project.case, panels, [quadtree.units_across(ds, p) for p in panels])
+    job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, "judge", sheet)
+    res = project.run(job, model=project.k.get("judge_model"))
+    data = res.data or {}
+    usd = None if res.cost_usd is None else round(res.cost_usd, 4)
+    project.ledger({"stage": "judge", "iteration": t, "n": 1, "usd": usd})
+    goals = [g for g in (data.get("tasks") or []) if isinstance(g, dict)]
+    views = [v for v in (data.get("views") or []) if isinstance(v, dict) and v.get("note")]
+    out = {
+        "iteration": t,
+        "cells": [m["cell"] for m in metas],
+        "panels_meta": metas,
+        "score": data.get("score"),
+        "improve": data.get("improve", res.note),
+        "views": views,
+        "tasks": goals,
+        "panels": [str(p.relative_to(project.root)) for p in paths],
+        "sheet": str(sheet.relative_to(project.root)),
+        "usd": usd,
+    }
+    mem = Memory(project.root)
+    summary = f"score {out['score']}/10. improve: {out['improve']}"
+    mem.add("judge", "", "judge", t, summary, meta={"score": out["score"]})
+    known = {m["path"] for m in metas}
+    for v in views:
+        path = str(v.get("path") or "").strip()
+        if path in known:
+            mem.add("judge", path, "judge", t, " ".join(str(v["note"]).split()))
+    out["goals"] = meta.post_goals(project, mem, goals[: int(project.k["batch_size"])])
+    (it / "judge.json").write_text(json.dumps(out, indent=1))
+    return out

@@ -1,0 +1,131 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Two iterations with every mechanism on: notes, explorers, mistake reviews."""
+
+import json
+
+from dira import loop
+from dira.agents.runner import read_jsonl
+from dira.memory import Memory
+from tests.fixtures.fake_cli import install
+from tests.fixtures.synthetic_project import project
+
+MEMORY = {"unit-read_memory", "unit-claim_task", "unit-write_memory", "unit-review_mistake"}
+
+
+def test_all_features_two_iterations(tmp_path, world, monkeypatch):
+    install(tmp_path, monkeypatch.setenv, FAKE_ERROR="0.3", FAKE_NOTE="1", FAKE_EXPLORE="1")
+    p = project(tmp_path, world, advanced={"new_cells_per_iter": 2}, labelers=8)
+    k = p.k
+    log = loop.run(p, 2)
+    it, it1 = p.root / "iterations" / "000", p.root / "iterations" / "001"
+    assert log[0]["label"]["failed"] == 0 and log[0]["label"]["notes"] >= 1
+    assert log[0]["label"]["found"] == 0 and log[1]["label"]["found"] == 1
+    assert all(lg["label"]["unclaimed"] == 0 and lg["label"]["unlocated"] == 0 for lg in log)
+    assert log[0]["label"]["seed"]["cells"] and "seed" not in log[1]["label"]
+    explorers, reviewers = [], []
+    for d in sorted((it1 / "runs" / "label").glob("*")):
+        recs = read_jsonl(d / "tools.jsonl")
+        tools = [r["tool"] for r in recs]
+        views = [r for r in recs if r["tool"] == "read" and r["args"].get("path") is not None]
+        if tools.count("claim_task") == 2:  # a goal claimed, then pinned at x and y
+            explorers.append(d.name)
+            assert tools[:3] == ["claim_task", "read_memory", "read"]  # briefed by the prompt
+            assert len(views) == 4 and "write_memory" in tools
+        if "review_mistake" in tools:
+            reviewers.append(d.name)
+            assert tools[:2] == ["claim_task", "read"]
+            assert tools.index("review_mistake") > tools.index("read")
+    assert len(explorers) == 1
+    nx0 = json.loads((it / "next.json").read_text())
+    assert nx0["goals"] == 1  # the judge's goal counts against the batch
+    posted = sum(len(v) for v in nx0["tasks"].values())
+    assert nx0["goals"] + posted == k["batch_size"]
+    assert nx0["n_mistakes"] == len(nx0["tasks"]["mistake"]) == len(reviewers) >= 1
+    assert log[1]["label"]["n"] == k["batch_size"]  # one job per task, one wave
+    s1 = log[1]["label"]
+    assert s1["reviewed"] == len(reviewers) == s1["defended"] + s1["dropped"]
+    assert s1["unreviewed"] == 0 and s1["lookalikes"] <= s1["defended"]
+    run_dirs = sorted((it / "runs" / "label").glob("*"))
+    for d in run_dirs:
+        tools = read_jsonl((d / "tools.jsonl"))
+        read = [r for r in tools if r["tool"] == "read"]
+        assert [r["n_images"] for r in read] == [0, 1]
+        assert [r["tool"] for r in tools[:2]] == ["claim_task", "read"]  # no read_memory first
+    argv = json.loads((p.root / "acp" / "argv.json").read_text())  # the run's one Copilot process
+    avail = argv[argv.index("--available-tools") + 1 :]
+    assert MEMORY <= set(avail) and "web_search" not in avail
+    assert "--disable-builtin-mcps" in argv and "--allow-all-urls" not in argv
+    sent = [json.loads(f.read_text()) for f in (p.root / "acp").glob("prompt-*.json")]
+    labelers = [x for x in sent if "label one location" in x["prompt"]]
+    assert len(labelers) >= 2 * k["batch_size"]
+    assert all("# Open tasks" in x["prompt"] and "# Brief" in x["prompt"] for x in labelers)
+    assert all(x["mcp"] and not x["image"] for x in labelers)  # the unit server, no attachment
+    judges = [x for x in sent if "You judge a map" in x["prompt"]]
+    assert len(judges) == 2 and all(x["image"] and not x["mcp"] for x in judges)  # the sheet only
+    assert not (it / "runs" / "judge" / "tools.jsonl").exists()  # no unit server, no tools
+    m = Memory(p.root)
+    st = m.state()
+    memos = m.notes(st)
+    assert len(memos) >= log[0]["label"]["notes"] >= 1
+    assert sum(r.text.startswith("- fake note from") for r in memos) >= 1  # claimers too
+    assert all(r.path for r in memos)  # every note names the view it applies to
+    claims = [
+        e
+        for x in m.tasks(st=st)
+        for e in x.events
+        if e["op"] == "claim" and str(e["by"])[1:3] == "0_"  # iteration 0 jobs
+    ]
+    assert len(claims) == len(run_dirs)
+    cv = json.loads((it / "cv.json").read_text())
+    assert 0.3 <= cv["mean_confidence_factor"] <= 1.0
+    jd = json.loads((it / "judge.json").read_text())
+    assert len(jd["panels_meta"]) == 4 and jd["improve"]
+    assert all(2 <= m_["zoom"] <= 3 and m_["path"] for m_ in jd["panels_meta"])
+    assert len({m_["zoom"] for m_ in jd["panels_meta"]}) == 2  # both zoomed-in levels drawn
+    views = m.of_kind("judge", st)
+    heads = [x for x in views if x.path == ""]
+    assert len(heads) == 2 and f"score {jd['score']}/10" in heads[0].text
+    assert "improve: fake" in heads[0].text and heads[0].meta["score"] == jd["score"]
+    at_views = [x for x in views if x.iteration == 0 and x.path]
+    assert sorted(x.path for x in at_views) == sorted(m_["path"] for m_ in jd["panels_meta"])
+    assert all(x.creator == "judge" and x.text.startswith("fake: speckle") for x in at_views)
+    goals = [x for x in m.tasks(st=st) if x.kind == "goal"]
+    assert len(goals) == 2 and goals[0].status == "done" and goals[0].creator == "judge"
+    assert goals[0].meta["found_by"] == goals[0].jobs[0] == goals[0].by == explorers[0]
+    assert goals[0].unit is not None and {"x", "y"} <= set(goals[0].meta)
+    assert goals[0].meta["predicted"] in p.case.classes and "uncertainty" in goals[0].meta
+    assert goals[0].events[-1]["text"].startswith("label: ") and goals[0].path.count("/") == 2
+    assert goals[1].status == "open" and goals[1].iteration == 2  # posted by judge 1
+    assert jd["tasks"] == [{"goal": "fake: find water the map misses", "path": ""}]
+    assert jd["goals"] == [goals[0].id] and all("path" in m_ for m_ in jd["panels_meta"])
+    nx1 = json.loads((it1 / "next.json").read_text())
+    assert goals[0].unit not in nx1["next_sites"]
+    assert nx0["goals"] == 1 and nx0["min_sep_m"] == 140.0 and nx0["stop"] is False
+    mistakes = [st[i] for i in nx0["tasks"]["mistake"]]
+    verdicts = {}
+    for x in mistakes:
+        opening = next(h for h in x.history if h["kind"] == "mistake" and h["iteration"] == 1)
+        assert opening["meta"]["label"] in p.case.classes
+        assert opening["meta"]["model"] != opening["meta"]["label"]
+        (review,) = [e for e in x.events if e["op"] == "review" and str(e["by"]).startswith("j1_")]
+        assert review["decision"] in ("drop", "defend") and review["by"] in reviewers
+        verdicts[x.id] = review["decision"]
+    # a lookalike's unit may be reopened by the next batch, so read its `similar` opening
+    sims = [(x, h) for x in m.tasks(st=st) for h in x.history if h["kind"] == "similar"]
+    assert len(sims) == s1["lookalikes"]
+    for x, h in sims:
+        assert x.creator == h["by"] and h["status"] == "done" and h["meta"]["mistake"] in st
+        assert verdicts[h["meta"]["mistake"]] == "defend"
+        first = next(g for g in st[h["meta"]["mistake"]].history if g["kind"] == "mistake")
+        assert h["meta"]["wrong"] == first["meta"]["model"]
+    labels = p.labels()
+    dropped = [x.unit for x in mistakes if verdicts[x.id] == "drop"]
+    for u in dropped:
+        rows = labels[labels["unit"] == u]
+        assert rows[rows["iteration"] == 0]["dropped"].all()
+        assert (rows["iteration"] == 1).sum() == 1 and not rows[rows["iteration"] == 1][
+            "dropped"
+        ].any()
+    assert s1["dropped"] == len(dropped)

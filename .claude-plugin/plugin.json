@@ -1,0 +1,6 @@
+{
+  "name": "dira",
+  "version": "0.1.0",
+  "description": "DIRA: map one GeoTIFF from zero labels with sub-agents run through your coding CLI.",
+  "author": { "name": "Akram Zaytar" }
+}

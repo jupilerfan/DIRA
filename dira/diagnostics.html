@@ -1,0 +1,793 @@
+<!doctype html>
+<!-- Copyright (c) Microsoft Corporation. All rights reserved. Licensed under the MIT License. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DIRA diagnostics</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root{--ink:#1a1a19;--ink2:#52514e;--mute:#8a8985;--hair:#e3e2dc;--bg2:#f6f5f1;--drawer:480px}
+*{box-sizing:border-box}
+html,body{margin:0;font:14px/1.45 -apple-system,Helvetica,Arial,sans-serif;color:var(--ink);background:#fff}
+body{padding:20px 24px 60px}
+body.open{padding-right:calc(var(--drawer) + 24px)}
+header h1{font-size:17px;margin:0 0 2px;font-weight:600}
+.sub{color:var(--mute);font-size:12.5px;margin-bottom:14px;word-break:break-all}
+h2{font-size:15px;margin:26px 0 8px;font-weight:600}
+h3{font-size:13px;margin:18px 0 4px;font-weight:600}
+h4{margin:16px 0 4px;font-size:13px;color:var(--ink2)}
+.hint{color:var(--mute);font-size:12px;font-weight:400;margin-left:8px}
+.mono{font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all}
+.bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px}
+#its{display:flex;gap:6px;flex-wrap:wrap}
+#its button{min-width:30px;height:30px;border-radius:15px;border:1px solid var(--hair);background:#fff;color:var(--ink2);cursor:pointer;font:600 12px/1 inherit;padding:0 9px;transition:background .15s,color .15s}
+#its button:hover:not(.on){background:var(--bg2)}
+#its button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.phase{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.keys{margin-left:auto;color:var(--mute);font-size:12px}
+.keys kbd{display:inline-block;border:1px solid var(--hair);border-radius:4px;padding:0 5px;font:11px/18px inherit;background:var(--bg2);color:var(--ink2)}
+.mem{display:flex;gap:16px;align-items:flex-start}
+.stage{position:relative;flex:1;min-width:0;height:clamp(520px,calc(100vh - 220px),860px);border-radius:10px;overflow:hidden;border:1px solid var(--hair)}
+#map{position:absolute;inset:0}
+.leaflet-container{font:inherit}
+.leaflet-control-attribution{font-size:10px;background:rgba(255,255,255,.6)}
+.offline{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:13px;padding:24px;text-align:center}
+.side{display:flex;flex-direction:column;gap:12px;width:280px;flex:none}
+.glass{background:#fff;border:1px solid var(--hair);border-radius:10px}
+#legend{padding:8px 10px 10px;display:flex;flex-direction:column;gap:1px;font-size:12px}
+#legend .t,#agents .t{font-weight:600;color:var(--ink);padding:0 4px 4px}
+#legend button,#agents button{display:flex;align-items:center;gap:6px;border:0;background:none;cursor:pointer;color:var(--ink2);padding:3px 4px;border-radius:6px;font:inherit;text-align:left;width:100%;transition:opacity .15s}
+#legend button{gap:8px}
+#legend button:hover,#agents button:hover{background:rgba(0,0,0,.04)}
+#legend button.off{opacity:.38}
+#legend button .n{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums;padding-left:12px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:radial-gradient(circle at 50% 50%,var(--c) 0,var(--c) 45%,transparent 100%)}
+.stk{display:inline-block;width:11px;height:11px;border-radius:2px 2px 4px 2px;background:var(--c);transform:rotate(-8deg);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+#legend .dot{width:12px;height:12px}
+.verdict{padding:10px 12px;cursor:pointer;display:none}
+.verdict .hero{font-size:22px;font-weight:600;line-height:1}
+.verdict .hero small{font-size:12px;color:var(--mute);font-weight:400;margin-left:4px}
+.verdict p{margin:6px 0 0;font-size:12.5px;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.verdict:hover p{-webkit-line-clamp:unset}
+#agents{padding:8px 10px 10px;font-size:12px;display:none;flex-direction:column;gap:2px;max-height:260px;overflow-y:auto}
+#agents button.on{background:var(--bg2)}
+#agents button b{color:var(--ink);font-weight:600;font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+#agents button .r{margin-left:auto;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+#agents .bad{color:#8a2a2a}
+#tip{position:absolute;z-index:950;pointer-events:none;background:rgba(26,26,25,.92);color:#fff;font-size:12px;padding:6px 9px;border-radius:8px;max-width:300px;line-height:1.35}
+#tip b{font-weight:600}
+#tip .k{opacity:.7}
+.tag{display:inline-block;background:var(--bg2);color:var(--ink2);border-radius:4px;padding:0 6px;font-size:12px;margin-right:6px;line-height:20px;vertical-align:middle;white-space:nowrap}
+.tag.k{color:#fff}
+.tag.ok{background:#e6f3ea;color:#1f6b3a}
+.tag.warn{background:#fbe9e9;color:#8a2a2a}
+button.tag{border:0;cursor:pointer;font:inherit;font-size:12px}
+button.tag:hover{background:var(--hair)}
+aside#drawer{position:fixed;top:0;right:0;bottom:0;width:var(--drawer);max-width:100vw;background:#fff;border-left:1px solid var(--hair);box-shadow:-8px 0 24px rgba(0,0,0,.06);z-index:1000;overflow-y:auto;padding:0 18px 40px;font-size:13.5px}
+aside#drawer .dh{position:sticky;top:0;background:#fff;padding:14px 0 8px;border-bottom:1px solid var(--hair);margin-bottom:12px;z-index:1}
+aside#drawer .dh .title{font-size:16px;font-weight:600;margin:4px 0 2px}
+aside#drawer .dh .chips{display:flex;flex-wrap:wrap;gap:4px 0;align-items:center}
+aside#drawer .close{position:absolute;right:0;top:12px;border:0;background:none;font-size:20px;cursor:pointer;color:var(--ink2);line-height:1}
+.small{font-size:12px;color:var(--mute);font-weight:400}
+.card{border:1px solid var(--hair);border-radius:8px;padding:8px 10px;margin:8px 0;background:#fff}
+.card .ch{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);margin-bottom:4px;flex-wrap:wrap}
+.card .ch b{color:var(--ink)}
+.card .ch .r{margin-left:auto;color:var(--mute);white-space:nowrap}
+.card.text{border-left:3px solid var(--c);padding-left:10px}
+.card.think{background:var(--bg2);border-color:transparent;font-size:12.5px;color:var(--ink2)}
+.card.err{background:#fbe9e9;border-color:#f3c6c6}
+.card.answer{border-color:#cfd8e6;background:#f7f9fc}
+.card.mine{box-shadow:inset 3px 0 0 var(--c)}
+.ev{position:relative;padding:6px 0 6px 20px;border-left:2px solid var(--hair);margin-left:6px}
+.ev::before{content:"";position:absolute;left:-7px;top:12px;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle,var(--c) 0,var(--c) 40%,transparent 100%)}
+.ev .h{font-size:12px;color:var(--ink2)}
+.ev .h b{color:var(--ink);text-transform:capitalize}
+.ev .body{margin-top:2px}
+details.sess{margin:6px 0 10px 20px;border:1px solid var(--hair);border-radius:8px;padding:0 10px}
+details.sess summary{cursor:pointer;padding:8px 0;font-size:12.5px;color:var(--ink2)}
+details.sess summary b{color:var(--ink)}
+details.sess[open] summary{border-bottom:1px solid var(--hair)}
+pre{background:var(--bg2);border:1px solid var(--hair);border-radius:6px;padding:8px 10px;white-space:pre-wrap;font:12px/1.4 ui-monospace,Menlo,monospace;margin:4px 0;overflow-x:auto}
+.clamp{max-height:120px;overflow:hidden;position:relative}
+.clamp::after{content:"";position:absolute;left:0;right:0;bottom:0;height:36px;background:linear-gradient(transparent,#fff)}
+.card.think .clamp::after{background:linear-gradient(transparent,var(--bg2))}
+.more{border:0;background:none;color:#2a4f8a;cursor:pointer;font-size:12px;padding:2px 0}
+table.f{border-collapse:collapse;font-size:12.5px;margin:6px 0}
+table.f td{padding:2px 10px 2px 0;vertical-align:top}
+table.f td:first-child{color:var(--mute);white-space:nowrap}
+.imgs{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:6px}
+.imgs img{width:100%;border-radius:4px;display:block;border:1px solid var(--hair)}
+.imgs .cap{font-size:11px;color:var(--mute);margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.here{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+#classes{display:flex;gap:6px 12px;flex-wrap:wrap;font-size:12px;color:var(--ink2);padding:0 4px}
+/* profile */
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+table.p{border-collapse:collapse;margin:4px 0 14px;font-size:13px}
+table.p th,table.p td{text-align:left;padding:3px 10px 3px 0;border-bottom:1px solid var(--hair);white-space:nowrap;vertical-align:top}
+table.p th{color:var(--mute);font-weight:500}
+table.p td.n,table.p th.n{text-align:right;font-variant-numeric:tabular-nums}
+.pbar{display:inline-block;height:9px;vertical-align:middle;border-radius:2px}
+#tl{display:block;margin-top:8px;max-width:100%}
+.lane-label{font-size:11px;fill:var(--mute)}
+.head-label{font-size:11px;fill:var(--ink);font-weight:600}
+rect.span{cursor:pointer;stroke:rgba(0,0,0,.18);stroke-width:.5}
+rect.span:hover{stroke:#000;stroke-width:1.2}
+.tick{stroke:var(--hair)}
+.tick-label{font-size:10px;fill:var(--mute)}
+#ptip{position:fixed;pointer-events:none;background:#111;color:#fff;padding:6px 9px;border-radius:4px;font-size:12px;display:none;max-width:420px;white-space:pre-wrap;z-index:20}
+#reset{font:inherit;font-size:12px;padding:2px 8px;margin-left:8px}
+</style>
+</head>
+<body>
+<header><h1 id="name"></h1><div class="sub" id="sub"></div></header>
+
+<section id="memory">
+  <h2>Shared memory <span class="hint">what the agents wrote and did, iteration by iteration; drag and scroll to move around, click a mark to read it</span></h2>
+  <div class="bar">
+    <div id="its"></div>
+    <div class="phase" id="phase"></div>
+    <div class="keys"><kbd>←</kbd> <kbd>→</kbd> iteration · <kbd>esc</kbd> close</div>
+  </div>
+  <div class="mem">
+    <div class="stage">
+      <div id="map"></div>
+      <div id="tip" hidden></div>
+    </div>
+    <div class="side">
+      <div id="verdict" class="verdict glass"></div>
+      <div id="agents" class="glass"></div>
+      <div id="legend" class="glass"></div>
+      <div id="classes"></div>
+    </div>
+  </div>
+</section>
+
+<section id="profile">
+  <h2>Latency profile <span class="hint">where the wall clock went</span></h2>
+  <div class="sub" id="psub"></div>
+  <div class="row">
+    <div><h3>Head stages, by wall clock</h3><table class="p" id="stages"></table></div>
+    <div><h3>Inside the jobs, per stage</h3><table class="p" id="cats"></table></div>
+    <div><h3>Longest single spans</h3><table class="p" id="top"></table></div>
+  </div>
+  <h3>Timeline <span class="hint">click a head stage to zoom, empty space to reset</span><button id="reset">reset</button></h3>
+  <svg id="tl"></svg>
+  <div id="ptip"></div>
+</section>
+
+<aside id="drawer" hidden><div class="dh" id="dh"></div><div id="dbody"></div></aside>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('#name').textContent = `${D.name} · iteration ${D.iteration}`;
+$('#sub').textContent = `${D.image} · run state ${D.root}`;
+$('#classes').innerHTML = D.classes.map((c, i) => `<span><i class="sw" style="background:${D.colors[i]}"></i>${esc(c)}</span>`).join('');
+
+/* ================= shared memory on the map ================= */
+(function memory() {
+if (typeof L === 'undefined') {
+  $('.stage').innerHTML = '<div class="offline">The map needs Leaflet from unpkg.com and could not load it. Open this page with internet access.</div>';
+  return;
+}
+// every kind of record, in legend order, on a flat palette of five colors
+const C = {unsure: '#1e8bff', pick: '#9a9a96', wrong: '#e5322d', note: '#f5a300', judge: '#8b5cf6', doc: '#3d3d3b'};
+const KIND = {
+  uncertain: {act: 'Uncertain', c: C.unsure, g: '?'},
+  seed:      {act: 'Seed',      c: C.pick,   g: '·'},
+  random:    {act: 'Random',    c: C.pick,   g: '·'},
+  mistake:   {act: 'Mistake',   c: C.wrong,  g: '!'},
+  similar:   {act: 'Similar',   c: C.wrong,  g: '≈'},
+  note:      {act: 'Note',      c: C.note,   g: '✎'},
+  judge:     {act: 'Finding',   c: C.judge,  g: '★'},
+  goal:      {act: 'Goal',      c: C.judge,  g: '◎'},
+  brief:     {act: 'Brief',     c: C.doc,    g: '☰'},
+};
+const SEEN = new Set();
+for (const e of D.events) if (e.kind) { SEEN.add(e.kind); KIND[e.kind] ??= {act: e.kind, c: C.pick, g: '·'}; }
+const KINDS = Object.keys(KIND);
+const TASKS = new Set(D.task_kinds);
+const COLOR = Object.fromEntries(KINDS.map(k => [k, KIND[k].c]));
+const RGB = Object.fromEntries(KINDS.map(k => [k, [1, 3, 5].map(i => parseInt(COLOR[k].slice(i, i + 2), 16))]));
+const rgba = (k, a) => `rgba(${RGB[k][0]},${RGB[k][1]},${RGB[k][2]},${a})`;
+const BASE_R = {seed: 9.5, uncertain: 9.5, random: 9.5, goal: 11, mistake: 10, similar: 9.5};
+const STICKER = 26;  // px at the fitted zoom
+const REC = Object.fromEntries(D.records.map(r => [r.id, r]));
+const EV_OF = {};
+for (const e of D.events) (EV_OF[e.id] ??= []).push(e);
+const defense = e => e.op === 'review' && e.similar;  // a defended mistake that moved its holder to a lookalike
+const LAST_IT = D.events.reduce((m, e) => Math.max(m, e.it), 0);
+const PRESENT = KINDS.filter(k => SEEN.has(k) && k !== 'brief');  // the brief has its own legend row
+const clock = t => new Date(t * 1000).toISOString().slice(11, 19);
+const secs = s => s == null ? '' : s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : s >= 1 ? `${s.toFixed(s < 10 ? 1 : 0)} s` : `${Math.round(s * 1000)} ms`;
+const usd = x => x ? `$${x.toFixed(2)}` : '';
+const hash32 = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
+const labelOf = t => /^label: /.test(t || '') ? t.slice(7).split('.')[0] : null;
+const VERDICT = /^score \d+\/10\.?\s*(?:improve:)?\s*/;  // the judge's summary line; its score rides on the record
+const ID = /^M\d{4}$/;
+
+/* ---------- geometry: the region's corners (WGS84, or a unit square without geography) */
+const GEO = Array.isArray(D.corners);
+const [TL, TR, BL, BR] = GEO ? D.corners : [[0, 1], [1, 1], [0, 0], [1, 0]];  // [x, y]
+function ll(fx, fy) {  // fraction of the region (x right, y down) -> map coordinate
+  const top = [TL[0] + (TR[0] - TL[0]) * fx, TL[1] + (TR[1] - TL[1]) * fx];
+  const bot = [BL[0] + (BR[0] - BL[0]) * fx, BL[1] + (BR[1] - BL[1]) * fx];
+  return L.latLng(top[1] + (bot[1] - top[1]) * fy, top[0] + (bot[0] - top[0]) * fy);
+}
+const frac = p => [(p.lng - TL[0]) / (TR[0] - TL[0]), (p.lat - TL[1]) / (BL[1] - TL[1])];
+function box(path) {
+  let x0 = 0, y0 = 0, x1 = 1, y1 = 1;
+  for (const q of (path || '').split('/').filter(Boolean).map(Number)) {
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    [x0, x1] = (q === 1 || q === 3) ? [x0, mx] : [mx, x1];
+    [y0, y1] = (q === 1 || q === 2) ? [y0, my] : [my, y1];
+  }
+  return [x0, y0, x1, y1];
+}
+const QUAD = new Map();
+const quad = path => { if (!QUAD.has(path)) { const [x0, y0, x1, y1] = box(path); QUAD.set(path, [ll(x0, y0), ll(x1, y0), ll(x1, y1), ll(x0, y1)]); } return QUAD.get(path); };
+const CENTER = new Map();
+const center = path => { if (!CENTER.has(path)) { const [x0, y0, x1, y1] = box(path); CENTER.set(path, ll((x0 + x1) / 2, (y0 + y1) / 2)); } return CENTER.get(path); };
+function pathOf(i, j, depth) {
+  const q = [];
+  for (let l = depth - 1; l >= 0; l--) q.push(1 + ((i >> l) & 1) + 2 * ((j >> l) & 1));
+  return q.join('/');
+}
+const project = pts => pts.map(p => map.latLngToContainerPoint(p));
+function trace(ctx, pts) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); }
+
+/* ---------- replay: the memory as it stood at the end of iteration k */
+function stateAt(k) {
+  const st = new Map();
+  for (const e of D.events) {
+    if (e.it > k) continue;
+    let s = st.get(e.id);
+    if (e.op === 'add') { s = {id: e.id, kind: e.kind, status: TASKS.has(e.kind) ? 'open' : '', by: null, path: e.path ?? '', fx: e.fx ?? null, fy: e.fy ?? null, it: e.it, wave: e.it}; st.set(e.id, s); }
+    if (!s) continue;
+    if (e.op === 'reopen') { s.kind = e.kind; s.status = 'open'; s.by = null; s.wave = e.it; }
+    else if (e.op === 'claim') { s.status = 'claimed'; s.by = e.by; }
+    else if (e.op === 'release') { s.status = 'open'; s.by = null; }
+    else if (e.op === 'done') { s.status = 'done'; s.by = e.by; }
+    else if (e.op === 'locate') { if (e.fx != null) { s.fx = e.fx; s.fy = e.fy; } if (e.path) s.path = e.path; }
+    s.it = e.it;
+  }
+  for (const s of st.values()) s.where = s.fx != null ? 'unit' : s.path !== '' ? 'view' : 'region';
+  return st;
+}
+const spot = s => s.where === 'unit' ? ll(s.fx, s.fy) : s.where === 'region' ? ll(0, 0) : center(s.path);
+
+let cur = LAST_IT;
+let st = new Map();
+let marks = [], stickers = [], stickerPx = STICKER, zf = 1;  // a unit-level record is a mark; a view- or region-level one a sticker
+let hidden = new Set(), FINAL = null;  // FINAL: the memory as it ends, for records hidden by the scrubber
+let selected = null, selectedJob = null, hover = null;
+let CANVAS = null, layoutDirty = true;
+
+/* ---------- map: satellite imagery under the marks; a plain canvas when the data has no geography */
+const map = L.map('map', {crs: GEO ? L.CRS.EPSG3857 : L.CRS.Simple, zoomControl: false, zoomSnap: 0, scrollWheelZoom: false, attributionControl: GEO, minZoom: GEO ? 2 : -4, maxZoom: GEO ? 23 : 16});
+L.control.zoom({position: 'bottomright'}).addTo(map);
+// continuous wheel zoom: Leaflet's debounces the wheel into animated steps of up to four levels and drops ticks that land
+// mid-step; here each tick moves a target zoom and every frame eases the view toward it along the pinch-zoom path
+const WHEEL_PX_PER_LEVEL = 60, ZOOM_TAU_MS = 40, ZOOM_EPS = 0.003;  // Leaflet's normalized wheel units; ease time constant; zoom levels
+let zTarget = null, zAnchor, zFrame = 0, zTime = 0;
+map.getContainer().addEventListener('wheel', e => {
+  e.preventDefault();
+  if (zTarget === null) { map._stop(); map._moveStart(true, false); zTarget = map.getZoom(); zTime = performance.now(); }
+  zTarget = map._limitZoom(zTarget + L.DomEvent.getWheelDelta(e) / WHEEL_PX_PER_LEVEL);
+  zAnchor = map.mouseEventToContainerPoint(e);
+  if (!zFrame) zFrame = requestAnimationFrame(zoomStep);
+}, {passive: false});
+function zoomStep(now) {
+  zFrame = 0;
+  const d = zTarget - map.getZoom(), done = Math.abs(d) < ZOOM_EPS;
+  const z = done ? zTarget : map.getZoom() + d * (1 - Math.exp((zTime - now) / ZOOM_TAU_MS));
+  zTime = now;
+  const half = map.getSize().divideBy(2), shift = zAnchor.subtract(half).multiplyBy(1 - 1 / map.getZoomScale(z));  // the point under the cursor stays put
+  map._move(map.containerPointToLatLng(half.add(shift)), z, {pinch: true, round: false});
+  flush();
+  if (done) { map._moveEnd(true); zTarget = null; } else zFrame = requestAnimationFrame(zoomStep);
+}
+const THEME = GEO
+  ? {bg: '#1c1c1a', ink: '255,255,255', halo: '#000', haloA: 0.45, gridA: l => l === 1 ? 0.75 : 0.6 - 0.05 * l, outlineA: 0.85, labelA: 0.85, shadow: 3}
+  : {bg: '#f2f1ee', ink: '30,30,28', halo: '#fff', haloA: 0.9, gridA: l => l === 1 ? 0.5 : 0.36 - 0.03 * l, outlineA: 0.7, labelA: 0.65, shadow: 0};
+$('#map').style.background = THEME.bg;
+if (GEO) L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom: 23, maxNativeZoom: 19, attribution: 'Esri World Imagery'}).addTo(map);
+const OUTLINE = [ll(0, 0), ll(1, 0), ll(1, 1), ll(0, 1)];
+map.fitBounds(L.latLngBounds(OUTLINE), {padding: [24, 24]});
+const Z0 = map.getZoom();  // the zoom that fits the region: sticker and mark sizes scale from it
+const zoomFactor = () => Math.min(2.2, Math.max(0.7, Math.pow(2, (map.getZoom() - Z0) * 0.35)));
+
+/* ---------- the canvas layer: grid, marks and stickers in one pass */
+let raf = 0;
+const paint = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); };  // once per frame, however often it is asked
+const redraw = () => { layoutDirty = true; paint(); };  // the map moved: positions first
+const flush = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; draw(); } };  // draw now, in the frame that moved the map
+const Layer = L.Layer.extend({
+  onAdd(m) {
+    CANVAS = L.DomUtil.create('canvas', 'leaflet-zoom-animated');
+    CANVAS.style.pointerEvents = 'none';
+    m.getPane('overlayPane').appendChild(CANVAS);
+    this._resize(); this._reset();
+    m.on('moveend zoomend viewreset', this._reset, this);
+    m.on('resize', this._resize, this);
+    m.on('zoomanim', this._zoomAnim, this);
+    m.on('move', this._reposition, this);
+  },
+  onRemove() { L.DomUtil.remove(CANVAS); },
+  _resize() {
+    const size = map.getSize(), dpr = window.devicePixelRatio || 1;
+    CANVAS.width = size.x * dpr; CANVAS.height = size.y * dpr;
+    CANVAS.style.width = size.x + 'px'; CANVAS.style.height = size.y + 'px';
+    redraw();
+  },
+  _reposition() { L.DomUtil.setPosition(CANVAS, map.containerPointToLayerPoint([0, 0])); redraw(); },
+  _reset() { this._center = map.getCenter(); this._zoom = map.getZoom(); this._reposition(); },
+  _zoomAnim(e) {
+    const scale = map.getZoomScale(e.zoom, this._zoom), half = map.getSize().multiplyBy(0.5);
+    const cur = map.project(this._center, e.zoom);
+    const off = half.multiplyBy(-scale).add(cur).subtract(map._getNewPixelOrigin(e.center, e.zoom));
+    L.DomUtil.setTransform(CANVAS, off, scale);
+  },
+});
+
+/* ---------- state: which iteration is shown, which kinds are hidden */
+function refresh() { st = stateAt(cur); rebuild(); }
+function rebuild() {
+  marks = []; stickers = [];
+  const groups = {};
+  for (const s of st.values()) {
+    if (hidden.has(s.kind)) continue;
+    if (s.where === 'unit') marks.push({s, ll: spot(s)});
+    else (groups[s.path] ??= []).push({s, ll: spot(s), rot: (hash32(s.id) - 0.5) * 0.5});
+  }
+  for (const [path, list] of Object.entries(groups)) {  // the slot of each sticker in its fan, in sticker units
+    list.sort((a, b) => a.s.id < b.s.id ? -1 : 1);
+    const n = list.length, per = 8;
+    list.forEach((k, i) => {
+      if (path === '') { k.dx = 0.9 + 0.85 * (i % per); k.dy = 0.9 + 0.9 * Math.floor(i / per); }  // the whole region: rows along its top edge
+      else { k.dx = (i - (n - 1) / 2) * 0.72; k.dy = n > 1 ? (i % 2 ? -0.1 : 0.1) : 0; }  // a view: fanned around its center
+    });
+    stickers.push(...list);
+  }
+  layoutDirty = true; renderPanel(); paint();
+}
+function layout() {
+  for (const m of marks) { const p = map.latLngToContainerPoint(m.ll); m.x = p.x; m.y = p.y; }
+  zf = zoomFactor(); stickerPx = STICKER * zf;
+  for (const k of stickers) { const p = map.latLngToContainerPoint(k.ll); k.x = p.x + k.dx * stickerPx; k.y = p.y + k.dy * stickerPx; }
+}
+function stickerPath(ctx, S) {
+  const h = S / 2, r = S * 0.14, f = S * 0.3;
+  ctx.beginPath();
+  ctx.moveTo(-h + r, -h); ctx.lineTo(h - r, -h); ctx.quadraticCurveTo(h, -h, h, -h + r);
+  ctx.lineTo(h, h - f); ctx.lineTo(h - f, h); ctx.lineTo(-h + r, h); ctx.quadraticCurveTo(-h, h, -h, h - r);
+  ctx.lineTo(-h, -h + r); ctx.quadraticCurveTo(-h, -h, -h + r, -h); ctx.closePath();
+}
+function drawSticker(ctx, k) {
+  const s = k.s, lit = s.id === selected || s.id === hover, fresh = s.it === cur, S = lit ? stickerPx * 1.12 : stickerPx;
+  const glyph = REC[s.id].score ?? KIND[s.kind].g;
+  ctx.save(); ctx.translate(k.x, k.y); ctx.rotate(k.rot);
+  ctx.globalAlpha = (fresh ? 1 : 0.78) * (s.status === 'open' ? 0.8 : 1);
+  ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = lit ? 12 : 6; ctx.shadowOffsetY = 2;
+  stickerPath(ctx, S);
+  ctx.fillStyle = COLOR[s.kind]; ctx.fill();
+  ctx.shadowColor = 'transparent';
+  if (lit) { ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke(); }
+  const h = S / 2, f = S * 0.3;
+  ctx.beginPath(); ctx.moveTo(h, h - f); ctx.lineTo(h - f, h); ctx.lineTo(h - f, h - f); ctx.closePath();
+  ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.round(S * (String(glyph).length > 1 ? 0.42 : 0.52))}px -apple-system,Helvetica,Arial,sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(glyph, -S * 0.04, -S * 0.02);
+  if (s.status === 'done' && TASKS.has(s.kind)) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(-h + S * 0.18, -h + S * 0.18, S * 0.08, 0, 6.29); ctx.fill(); }
+  ctx.restore();
+}
+const GLOW = {};
+function glow(ctx, kind) {
+  if (!GLOW[kind]) { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, rgba(kind, 1)); g.addColorStop(0.5, rgba(kind, 0.9)); g.addColorStop(1, rgba(kind, 0)); GLOW[kind] = g; }
+  return GLOW[kind];
+}
+function draw() {
+  if (!CANVAS) return;
+  const ctx = CANVAS.getContext('2d'), dpr = window.devicePixelRatio || 1, size = map.getSize();
+  if (layoutDirty) { layout(); layoutDirty = false; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, size.x, size.y);
+  drawGrid(ctx, size);
+  ctx.setLineDash([]); ctx.lineJoin = 'round';
+  for (const id of new Set([selected, hover])) {  // the view (or region) a lit sticker speaks about
+    const s = id && st.get(id);
+    if (!s || s.where === 'unit') continue;
+    trace(ctx, project(s.where === 'region' ? OUTLINE : quad(s.path)));
+    ctx.globalAlpha = 0.14; ctx.fillStyle = COLOR[s.kind]; ctx.fill();
+    ctx.globalAlpha = THEME.haloA; ctx.strokeStyle = THEME.halo; ctx.lineWidth = 5; ctx.stroke();
+    ctx.globalAlpha = 1; ctx.strokeStyle = COLOR[s.kind]; ctx.lineWidth = 3; ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  for (const m of marks) {
+    if (m.x < -40 || m.y < -40 || m.x > size.x + 40 || m.y > size.y + 40) continue;
+    const s = m.s, fresh = s.it === cur, isLit = s.id === selected || s.id === hover;
+    let a = fresh ? 0.92 : 0.55;
+    if (s.status === 'open') a *= 0.62;
+    const R = m.R = (BASE_R[s.kind] ?? 9.5) * zf * (fresh ? 1 : 0.85);
+    if (isLit) { ctx.fillStyle = rgba(s.kind, 0.3); ctx.beginPath(); ctx.arc(m.x, m.y, R * 2.6, 0, 6.29); ctx.fill(); }
+    ctx.setTransform(dpr * R * 1.6, 0, 0, dpr * R * 1.6, dpr * m.x, dpr * m.y);  // the glow: the kind's unit gradient, scaled
+    ctx.globalAlpha = a * 0.55; ctx.fillStyle = glow(ctx, s.kind); ctx.beginPath(); ctx.arc(0, 0, 1, 0, 6.29); ctx.fill();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = a; ctx.fillStyle = COLOR[s.kind]; ctx.beginPath(); ctx.arc(m.x, m.y, R * 0.85, 0, 6.29); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (s.status === 'done' && TASKS.has(s.kind)) { ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.beginPath(); ctx.arc(m.x, m.y, R * 0.24, 0, 6.29); ctx.fill(); }
+  }
+  for (const k of stickers) {
+    if (k.x < -60 || k.y < -60 || k.x > size.x + 60 || k.y > size.y + 60) continue;
+    drawSticker(ctx, k);
+  }
+}
+const GRID = {};  // level -> the lines it adds, as map coordinates
+function gridLines(l) {
+  if (!GRID[l]) {
+    const n = Math.pow(2, l), lines = [];
+    for (let i = 1; i < n; i += (l === 1 ? 1 : 2)) { const f = i / n; lines.push([ll(f, 0), ll(f, 1)], [ll(0, f), ll(1, f)]); }
+    GRID[l] = lines;
+  }
+  return GRID[l];
+}
+function drawGrid(ctx, size) {
+  const outline = project(OUTLINE), px = outline[0].distanceTo(outline[1]);
+  ctx.lineCap = 'round';
+  let deepest = 0;
+  for (let l = 1; l <= D.depth; l++) if (px / Math.pow(2, l) >= 44) deepest = l;
+  for (let l = 1; l <= deepest; l++) {
+    const shallow = l === 1;
+    ctx.strokeStyle = `rgba(${THEME.ink},${THEME.gridA(l).toFixed(2)})`;
+    ctx.lineWidth = shallow ? 1.2 : 0.9;
+    ctx.setLineDash(shallow ? [7, 6] : [3, 6]);
+    ctx.beginPath();
+    for (const [a, b] of gridLines(l)) { const p = map.latLngToContainerPoint(a), q = map.latLngToContainerPoint(b); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = `rgba(${THEME.ink},${THEME.outlineA})`; ctx.lineWidth = 1.6;
+  trace(ctx, outline); ctx.stroke();
+  let named = 0;
+  for (let l = 1; l <= deepest; l++) if (px / Math.pow(2, l) >= 110) named = l;
+  if (named) {
+    ctx.font = '10px ui-monospace, Menlo, monospace'; ctx.textBaseline = 'top';
+    ctx.shadowColor = 'rgba(0,0,0,.9)'; ctx.shadowBlur = THEME.shadow; ctx.fillStyle = `rgba(${THEME.ink},${THEME.labelA})`;
+    const n = Math.pow(2, named), b = map.getBounds();
+    const [fx0, fy0] = frac(b.getNorthWest()), [fx1, fy1] = frac(b.getSouthEast());
+    const i0 = Math.max(0, Math.floor(Math.min(fx0, fx1) * n) - 1), i1 = Math.min(n - 1, Math.ceil(Math.max(fx0, fx1) * n) + 1);
+    const j0 = Math.max(0, Math.floor(Math.min(fy0, fy1) * n) - 1), j1 = Math.min(n - 1, Math.ceil(Math.max(fy0, fy1) * n) + 1);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const p = map.latLngToContainerPoint(ll(i / n, j / n));
+      if (p.x < -80 || p.y < -20 || p.x > size.x || p.y > size.y) continue;
+      ctx.fillText(pathOf(i, j, named), p.x + 5, p.y + 4);
+    }
+    ctx.shadowBlur = 0;
+  }
+}
+
+/* ---------- panel: scrubber, phase, verdict, the iteration's agents, the legend */
+function show(k) { cur = k; refresh(); }
+const ITS = [];
+for (let k = 0; k <= LAST_IT; k++) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => show(k); $('#its').appendChild(b); ITS.push(b); }
+const BRIEF = D.records.find(r => r.kind === 'brief');
+$('#legend').innerHTML = `<div class="t">Records <span class="small">· click to hide or show</span></div>` + PRESENT.map(k =>
+  `<button data-k="${k}"><i class="${TASKS.has(k) ? 'dot' : 'stk'}" style="--c:${COLOR[k]}"></i>${KIND[k].act}<span class="n">0</span></button>`).join('')
+  + (BRIEF ? `<button data-open="${esc(BRIEF.id)}" title="read the brief"><i class="stk" style="--c:${COLOR.brief}"></i>Brief<span class="n">read</span></button>` : '');
+const LEG_K = $$('#legend button[data-k]').map(b => ({b, k: b.dataset.k, n: b.querySelector('.n')}));
+const JOBS_AT = {};
+for (const [key, j] of Object.entries(D.jobs)) (JOBS_AT[j.iteration] ??= []).push(key);
+const sw = c => { const i = D.classes.indexOf(c); return i >= 0 ? `<i class="sw" style="background:${D.colors[i]}"></i>` : ''; };
+function renderPanel() {
+  ITS.forEach((b, k) => b.classList.toggle('on', k === cur));
+  const evs = D.events.filter(e => e.it === cur);
+  const last = evs[evs.length - 1];
+  $('#phase').textContent = `iteration ${cur}` + (last ? ` · ${clock(evs[0].t)} → ${clock(last.t)} UTC · ${evs.length} events` : '');
+  const v = D.records.find(r => r.kind === 'judge' && r.path === '' && EV_OF[r.id][0].it === cur && st.has(r.id));
+  const vd = $('#verdict');
+  vd.style.display = v ? 'block' : 'none';
+  if (v) { vd.dataset.id = v.id; vd.innerHTML = `<div class="hero">${esc(v.score ?? '?')}<small>/ 10 · judge</small></div><p>${esc(v.text.replace(VERDICT, ''))}</p>`; }
+  const keys = (JOBS_AT[cur] || []).slice().sort();
+  const ag = $('#agents');
+  ag.style.display = keys.length ? 'flex' : 'none';
+  ag.innerHTML = `<div class="t">Agents of iteration ${cur} <span class="small">· ${keys.length}</span></div>` + keys.map(key => {
+    const j = D.jobs[key], a = j.answer || {};
+    const what = j.stage === 'judge' ? `judge · score ${esc(a.score ?? '?')}` : a.label ? `${sw(a.label)}${esc(a.label)} <span class="small">${esc(a.confidence || '')}</span>` : `<span class="${j.ok ? 'small' : 'bad'}">${j.ok ? 'no label' : 'failed'}</span>`;
+    return `<button data-job="${esc(key)}"><b>${esc(key)}</b><span>${what}</span><span class="r">${secs(j.wall_s)}</span></button>`;
+  }).join('');
+  markJob();
+  const counts = {};
+  for (const s of st.values()) counts[s.kind] = (counts[s.kind] || 0) + 1;
+  for (const {b, k, n} of LEG_K) { b.classList.toggle('off', hidden.has(k)); n.textContent = counts[k] || 0; }
+}
+$('#legend').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.open) return open(b.dataset.open);
+  hidden.has(b.dataset.k) ? hidden.delete(b.dataset.k) : hidden.add(b.dataset.k);
+  rebuild();
+});
+$('#agents').addEventListener('click', e => { const b = e.target.closest('[data-job]'); if (b) openJob(b.dataset.job); });
+$('#verdict').onclick = () => open($('#verdict').dataset.id);
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea')) return;
+  if (e.key === 'ArrowRight' && cur < LAST_IT) show(cur + 1);
+  else if (e.key === 'ArrowLeft' && cur > 0) show(cur - 1);
+  else if (e.key === 'Escape') close();
+});
+
+/* ---------- hover and click: the nearest sticker, else the nearest mark */
+function nearest(pt) {
+  let best = null, bd = Infinity;
+  const r = stickerPx * 0.6;
+  for (const k of stickers) { if (k.x == null) continue; const dx = k.x - pt.x, dy = k.y - pt.y, d2 = dx * dx + dy * dy; if (d2 < r * r && d2 < bd) { bd = d2; best = k; } }
+  if (best) return best;
+  for (const m of marks) { if (m.x == null) continue; const dx = m.x - pt.x, dy = m.y - pt.y, r = (m.R || 7) + 5, d2 = dx * dx + dy * dy; if (d2 < r * r && d2 < bd) { bd = d2; best = m; } }
+  return best;
+}
+const tip = $('#tip');
+const SITE = new Set(['unit', 'cell', 'lat', 'lon']);
+function tipHtml(s) {
+  const r = REC[s.id];
+  const done = s.status === 'done' ? labelOf(EV_OF[r.id].filter(x => x.op === 'done').pop()?.text) : null;
+  const facts = r.fields.filter(([k]) => !SITE.has(k)).map(([k, v]) => `${k} ${v}`);
+  const line = TASKS.has(s.kind) ? [done, ...facts].filter(Boolean).join(' · ') : r.text;
+  const where = s.where === 'region' ? ' · whole region' : ' · ' + esc(s.path);
+  return `<b>${esc(s.id)}</b> <span class="k">${esc(KIND[s.kind].act)}${s.status ? ' · ' + esc(s.status) : ''} · iteration ${s.wave}${where}</span><br>${esc(line.length > 140 ? line.slice(0, 140) + '…' : line)}`;
+}
+map.on('mousemove', e => {
+  const m = nearest(e.containerPoint);
+  map.getContainer().style.cursor = m ? 'pointer' : '';
+  if (!m) { if (hover) { hover = null; paint(); } tip.hidden = true; return; }
+  if (m.s.id !== hover) { hover = m.s.id; tip.innerHTML = tipHtml(m.s); tip.hidden = false; paint(); }
+  const size = map.getSize();
+  tip.style.left = Math.min(e.containerPoint.x + 14, size.x - tip.offsetWidth - 8) + 'px'; tip.style.top = Math.min(e.containerPoint.y + 14, size.y - tip.offsetHeight - 8) + 'px';
+});
+map.on('mouseout', () => { tip.hidden = true; if (hover) { hover = null; paint(); } });
+map.on('click', e => { const m = nearest(e.containerPoint); if (m) open(m.s.id); else if (selected || selectedJob) close(); });
+
+/* ---------- drawer: a record with its timeline and the agents behind it, or one agent's job */
+const drawer = $('#drawer'), dh = $('#dh'), dbody = $('#dbody');
+let cid = 0;
+const clamp = (html, long) => long ? `<div class="clamp" id="c-${++cid}">${html}</div><button class="more" data-more="c-${cid}">more</button>` : html;
+const para = t => esc(t).replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br>');
+const kindTag = k => `<span class="tag k" style="background:${COLOR[k]}">${esc(KIND[k].act)}</span>`;
+const roleOf = j => j.stage === 'judge' ? 'judge' : 'labeler';
+const statusTag = j => j.ok ? '<span class="tag ok">ok</span>' : '<span class="tag warn">failed</span>';
+const header = (chips, title, sub) => `<button class="close" aria-label="close">×</button><div class="chips">${chips}</div><div class="title">${title}</div><div class="small">${sub}</div>`;
+const markJob = () => { for (const b of $$('#agents [data-job]')) b.classList.toggle('on', b.dataset.job === selectedJob); };
+function relayout(open) {  // the drawer changes the map's width
+  drawer.hidden = !open; document.body.classList.toggle('open', open); drawer.scrollTop = 0;
+  map.invalidateSize({pan: false}); markJob(); draw();
+}
+function open(id) {
+  const r = REC[id]; if (!r) return;
+  const s = st.get(id) || (FINAL ??= stateAt(LAST_IT)).get(id);
+  if (hidden.has(s.kind)) { hidden.delete(s.kind); rebuild(); }
+  selected = id; selectedJob = null;
+  const chips = [kindTag(s.kind), `<span class="tag">iteration ${s.wave}</span>`, `<span class="tag">${esc(s.where === 'region' ? 'whole region' : s.path)}</span>`, s.status ? `<span class="tag ${s.status === 'done' ? 'ok' : ''}">${esc(s.status)}${s.by ? ' by ' + esc(s.by) : ''}</span>` : ''].join('');
+  const p = s.where === 'unit' ? spot(s) : center(s.path);  // where to pan: the unit, or the view (the region for a region-wide record)
+  const where = s.where === 'unit' ? (GEO ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : `unit at ${(s.fx * 100).toFixed(1)}%, ${(s.fy * 100).toFixed(1)}% of the region`) : s.where === 'region' ? 'the whole region' : `view ${s.path}`;
+  dh.innerHTML = header(chips, `${esc(id)} · ${esc(KIND[s.kind].act)}`, `by ${esc(r.creator)} · ${esc(where)}`);
+  const parts = [];
+  if (r.text) parts.push(`<div class="card text" style="--c:${COLOR[s.kind]}"><p style="margin:0">${para(r.text)}</p></div>`);
+  const rows = r.fields.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${ID.test(v) ? link(v) : sw(v) + esc(v)}</td></tr>`);
+  if (rows.length) parts.push(`<table class="f">${rows.join('')}</table>`);
+  const opened = EV_OF[id].filter(e => e.op === 'add' || e.op === 'reopen');
+  if (opened.length > 1) parts.push(`<div class="small">openings: ${opened.map(o => `${esc(KIND[o.kind].act)} (iteration ${o.it})`).join(' → ')}</div>`);
+  const here = r.path === '' ? [] : D.records.filter(x => x.id !== id && x.path === r.path && st.has(x.id));
+  if (here.length) parts.push(`<div class="small" style="margin-top:8px">also at ${esc(r.path)}</div><div class="here">${here.map(x => link(x.id)).join('')}</div>`);
+  const sims = EV_OF[id].filter(defense).map(e => e.similar);
+  if (sims.length) parts.push(`<div class="small" style="margin-top:8px">lookalike labeled after the defense: ${sims.map(link).join(' ')}</div>`);
+  parts.push('<h4>timeline</h4>');
+  const seen = new Set();
+  for (const e of EV_OF[id]) {
+    parts.push(evCard(e));
+    if (e.job && D.jobs[e.job] && !seen.has(e.job)) { seen.add(e.job); parts.push(session(e.job, r)); }
+  }
+  dbody.innerHTML = parts.join('');
+  relayout(true);
+  if (!map.getBounds().pad(-0.1).contains(p)) map.panTo(p, {animate: true});
+}
+function openJob(key) {
+  const j = D.jobs[key]; if (!j) return;
+  selected = null; selectedJob = key;
+  dh.innerHTML = header(`<span class="tag">${roleOf(j)}</span><span class="tag">iteration ${j.iteration}</span>${statusTag(j)}`, esc(key), esc([secs(j.wall_s), usd(j.usd), j.model, j.calls ? `${j.calls} tool calls` : ''].filter(Boolean).join(' · ')));
+  const parts = [];
+  if (!j.ok && j.note) parts.push(`<div class="card err">${esc(j.note)}</div>`);
+  const touched = [...new Set(D.events.filter(e => e.job === key).map(e => e.id))];
+  if (touched.length) parts.push(`<div class="small">records this agent touched</div><div class="here">${touched.map(link).join('')}</div>`);
+  parts.push('<h4>what the agent did</h4>');
+  parts.push(j.steps.map(s => stepCard(s, false, null)).join('') || '<div class="small">no stream or tool log for this job</div>');
+  if (j.answer) parts.push(answerCard(j));
+  parts.push(`<div class="small mono" style="margin-top:12px">${esc(j.run_dir)}</div>`);
+  dbody.innerHTML = parts.join('');
+  relayout(true);
+}
+function close() { selected = null; selectedJob = null; relayout(false); }
+function link(id) { const r = REC[id]; return r ? `<button class="tag" data-open="${esc(id)}"><i class="dot" style="--c:${COLOR[(st.get(id) || r).kind]};width:8px;height:8px;margin-right:4px"></i>${esc(id)}</button>` : `<span class="tag">${esc(id)}</span>`; }
+function evCard(e) {
+  const who = e.by && e.by !== 'system' ? e.by : 'harness', m = e.meta || {};
+  let body = '';
+  if (e.op === 'claim') body = esc(e.reason || '');
+  else if (e.op === 'done') { const l = labelOf(e.text); body = l ? `<b>${sw(l)}${esc(l)}</b>${esc(e.text.slice(e.text.indexOf('.') + 1))}` : esc(e.text || ''); }
+  else if (e.op === 'review') body = `<span class="tag ${e.decision === 'drop' ? 'warn' : 'ok'}">${esc(e.decision)}</span>${esc(e.reason || '')}${e.similar ? `<div class="small" style="margin-top:4px">then labeled the lookalike ${link(e.similar)}</div>` : ''}`;
+  else if (e.op === 'locate') body = `${esc(m.where ? 'at the ' + m.where + ' of view ' + e.path : 'placed at ' + e.path)}${m.reason ? '<div>' + esc(m.reason) + '</div>' : ''}`;
+  else if (e.op === 'reopen') body = `came back as <b>${esc(KIND[e.kind].act)}</b> for wave ${e.it}${m.label ? `: labeled ${sw(m.label)}${esc(m.label)}, model says ${sw(m.model)}${esc(m.model)} (${Number(m.oof_confidence).toFixed(2)})` : ''}`;
+  else if (e.op === 'add') body = TASKS.has(e.kind) ? `posted as <b>${esc(KIND[e.kind].act)}</b>${e.path ? ' at ' + esc(e.path) : ''}` : `filed at ${esc(e.path || 'the whole region')}`;
+  else if (e.op === 'release') body = 'released: the holder failed';
+  const actor = e.job && D.jobs[e.job] ? `<button class="tag" data-job="${esc(e.job)}">${esc(who)}</button>` : esc(who);
+  return `<div class="ev" style="--c:${COLOR[e.kind]}"><div class="h"><b>${esc(e.op)}</b> · ${actor} · iteration ${e.it} · ${clock(e.t)} UTC</div>${body ? `<div class="body">${body}</div>` : ''}</div>`;
+}
+function session(key, r) {
+  const j = D.jobs[key], ev = EV_OF[r.id].filter(x => x.job === key);
+  const mine = new Set(ev.map(x => x.step));  // the calls that wrote this record
+  // a defense moves the agent to a lookalike: the mistake's session ends at the review call and the lookalike's starts there
+  const moved = ev.find(x => defense(x) && x.step != null);
+  const born = ev.find(x => x.op === 'add' && x.kind === 'similar' && x.step != null);
+  const lo = born ? born.step : 0, hi = moved ? moved.step + 1 : j.steps.length;
+  const steps = j.steps.slice(lo, hi).map((s, i) => stepCard(s, mine.has(lo + i), r.kind)).join('');
+  const foot = [secs(j.wall_s), usd(j.usd), j.model, moved ? 'up to the defense' : born ? 'from the defense on' : ''].filter(Boolean).join(' · ');
+  return `<details class="sess"><summary>agent <b>${esc(key)}</b> · ${roleOf(j)} ${statusTag(j)}${!j.ok && j.note ? ' ' + esc(j.note) : ''}<span class="small"> · ${esc(foot)}</span> · <button class="tag" data-job="${esc(key)}">open</button></summary>${steps || '<div class="small" style="padding:8px 0">no stream or tool log</div>'}${j.answer && !moved ? answerCard(j) : ''}</details>`;
+}
+const TOOL = {  // name -> (args) -> [head, body]: the labeler tools whose arguments tell the story
+  read_memory: a => [a.path ? `view ${esc(a.path)}` : [a.kind, a.creator, a.id].filter(Boolean).map(esc).join(' · ') || 'digest', ''],
+  claim_task: a => [(a.tasks || []).map(esc).join(', ') || (a.x != null ? `pin at ${a.x}%, ${a.y}%` : ''), ''],
+  read: a => [[a.bands ? [].concat(a.bands).join(', ') : 'true color', a.buffer ? `${a.buffer} m` : '', a.path ? `view ${a.path}` : '', a.expression || '', a.stat || ''].filter(Boolean).map(esc).join(' · '), ''],
+  write_memory: a => [a.path ? `view ${esc(a.path)}` : 'whole region', `<div>${esc(a.text || '')}</div>`],
+  review_mistake: a => ['', `<div><span class="tag ${a.decision === 'drop' ? 'warn' : 'ok'}">${esc(a.decision)}</span>${esc(a.reason || '')}</div>`],
+};
+function stepCard(s, mine, kind) {
+  if (s.k === 'think') return s.opaque ? `<div class="card think"><span class="small">reasoning kept private by the model</span></div>` : `<div class="card think"><div class="ch">reasoning</div>${clamp(`<div>${para(s.text)}</div>`, (s.text || '').length > 500)}</div>`;
+  if (s.k === 'say' || s.k === 'answer') return s.text ? `<div class="card"><div class="ch">${s.k === 'answer' ? 'final message' : 'message'}</div>${para(s.text)}</div>` : '';
+  if (s.k === 'error') return `<div class="card err"><div class="ch">error</div>${esc(s.text)}</div>`;
+  if (s.k !== 'tool') return '';
+  const a = s.args || {}, view = TOOL[s.name];
+  let [head, body] = view ? view(a) : [Object.keys(a).length ? esc(JSON.stringify(a)) : '', ''];
+  const told = Boolean(body);
+  if (s.imgs && s.imgs.length) body += imgs(s.imgs);
+  if (s.text && !told) body += clamp(`<pre>${esc(s.text)}</pre>`, s.text.length > 300);
+  if (s.error) body += `<div class="card err">${esc(s.error)}</div>`;
+  return `<div class="card${mine ? ' mine' : ''}" style="--c:${kind ? COLOR[kind] : 'transparent'}"><div class="ch"><b>${esc(s.name)}</b><span>${head}</span>${s.ok === false ? '<span class="tag warn">failed</span>' : ''}<span class="r">${s.ms == null ? '' : secs(s.ms / 1000)}</span></div>${body}</div>`;
+}
+function answerCard(j) {
+  const a = j.answer;
+  if (j.stage !== 'judge') return `<div class="card answer"><div class="ch">answer</div><div>${sw(a.label)}<b>${esc(a.label)}</b> <span class="tag">${esc(a.confidence)}</span></div>${a.reason ? `<p style="margin:4px 0 0">${esc(a.reason)}</p>` : ''}</div>`;
+  return `<div class="card answer"><div class="ch">score</div><div style="font-size:22px;font-weight:600">${esc(a.score)}<span class="small"> / 10</span></div><p style="margin:4px 0 0">${esc(a.improve || a.notes || '')}</p></div>`;
+}
+function imgs(list) { return `<div class="imgs">${list.map(i => `<div><a href="${esc(i.src)}" target="_blank" rel="noopener"><img src="${esc(i.src)}" loading="lazy" alt=""></a><div class="cap">${esc(i.cap)}</div></div>`).join('')}</div>`; }
+drawer.addEventListener('click', e => {
+  const more = e.target.closest('[data-more]'); if (more) { document.getElementById(more.dataset.more).classList.remove('clamp'); more.remove(); return; }
+  const job = e.target.closest('[data-job]'); if (job) { e.preventDefault(); openJob(job.dataset.job); return; }
+  const lnk = e.target.closest('[data-open]'); if (lnk) { open(lnk.dataset.open); return; }
+  if (e.target.closest('.close')) close();
+});
+
+new Layer().addTo(map);
+const H = Object.fromEntries(location.hash.slice(1).split('&').filter(Boolean).map(kv => kv.split('=')));  // #it=<k>&id=<record>|job=<key>
+if (H.it != null) cur = Math.min(LAST_IT, Math.max(0, Number(H.it) || 0));
+refresh();
+if (H.id && REC[H.id]) open(H.id); else if (H.job && D.jobs[H.job]) openJob(H.job);
+})();
+
+/* ---------- latency profile */
+(function profile() {
+  const P = D.profile, K = D.constants || {};
+  const COLORS = {boot: '#b8b8b8', model: '#4c78a8', tool: '#59a14f', exit: '#8c8c8c', job: '#eeeeee',
+    seed: '#9c755f', label: '#4c78a8', features: '#f28e2b', train: '#f28e2b', judge: '#e15759', next: '#bab0ab'};
+  const JOBCATS = ['boot', 'model', 'tool', 'exit'];
+  const fmt = s => s >= 100 ? s.toFixed(0) + ' s' : s >= 10 ? s.toFixed(1) + ' s' : s.toFixed(2) + ' s';
+  const pct = (a, b) => b > 0 ? (100 * a / b).toFixed(0) + '%' : '';
+  const dur = s => s.t1 - s.t0;
+  const spans = P.spans;
+  const head = spans.filter(s => s.lane === 'head');
+  const HEAD = [...new Set(head.map(s => s.cat))];
+  const jobSpans = spans.filter(s => s.lane !== 'head' && s.cat === 'job');
+  const segs = spans.filter(s => s.lane !== 'head' && s.cat !== 'job');
+  const total = P.t1 - P.t0;
+  $('#psub').textContent = spans.length
+    ? `${fmt(total)} wall, ${jobSpans.length} agent jobs · runner ${K.runner} · labelers ${K.model} · judge ${K.judge_model} · workers ${K.workers} · batch ${K.batch_size}`
+    : 'no timings yet: the profile fills in once the first stage finishes';
+
+  const byStage = {};
+  for (const s of head) (byStage[s.cat] ||= []).push(s);
+  const stageRows = [];
+  for (const cat of HEAD) {
+    const list = byStage[cat]; if (!list) continue;
+    const wall = list.reduce((a, s) => a + dur(s), 0);
+    let inner = 0, pre = 0, post = 0;
+    for (const s of list) {
+      const js = jobSpans.filter(j => j.iteration === s.iteration && j.stage === cat);
+      if (!js.length) continue;
+      const a = Math.min(...js.map(j => j.t0)), b = Math.max(...js.map(j => j.t1));
+      inner += b - a; pre += a - s.t0; post += s.t1 - b;
+    }
+    stageRows.push({cat, n: list.length, wall, inner, pre, post});
+  }
+  const maxWall = Math.max(1e-9, ...stageRows.map(r => r.wall));
+  $('#stages').innerHTML =
+    `<tr><th>stage</th><th class="n">calls</th><th class="n">wall</th><th class="n">share</th><th></th><th class="n">head before jobs</th><th class="n">jobs</th><th class="n">head after jobs</th></tr>` +
+    stageRows.map(r => `<tr><td><span class="sw" style="background:${COLORS[r.cat]}"></span>${r.cat}</td><td class="n">${r.n}</td><td class="n">${fmt(r.wall)}</td><td class="n">${pct(r.wall, total)}</td>
+      <td><span class="pbar" style="width:${(160 * r.wall / maxWall).toFixed(0)}px;background:${COLORS[r.cat]}"></span></td>
+      <td class="n">${r.inner ? fmt(r.pre) : ''}</td><td class="n">${r.inner ? fmt(r.inner) : ''}</td><td class="n">${r.inner ? fmt(r.post) : ''}</td></tr>`).join('');
+
+  const catRows = [];
+  for (const stage of ['label', 'judge']) {
+    const js = jobSpans.filter(j => j.stage === stage);
+    if (!js.length) continue;
+    const longest = js.reduce((a, b) => dur(b) > dur(a) ? b : a);
+    const mine = c => segs.filter(s => s.cat === c && s.stage === stage);
+    const sum = c => mine(c).reduce((a, s) => a + dur(s), 0) / js.length;
+    const crit = c => segs.filter(s => s.cat === c && s.lane === longest.lane).reduce((a, s) => a + dur(s), 0);
+    const calls = c => mine(c).length / js.length;
+    catRows.push({stage, n: js.length, longest, mean: js.reduce((a, j) => a + dur(j), 0) / js.length, cats: JOBCATS.map(c => ({c, mean: sum(c), crit: crit(c), calls: calls(c)}))});
+  }
+  $('#cats').innerHTML = catRows.map(r =>
+    `<tr><th colspan="5">${r.stage}: ${r.n} job(s), mean ${fmt(r.mean)}, longest ${fmt(dur(r.longest))} (${r.longest.lane})</th></tr>` +
+    (r.cats.some(x => x.mean > 0) ? `<tr><th>segment</th><th class="n">calls / job</th><th class="n">mean / job</th><th class="n">in longest job</th><th class="n">share of longest</th></tr>` : '') +
+    r.cats.filter(x => x.mean > 0).map(x => `<tr><td><span class="sw" style="background:${COLORS[x.c]}"></span>${x.c}</td><td class="n">${x.calls.toFixed(1)}</td><td class="n">${fmt(x.mean)}</td><td class="n">${fmt(x.crit)}</td><td class="n">${pct(x.crit, dur(r.longest))}</td></tr>`).join('') +
+    `<tr><td colspan="5" style="height:6px;border:0"></td></tr>`).join('');
+
+  const longestSpans = segs.slice().sort((a, b) => dur(b) - dur(a)).slice(0, 12);
+  $('#top').innerHTML = `<tr><th>span</th><th>job</th><th class="n">seconds</th></tr>` +
+    longestSpans.map(s => `<tr><td><span class="sw" style="background:${COLORS[s.cat]}"></span>${esc(s.name)}</td><td>${s.lane}</td><td class="n">${fmt(dur(s))}</td></tr>`).join('');
+
+  const svg = $('#tl'), tip = $('#ptip');
+  const W = Math.max(900, document.body.clientWidth - 48), LEFT = 190, ROW = 14, HEADROW = 22;
+  const lanes = ['head', ...jobSpans.map(j => j.lane)];
+  const laneY = {}; let y = 30;
+  lanes.forEach(l => { laneY[l] = y; y += l === 'head' ? HEADROW + 10 : ROW; });
+  svg.setAttribute('width', W); svg.setAttribute('height', y + 10);
+  let view = [P.t0, P.t1];
+  const x = t => LEFT + (W - LEFT - 10) * (t - view[0]) / Math.max(view[1] - view[0], 1e-9);
+  function draw() {
+    let h = '';
+    const span = view[1] - view[0];
+    const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600].find(s => span / s <= 14) || 3600;
+    for (let t = Math.ceil((view[0] - P.t0) / step) * step; t <= view[1] - P.t0; t += step) {
+      const px = x(P.t0 + t);
+      h += `<line class="tick" x1="${px}" x2="${px}" y1="20" y2="${y}"/><text class="tick-label" x="${px + 2}" y="14">${t}s</text>`;
+    }
+    for (const l of lanes) {
+      const cls = l === 'head' ? 'head-label' : 'lane-label';
+      const yy = laneY[l] + (l === 'head' ? HEADROW : ROW) / 2 + 3;
+      h += `<text class="${cls}" x="4" y="${yy}">${l}</text>`;
+    }
+    spans.forEach((s, i) => {
+      if (s.t1 < view[0] || s.t0 > view[1]) return;
+      const isHead = s.lane === 'head';
+      if (!isHead && s.cat === 'job') return;
+      const yy = laneY[s.lane]; if (yy == null) return;
+      const nested = isHead && s.cat === 'features';
+      const rh = isHead ? (nested ? HEADROW / 2 : HEADROW) : ROW - 3;
+      const x0 = Math.max(x(s.t0), LEFT), x1 = Math.min(x(s.t1), W - 10);
+      if (!isHead && x1 - x0 < 0.5) return;
+      h += `<rect class="span" data-i="${i}" x="${x0}" y="${yy + (nested ? HEADROW / 2 : 0)}" width="${Math.max(x1 - x0, 1.2)}" height="${rh}" fill="${COLORS[s.cat] || '#999'}"/>`;
+      if (isHead && x1 - x0 > 30) h += `<text class="lane-label" x="${x0 + 3}" y="${yy + 14}" fill="#fff">${esc(s.name)} ${fmt(dur(s))}</text>`;
+    });
+    svg.innerHTML = h;
+  }
+  draw();
+  svg.addEventListener('mousemove', e => {
+    const r = e.target.closest('rect.span');
+    if (!r) { tip.style.display = 'none'; return; }
+    const s = spans[+r.dataset.i];
+    tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 12) + 'px';
+    tip.textContent = `${s.name}\n${fmt(dur(s))}  ·  +${(s.t0 - P.t0).toFixed(1)}s → +${(s.t1 - P.t0).toFixed(1)}s\n${s.lane}${s.detail ? '\n' + s.detail : ''}`;
+  });
+  svg.addEventListener('mouseleave', () => tip.style.display = 'none');
+  svg.addEventListener('click', e => {
+    const r = e.target.closest('rect.span');
+    if (r && spans[+r.dataset.i].lane === 'head') { const s = spans[+r.dataset.i]; view = [s.t0 - 0.02 * dur(s), s.t1 + 0.02 * dur(s)]; }
+    else view = [P.t0, P.t1];
+    draw();
+  });
+  $('#reset').onclick = () => { view = [P.t0, P.t1]; draw(); };
+})();
+</script>
+</body>
+</html>

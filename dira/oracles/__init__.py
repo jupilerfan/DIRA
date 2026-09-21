@@ -1,0 +1,61 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Where to label next. The batch fill asks one `Oracle` for `n` units out of the candidates
+(valid, unlabeled, not already queued); `UncertaintyOracle` is the default, `DiversityOracle`
+the built-in alternative, and a case may bring its own. The judge's goals and the mistake
+reviews are the other two mechanisms and are fixed."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+
+from dira.oracles import uncertainty
+
+
+@dataclass(kw_only=True)
+class Where:
+    """What an oracle may look at when it picks the next sites."""
+
+    map_class: np.ndarray  # (n_units,) predicted class per unit, -1 where there is no imagery
+    uncertainty: np.ndarray  # (n_units,) 1 - max probability, NaN where there is no imagery
+    features: np.ndarray  # (n_units, d) the encoder's features
+    unit_xy: np.ndarray | None  # (n_units, 2) unit centres in metres, for spacing picks
+    min_sep_m: float  # least distance between two picks of one batch
+    rng: np.random.Generator  # seeded per iteration: a deterministic oracle stays reproducible
+
+
+class Oracle(Protocol):
+    def pick(self, where: Where, candidates: np.ndarray, n: int) -> list[int]:
+        """Up to `n` distinct units out of `candidates`, the ones most worth a label."""
+        ...
+
+
+class UncertaintyOracle:
+    """The least certain units, split evenly over the predicted classes, `min_sep_m` apart."""
+
+    def pick(self, where: Where, candidates: np.ndarray, n: int) -> list[int]:
+        c = np.asarray(candidates, dtype=int)
+        return uncertainty.top_n_per_class(
+            c, where.uncertainty[c], where.map_class[c], n, None, where.unit_xy, where.min_sep_m
+        )
+
+
+def sanitize(picks, candidates: np.ndarray, n: int) -> list[int]:
+    """What the loop accepts from an oracle: the first `n` picks, which must be distinct
+    candidate units; anything else is the oracle's error, raised so it is fixed, not hidden."""
+    pool = set(np.asarray(candidates, dtype=int).tolist())
+    out: list[int] = []
+    for u in picks:
+        if len(out) == n:
+            break
+        u = int(u)
+        if u not in pool:
+            raise ValueError(f"the oracle picked unit {u}, which is not a candidate")
+        if u in out:
+            raise ValueError(f"the oracle picked unit {u} twice")
+        out.append(u)
+    return out

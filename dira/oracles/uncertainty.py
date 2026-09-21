@@ -1,0 +1,79 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Uncertainty oracle: the least confident units (1 - pmax) of every predicted class, spaced."""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def shares(classes: np.ndarray, n: int, weights: np.ndarray | None) -> list[int]:
+    """Integer shares of `n` over `classes` by largest remainder, ties to the first; even when
+    `weights` is None."""
+    w = np.ones(len(classes)) if weights is None else np.asarray(weights, float)[classes]
+    if not w.sum() or n <= 0:
+        return [0] * len(classes)
+    exact = w * n / w.sum()
+    take = np.floor(exact).astype(int)
+    for i in np.argsort(-(exact - take), kind="stable")[: n - int(take.sum())]:
+        take[i] += 1
+    return [int(t) for t in take]
+
+
+def top_n(
+    units: np.ndarray,
+    scores: np.ndarray,
+    n: int,
+    xy: np.ndarray | None = None,
+    min_sep: float = 0.0,
+    picked: list[int] | None = None,
+) -> list[int]:
+    """The `n` highest scorers. With `xy` and `min_sep` > 0, a unit within `min_sep` of an
+    earlier pick is skipped; `picked` (extended in place) carries the picks of earlier calls, so
+    a batch assembled in several calls stays spaced as a whole."""
+    s = np.nan_to_num(np.asarray(scores, dtype=np.float64), nan=-np.inf)
+    order = np.argsort(-s)
+    if picked is None:
+        picked = []
+    if not (min_sep > 0 and xy is not None):
+        out = [int(u) for u in units[order[:n]]]
+        picked.extend(out)
+        return out
+    out: list[int] = []
+    for i in order:
+        if len(out) >= n:
+            break
+        u = int(units[i])
+        if picked and (np.hypot(*(xy[picked] - xy[u]).T) < min_sep).any():
+            continue
+        out.append(u)
+        picked.append(u)
+    return out
+
+
+def top_n_per_class(
+    units: np.ndarray,
+    scores: np.ndarray,
+    classes: np.ndarray,
+    n: int,
+    weights: np.ndarray | None = None,
+    xy: np.ndarray | None = None,
+    min_sep: float = 0.0,
+    picked: list[int] | None = None,
+) -> list[int]:
+    """`n` units split over the classes present in `classes` (the predicted class of each unit),
+    the top scorers of each; evenly, or by `weights` indexed by class. A class short of its share
+    leaves the rest to the overall top scorers, so the batch is always `n` when the pool allows.
+    `xy`, `min_sep` and `picked` pass to `top_n`, spacing the whole batch."""
+    units, scores, classes = (np.asarray(x) for x in (units, scores, classes))
+    present = np.unique(classes)
+    picked = list(picked or [])
+    out: list[int] = []
+    for c, take in zip(present, shares(present, int(n), weights)):
+        m = classes == c
+        out += top_n(units[m], scores[m], take, xy, min_sep, picked)
+    if len(out) < n:
+        rest = ~np.isin(units, out)
+        out += top_n(units[rest], scores[rest], n - len(out), xy, min_sep, picked)
+    return out

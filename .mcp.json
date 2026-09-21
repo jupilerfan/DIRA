@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "dira": {
+      "command": "uv",
+      "args": ["run", "dira", "serve"]
+    }
+  }
+}

@@ -1,0 +1,82 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""The step after the judge: the stop check, then the next batch.
+
+When the loop continues, out-of-fold disagreements become `mistake` tasks for the next wave's
+labelers (the model's most confident ones first, up to `similarity_uncertainty_split` of the
+batch, none when `disagreements` is off), the judge's goals already hold their slots, and the
+most uncertain unlabeled units of every predicted class (uniform random ones when `uncertainty`
+is off) fill the batch. `next.json` records it all and the iteration advances."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+
+from dira import meta
+from dira.memory import Memory
+from dira.oracles.batch import next_batch
+from dira.project import Project
+from dira.stop import stop_check
+from dira.train import mistakes
+
+
+def next(project: Project) -> dict:  # noqa: A001
+    case, k, t = project.case, project.k, project.iteration
+    it = project.it_dir()
+    if not (it / "map_class.npy").exists():
+        raise ValueError(f"iteration {t} has no map yet: run label, train and judge before next")
+    out = stop_check(project)
+    if out["stop"]:
+        (it / "next.json").write_text(json.dumps(out, indent=1))
+        return out
+    mem = Memory(project.root)
+    cap = int(round(float(k["similarity_uncertainty_split"]) * int(k["batch_size"])))
+    st = mem.state()
+    queued = mem.live_units(st)
+    n_goals = sum(
+        x.kind == "goal" and x.iteration == t + 1 for x in mem.tasks("open", "claimed", st=st)
+    )
+    labels = project.labels()
+    mist = mistakes(pd.read_parquet(it / "oof.parquet"))
+    mist = mist[~mist["unit"].isin(list(queued))].head(cap)
+    last = labels.sort_values("iteration").drop_duplicates("unit", keep="last").set_index("unit")
+    extra = []
+    for r in mist.to_dict("records"):
+        u = int(r["unit"])
+        reason = str(last.loc[u, "reason"]) if u in last.index else None
+        extra.append(
+            {
+                "label": case.classes[int(r["label"])],
+                "model": case.classes[int(r["predicted"])],  # out of fold; `predicted` is the map
+                "oof_confidence": round(float(r["confidence"]), 3),
+                "labeler_reason": reason,
+            }
+        )
+    mistake_units = [int(u) for u in mist["unit"]]
+    mistake_ids = meta.post_tasks(project, mem, mistake_units, "mistake", extra)
+    nb = next_batch(project, labels, queued | set(mistake_units), n_goals + len(mistake_ids))
+    tasks = {
+        "mistake": mistake_ids,
+        "uncertain": meta.post_tasks(project, mem, nb.uncertain, "uncertain"),
+    }
+    picked = nb.map_class[np.array(nb.uncertain, dtype=int)]
+    out |= {
+        "n_mistakes": len(mistake_ids),
+        "new_cells": nb.new_cells,
+        "uncertain": nb.uncertain,
+        "goals": n_goals,  # judge goal tasks already open for the next iteration
+        "min_sep_m": nb.min_sep_m,
+        "uncertain_by_class": {
+            case.classes[c]: int(n) for c, n in zip(*np.unique(picked, return_counts=True))
+        },
+        "next_sites": sorted(set(mistake_units) | set(nb.sites)),
+        "tasks": tasks,
+    }
+    (it / "next.json").write_text(json.dumps(out, indent=1))
+    project.meta["iteration"] = t + 1
+    project.save()
+    return out

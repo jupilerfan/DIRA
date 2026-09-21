@@ -24,7 +24,7 @@ def describe(project: Project, units) -> list[dict]:
     rows = [case.site(int(u)) for u in units]
     if not project.ablation["hints"]:
         return rows
-    labeled = project.active_labels()["unit"].to_numpy()
+    labeled = project.active_labels()["unit"].to_numpy(dtype=int)  # empty frames are object
     per_cell = np.bincount(case.unit_cell[labeled], minlength=int(case.unit_cell.max()) + 1)
     for r in rows:
         r["labels_in_cell"] = int(per_cell[r["cell"]])

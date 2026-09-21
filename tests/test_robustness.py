@@ -54,6 +54,15 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
     ) == 0
     rows = meta.describe(p, [7, 9])  # no student: sites without model hints
     assert all("predicted" not in r for r in rows) and rows[0]["labels_in_cell"] == 0
+    p.write_labels(
+        pd.DataFrame(
+            {
+                c: []
+                for c in ("unit", "label", "confidence", "reason", "iteration", "dropped", "job")
+            }
+        )
+    )
+    assert meta.describe(p, [7])[0]["labels_in_cell"] == 0  # a wave whose jobs all failed
     p.meta["constants"]["iters_per_epoch"] = 0
     assert judge.judge(p)["skipped"]
     nx = next_.next(p)

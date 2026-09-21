@@ -1,4 +1,4 @@
-.PHONY: help lint format typecheck test security verify
+.PHONY: help lint format typecheck test security verify paper experiments
 .DEFAULT_GOAL := help
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -28,3 +28,10 @@ security: ## check source code and installed dependencies for known security iss
 	uv export --frozen --no-emit-project --format requirements-txt | uv run pip-audit --strict --require-hashes --disable-pip -r /dev/stdin
 
 verify: lint typecheck test security ## run all checks before handing over changes
+
+paper: ## build paper/main.pdf and check its exhibits
+	$(MAKE) -C paper
+	$(MAKE) -C paper check
+
+experiments: ## run the experiments project's checks (its own uv environment)
+	$(MAKE) -C experiments verify

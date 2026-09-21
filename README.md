@@ -162,6 +162,13 @@ picks the next sites from the model's mistakes and uncertainty. Set `iters_per_e
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
 `timeout_s`, `effort`, `new_cells_per_iter`, `min_sep_m`, and `similarity_uncertainty_split`.
 
+## Paper and experiments
+
+`paper/` holds the manuscript (`make -C paper` builds `main.pdf`; its README carries the
+writing contract). `experiments/` holds the paper's case studies on DIRA: three real cases with
+hidden truth, a run matrix over sampling arms, the scorer, and the exhibit generator. It is its
+own `uv` project, so the tool's dependencies stay small; its README has the protocol.
+
 ## Develop
 
 Run `uv sync` to install dependencies, then `make verify` to run all checks: Ruff, ty, pytest,

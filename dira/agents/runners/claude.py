@@ -86,7 +86,7 @@ class ClaudeRunner(Runner):
         if job.mcp is not None and (answered or code == 0):
             p.tool_failure = mcp_failure(events)
         elif job.mcp is None and job.image is not None and answered and not read_sheet(events):
-            p.tool_failure = "judge never read the sheet"
+            p.tool_failure = "never read the attached image"
         retries = " ".join(
             str(d.get("error", ""))
             for d in events

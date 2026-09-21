@@ -44,7 +44,8 @@ def next_batch(project: Project, labels: pd.DataFrame, queued, n_reserved: int) 
     sep = float(k["min_sep_m"]) if case.unit_xy is not None else 0.0
     remaining = max(int(k["batch_size"]) - int(n_reserved), 0)
     new_cells = seed.open_cells(project, int(k["new_cells_per_iter"]), project.rng(salt=2))
-    cand = np.setdiff1d(case.units_in(case.cell_ids), taken)  # every valid unlabeled unit
+    # every valid unlabeled unit outside the held-out cells
+    cand = np.setdiff1d(case.units_in(project.train_cells), taken)
     picks: list[int] = []
     if remaining > 0:
         where = Where(

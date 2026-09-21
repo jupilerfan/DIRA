@@ -54,17 +54,17 @@ class CopilotRunner(Runner):
             cmd += ["--attachment", str(job.image)]
         return cmd
 
-    def acp_command(self, log_dir: Path, model: str | None, effort: str) -> list[str]:
+    def acp_command(
+        self, log_dir: Path, model: str | None, effort: str, tools: tuple[str, ...] = ()
+    ) -> list[str]:
         """The run's one process; model and effort are set again per session."""
-        from dira.project import LABELER_TOOLS
-
         cmd = ["copilot", "--acp", "--allow-all-tools"]
         if model:
             cmd += ["--model", model]
         cmd += ["--reasoning-effort", effort_level(effort)]
         cmd += ["--disable-builtin-mcps", "--disable-mcp-server", "dira"]
         cmd += ["--no-custom-instructions", "--no-auto-update", "--log-dir", str(log_dir)]
-        cmd += ["--available-tools", *(self.namespaced(t) for t in LABELER_TOOLS)]
+        cmd += ["--available-tools", *([self.namespaced(t) for t in tools] or ["none"])]
         return cmd
 
     def env(self, job: Job) -> dict[str, str]:

@@ -180,22 +180,33 @@ class Explorer:
         self._map: tuple | None = None
         self._is_goal: bool | None = None  # settled by the first bound read: one task per job
 
-    def doc(self) -> str:
-        """What `read` says about its `path` mode."""
+    def doc(self, *, zoom: bool = True, bands: bool = True, timeseries: bool = True) -> str:
+        """What `read` says about its `path` mode; the flags are the run's `[ablation]`
+        switches, so the text names only the options the tool still has."""
         ds = self.ds
         side = int(ds.side)
         km = side * ds.unit_m / 1000
         leaf_m = side * ds.unit_m / 2**self.n
+        opts = (["bands", "expression"] if bands else []) + (
+            ["period"] if ds.times and timeseries else []
+        )
+        if len(opts) > 1:
+            apply = f"{', '.join(opts[:-1])} and {opts[-1]} apply; "
+        elif opts:
+            apply = f"{opts[0]} applies; "
+        else:
+            apply = ""
+        ignored = "buffer" if zoom else "image"
+        notes = ", and the notes filed at this path or above" if self.mem.notes_on else ""
         lines = [
             f"path: a view of the mapped region ({km:.1f} km across) instead of your location, "
             "for the holder of a goal task: imagery on the left, the current map on the right "
             f"with its legend, both cut into four quadrants, {QUADRANTS}, numbered on the image. "
             f'Quadrant digits from the whole region joined by "/": "" (whole), "2", "2/4/1"; at '
-            f"most {self.n} digits, zoom {self.n} is a leaf about {leaf_m:.0f} m wide. bands"
-            f"{', expression and period apply' if ds.times else ' and expression apply'}; "
-            f"buffer is ignored. At most {SEARCH_VIEWS} views per job. The "
+            f"most {self.n} digits, zoom {self.n} is a leaf about {leaf_m:.0f} m wide. {apply}"
+            f"{ignored} is ignored. At most {SEARCH_VIEWS} views per job. The "
             "caption gives the zoom, the width in metres, the labels already inside the view by "
-            "class, and the notes filed at this path or above. `claim_task` with x and y, percent "
+            f"class{notes}. `claim_task` with x and y, percent "
             "from the left and top of the latest view, pins your location there.",
         ]
         if ds.valid is not None:
@@ -257,7 +268,8 @@ class Explorer:
         inside = np.isin(units, unit_grid(ds, q).ravel())
         held = Counter(self.case.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
-        above = [x for x in self.mem.at(q, st) if x.kind in ("note", "judge")]
+        kinds = ("note", "judge") if self.mem.notes_on else ("judge",)
+        above = [x for x in self.mem.at(q, st) if x.kind in kinds]
         notes = [x for x in above if len(parse(x.path)) <= len(q)]
         no_map = "" if map_class is not None else ", no map yet"
         imaged = "" if ds.valid is None else f", {imaged_share(ds, q):.0%} imaged"
@@ -288,6 +300,8 @@ class Explorer:
             raise ToolError(f"unit {unit} at that spot is labeled; pick another spot")
         if ds.valid is not None and not ds.valid[unit]:
             raise ToolError(f"unit {unit} has no imagery (black); pick another spot")
+        if int(self.case.unit_cell[unit]) in self.project.holdout:
+            raise ToolError(f"unit {unit} is in a cell held out for evaluation; pick another spot")
         map_class, unc = self.current_map()
         meta = self.case.site(unit, map_class, unc) | {"found_by": self.job, "x": x, "y": y}
         return self.mem.locate(rec.id, self.job, unit, path_of_unit(ds, unit, self.n), meta)
@@ -362,8 +376,8 @@ class Explorer:
     def lookalikes(
         self, rec, wrong: str
     ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
-        """Unlabeled units the map gives the model's class, outside the label's cell, nearest
-        first in feature space."""
+        """Unlabeled units the map gives the model's class, outside the label's cell and the
+        held-out cells, nearest first in feature space."""
         case, project = self.case, self.project
         map_class, unc = self.current_map()
         if map_class is None or rec.unit is None or wrong not in case.classes:
@@ -371,7 +385,7 @@ class Explorer:
         target = case.classes.index(wrong)
         F = project.features()
         labeled = project.labels()["unit"].to_numpy().astype(int)
-        cand = case.units_in(case.cell_ids)
+        cand = case.units_in(project.train_cells)
         keep = (map_class[cand] == target) & (case.unit_cell[cand] != case.unit_cell[rec.unit])
         cand = np.setdiff1d(cand[keep], labeled)
         ref = labeled if len(labeled) else np.asarray([int(rec.unit)])

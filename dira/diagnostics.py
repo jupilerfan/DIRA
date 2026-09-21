@@ -85,7 +85,7 @@ def events(rec: Record, side: int, runs: dict) -> list[dict]:
     return out
 
 
-def record(rec: Record) -> dict:
+def record(mem: Memory, rec: Record) -> dict:
     return {
         "id": rec.id,
         "kind": rec.kind,
@@ -93,7 +93,7 @@ def record(rec: Record) -> dict:
         "creator": rec.creator,
         "text": rec.text,
         "score": rec.meta.get("score"),  # the judge's verdict carries its score
-        "fields": [f for f in Memory.fields(rec) if f[0] != "goal"],
+        "fields": [f for f in mem.fields(rec) if f[0] != "goal"],
     }
 
 
@@ -448,7 +448,8 @@ def collect(project: Project, t: int) -> dict:
     case = project.case
     side = int(case.dataset.side)
     runs = run_dirs(project)
-    recs = Memory(project.root).records()
+    mem = Memory(project.root)  # the page shows everything the log holds, ablation or not
+    recs = mem.records()
     flat = sorted((e for r in recs for e in events(r, side, runs)), key=lambda e: e["n"])
     profile, jobs = collect_timing(project, runs)
     for e in flat:  # the tool call that wrote the event, for the page to highlight
@@ -465,7 +466,7 @@ def collect(project: Project, t: int) -> dict:
         "colors": render.colors_for(list(case.classes), case.colors),
         "constants": project.k,
         "task_kinds": list(TASK_KINDS),
-        "records": [record(r) for r in recs],
+        "records": [record(mem, r) for r in recs],
         "events": flat,
         "jobs": jobs,
         "profile": profile,

@@ -479,7 +479,11 @@ class RasterDataset(LatticeDataset):
         return valid_shares(self.src, planes).tolist()
 
     def choose_view(self) -> int:
-        """The step images default to: the one with the highest share, the latest among ties."""
+        """The step images default to: the step a `view` dataset tag names, else the one with
+        the highest share, the latest among ties."""
+        view = user_tags(self.src).get("view")
+        if view and self.times and view in self.times:
+            return self.times.index(view)
         shares = self._step_share
         return int(np.flatnonzero(shares == shares.max())[-1])
 

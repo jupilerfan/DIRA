@@ -26,6 +26,25 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "runner": {"name": "", "labeler_model": "", "judge_model": "", "effort": "high"},
     "web": {"enabled": False},
     "advanced": {},
+    "ablation": {},
+}
+# [ablation]: switches for controlled experiments; the defaults are DIRA as shipped. `tools`
+# false gives every labeler one fixed image of its site and no tools; `zoom`, `bands` and
+# `timeseries` prune the `read` tool's options; `notes` and `history` prune the shared memory;
+# `hints` hides the map's guess on task lines; `mistakes` false posts no mistake reviews;
+# `holdout_cells` are never sampled but still mapped; `patch_units` is the fixed image's
+# half-width in units.
+ABLATION: dict[str, Any] = {
+    "tools": True,
+    "zoom": True,
+    "bands": True,
+    "timeseries": True,
+    "notes": True,
+    "history": True,
+    "hints": True,
+    "mistakes": True,
+    "holdout_cells": [],
+    "patch_units": 8,
 }
 ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
 BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed
@@ -166,6 +185,26 @@ def brief_pending(cfg: Config) -> bool:
     return cfg.project.get("brief") == "research" and not cfg.brief_path.exists()
 
 
+def ablation_for(cfg: Config) -> dict[str, Any]:
+    """The `[ablation]` section over its defaults, checked: known keys, integer cell ids, a
+    fixed-image half-width within the `read` tool's largest buffer."""
+    from dira.read import BUFFER_UNITS
+
+    given = dict(cfg["ablation"])
+    unknown = sorted(set(given) - set(ABLATION))
+    if unknown:
+        raise ValueError(f"unknown [ablation] keys: {', '.join(unknown)}")
+    out = ABLATION | given
+    for key, default in ABLATION.items():
+        if isinstance(default, bool):
+            out[key] = bool(out[key])
+    out["holdout_cells"] = sorted({int(c) for c in out["holdout_cells"]})
+    out["patch_units"] = int(out["patch_units"])
+    if not 1 <= out["patch_units"] <= BUFFER_UNITS:
+        raise ValueError(f"patch_units must be between 1 and {BUFFER_UNITS}")
+    return out
+
+
 def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     """The loop constants from the few saved knobs; `[advanced]` overrides any of them.
     `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
@@ -201,5 +240,7 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
         "starts_per_minute": 0,
         "transport": "acp",  # Copilot: sessions of one process; "cli": a process per job
+        "early_stop": True,  # False: only the caps stop a run, never the plateau rule
+        "ablation": ablation_for(cfg),
     }
     return k | dict(cfg["advanced"])

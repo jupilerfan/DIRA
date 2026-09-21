@@ -24,7 +24,6 @@ from PIL import Image
 from dira import meta, quadtree, read, spatial
 from dira.agents import prompts
 from dira.core import read_json
-from dira.memory import Memory
 from dira.project import Project
 
 PANEL_COVER = 0.5  # a view needs this share of imaged units to be judged
@@ -32,7 +31,8 @@ PANEL_COVER = 0.5  # a view needs this share of imaged units to be judged
 
 def pick_panels(project: Project, t: int) -> list[str]:
     """`n_panels` view paths at distinct zooms (2 to the leaf) in distinct cells, each imaged at
-    least PANEL_COVER; a zoom with nothing imaged enough falls back to its best-covered view."""
+    least PANEL_COVER and centred outside the held-out cells when possible; a zoom with nothing
+    that fits falls back to its best-covered view."""
     k, case = project.k, project.case
     rng = project.rng(5, t)
     n = int(k["n_panels"])
@@ -41,6 +41,7 @@ def pick_panels(project: Project, t: int) -> list[str]:
     zooms = list(range(min(2, depth), depth + 1))
     out: list[str] = []
     cells: set[int] = set()
+    holdout = project.holdout
 
     def cover(p: str) -> float:
         return quadtree.imaged_share(ds, p)
@@ -48,10 +49,14 @@ def pick_panels(project: Project, t: int) -> list[str]:
     def cell_of(p: str) -> int:
         return panel_meta(project, p)["cell"]
 
+    def fits(p: str) -> bool:
+        c = cell_of(p)
+        return cover(p) >= PANEL_COVER and c not in cells and c not in holdout
+
     for z in np.resize(rng.permutation(zooms), n):
         every = ["/".join(q) for q in itertools.product("1234", repeat=int(z))]
         paths = [every[i] for i in rng.permutation(len(every))]
-        path = next((p for p in paths if cover(p) >= PANEL_COVER and cell_of(p) not in cells), None)
+        path = next((p for p in paths if fits(p)), None)
         if path is None:
             path = max(paths, key=cover)
         cells.add(cell_of(path))
@@ -144,7 +149,7 @@ def judge(project: Project, t: int | None = None) -> dict:
         "sheet": str(sheet.relative_to(project.root)),
         "usd": usd,
     }
-    mem = Memory(project.root)
+    mem = project.memory()
     summary = f"score {out['score']}/10. improve: {out['improve']}"
     mem.add("judge", "", "judge", t, summary, meta={"score": out["score"]})
     known = {m["path"] for m in metas}

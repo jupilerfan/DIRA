@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 
 from dira.agents.unit_server import job_tools, make_server
-from dira.project import LABELER_TOOLS, Project
+from dira.project import Project
 
 HEADER = "X-Dira-Session"
 _SERVERS: dict[str, UnitHttpServer] = {}
@@ -98,7 +98,7 @@ class UnitHttpServer:
         import uvicorn
 
         template = job_tools(self.project, None, None)
-        fns = {name: self._dispatcher(name, template[name]) for name in LABELER_TOOLS}
+        fns = {name: self._dispatcher(name, template[name]) for name in template}
         server = make_server(self.project.case.name, fns)
         app = server.streamable_http_app(stateless_http=True, json_response=True)
         config = uvicorn.Config(  # port 0: the OS picks a free one, no probe-then-bind race

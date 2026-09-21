@@ -3,18 +3,21 @@
 
 """Parallel labeling: one headless sub-agent per open task due this wave; each claims one in the
 spatial memory. A labeler holding a `mistake` task reviews it (drop, or defend and label the
-lookalike `review_mistake` moves it to); the harness applies the drops after the wave."""
+lookalike `review_mistake` moves it to); the harness applies the drops after the wave. With
+`[ablation] tools` off the harness claims the task itself and the labeler gets one image of the
+site and no tools (`patch_job`)."""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pandas as pd
 
-from dira import memory, meta
+from dira import memory, meta, read
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
-from dira.memory import Memory
+from dira.memory import Memory, Record
 from dira.oracles import seed as seed_oracle
 from dira.project import Project, timed
 
@@ -22,11 +25,33 @@ from dira.project import Project, timed
 def _seed(project: Project) -> dict:
     """Open the first cells and post `batch_size` uniform seed sites for this wave."""
     cells, units = seed_oracle.pick(project)
-    tasks = meta.post_tasks(project, Memory(project.root), units, "seed")
+    tasks = meta.post_tasks(project, project.memory(), units, "seed")
     return {"iteration": project.iteration, "cells": cells, "sites": units, "tasks": tasks}
 
 
 seed = timed(_seed, "seed")
+
+
+def patch_job(project: Project, mem: Memory, rec: Record, job: str, run_dir: Path) -> runner.Job:
+    """A labeler without tools: the harness claims `rec` for `job`, renders the one image of its
+    site into the run dir, and the prompt carries the brief, the location and the caption."""
+    case = project.case
+    if rec.unit is None:
+        raise ValueError(
+            f"task {rec.id} ({rec.kind}) has no site; a labeler without tools cannot search"
+        )
+    mem.pick([rec.id], job)
+    ds = case.dataset
+    buffer_m = float(project.ablation["patch_units"]) * float(ds.unit_m)
+    caption, png = read.patch(ds, int(rec.unit), buffer_m)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    image = run_dir / "patch.png"
+    image.write_bytes(png)
+    brief = mem.brief()
+    text = brief.text if brief else "No brief: work from the imagery."
+    site = case.site(int(rec.unit)) | {"unit": int(rec.unit)}
+    prompt = prompts.labeler_patch(case, text, caption, site)
+    return project.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA, "patch", image=image)
 
 
 def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result]:
@@ -48,10 +73,20 @@ def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result
     case, st = project.case, mem.state()
     due = [x for x in mem.tasks("open", st=st) if x.iteration <= t]
     start = len(list(run_root.glob("j*"))) if run_root.exists() else 0  # job ids: j<t>_<n>
+    a, k = project.ablation, project.k
+    rules = {
+        "mistakes": bool(a["mistakes"]),
+        "judge": int(k["iters_per_epoch"]) > 0,
+        "notes": bool(a["notes"]),
+        "history": bool(a["history"]),
+    }
     jobs = []
-    for i in range(start, start + len(due)):
+    for i, rec in enumerate(due, start):
         job = f"j{t}_{i:02d}"
-        prompt = prompts.labeler(case, "\n".join(memory.briefing(mem, job, st)))
+        if not a["tools"]:
+            jobs.append(patch_job(project, mem, rec, job, run_root / job))
+            continue
+        prompt = prompts.labeler(case, "\n".join(memory.briefing(mem, job, st)), **rules)
         jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, "labeler"))
     if jobs:
         results |= fan_out(
@@ -66,7 +101,7 @@ def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result
 def label(project: Project) -> dict:
     case, t = project.case, project.iteration
     it = project.it_dir()
-    mem = Memory(project.root)
+    mem = project.memory()
     seeded = seed(project) if not mem.tasks() else None
     results = run_wave(project, mem, it / "runs" / "label")
     claims = mem.claims()

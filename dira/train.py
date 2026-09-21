@@ -161,11 +161,42 @@ def despeckle_3x3(map_class: np.ndarray, side: int) -> np.ndarray:
     return out.reshape(-1).astype(map_class.dtype)
 
 
+def empty_map(project: Project) -> dict:
+    """An iteration whose labelers all abstained or failed: no student, no map (-1 everywhere),
+    so the judge scores an empty map and the oracle draws from an unmapped box."""
+    case = project.case
+    it = project.it_dir()
+    df = project.active_labels().iloc[0:0]
+    df.to_parquet(it / "labels.parquet", index=False)
+    pd.DataFrame({"unit": [], "label": [], "predicted": [], "confidence": []}).to_parquet(
+        it / "oof.parquet", index=False
+    )
+    np.save(it / "map_class.npy", np.full(case.n_units, -1, dtype=np.int16))
+    np.save(it / "uncertainty.npy", np.full(case.n_units, np.nan, dtype=np.float32))
+    summary = {
+        "iteration": project.iteration,
+        "n_labels": 0,
+        "n_cells": 0,
+        "cv_f1": None,
+        "f1_in_sample": None,
+        "degenerate": True,
+        "reason": "no labels",
+        "n_splits": 0,
+        "per_class_f1": {},
+        "n_mistakes": 0,
+        "mean_confidence_factor": None,
+        "mean_uncertainty": None,
+        "class_shares": {c: 0.0 for c in case.classes},
+    }
+    (it / "cv.json").write_text(json.dumps(summary, indent=1))
+    return summary
+
+
 def train(project: Project) -> dict:
     case, k = project.case, len(project.case.classes)
     df = project.active_labels().sort_values("unit").drop_duplicates("unit", keep="last")
     if len(df) == 0:
-        raise ValueError("no labels to train on")
+        return empty_map(project)
     it = project.it_dir()
     df.to_parquet(it / "labels.parquet", index=False)
     units, y = df["unit"].to_numpy(), df["label"].to_numpy()

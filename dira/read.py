@@ -7,11 +7,13 @@ One API for every case: `type` names the dataset (the case's imagery first, then
 as a basemap), `bands` or an `expression` choose what to read, `buffer` turns the answer from
 numbers at the location into an image around it, `period` and `stat` select and collapse time
 steps. The location is fixed to the unit, so it is stated in the description and is not an
-argument. Parameters no dataset of the case can serve (one dataset, no time axis) are left out
-of the tool's signature. With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode:
-a quadtree view of the whole region beside the map, for the holder of a goal task. Datasets
-return arrays through `window`; this module validates, renders, formats and writes the
-description. Building the tool does no I/O.
+argument. Parameters no dataset of the case can serve (one dataset, no time axis), or that the
+run's `[ablation]` withholds (`zoom`: one fixed image instead of `buffer`; `bands`: true color
+only; `timeseries`: the clearest step only), are left out of the tool's signature and its
+description. With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree
+view of the whole region beside the map, for the holder of a goal task. Datasets return arrays
+through `window`; this module validates, renders, formats and writes the description. Building
+the tool does no I/O. `patch` renders the one image a labeler without tools receives.
 """
 
 from __future__ import annotations
@@ -36,14 +38,27 @@ def max_buffer(ds: Dataset) -> float:
     return BUFFER_UNITS * float(ds.unit_m)
 
 
-def describe(datasets: Sequence[Dataset], unit: int | None = None, view_doc: str = "") -> str:
+def describe(
+    datasets: Sequence[Dataset],
+    unit: int | None = None,
+    view_doc: str = "",
+    *,
+    zoom: bool = True,
+    bands: bool = True,
+    timeseries: bool = True,
+    patch_m: float | None = None,
+) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
-    `view_doc` describes the `path` mode when the tool has one."""
+    `view_doc` describes the `path` mode when the tool has one. With `zoom` off the only image
+    is `patch_m` wide (`image: true`); with `bands` off there is no band choice; with
+    `timeseries` off a stack reads at its clearest step only."""
     ds, *others = datasets
     names = list(ds.bands)
-    rgb = ", ".join(f'"{x}"' for x in (ds.true_color or names[:3]))
+    rgb_names = list(ds.true_color or names[:3])
+    rgb = ", ".join(f'"{x}"' for x in rgb_names)
     box = f"{ds.unit_m:g} m square"
-    per = " per time step" if ds.times else ""
+    series = bool(ds.times) and timeseries
+    per = " per time step" if series else ""
     when = " at the clearest time step" if ds.times else ""
     lines = [ds.description.strip()]
     if others:
@@ -62,31 +77,50 @@ def describe(datasets: Sequence[Dataset], unit: int | None = None, view_doc: str
             "location: the unit of the task you claim with `claim_task` (its line gives the "
             "coordinates); every call reads there."
         )
-    lines.append("Bands: " + "; ".join(f"{k} {v}" for k, v in ds.bands.items()) + ".")
-    if ds.times:
+    if bands:
+        lines.append("Bands: " + "; ".join(f"{k} {v}" for k, v in ds.bands.items()) + ".")
+    else:
+        shown = "; ".join(f"{k} {ds.bands[k]}" for k in rgb_names if k in ds.bands)
+        lines.append(f"Bands: {shown}; true color only.")
+    if series:
         n = len(ds.times)
         lines.append(f"Time steps 1..{n}: step 1 is {ds.times[0]}, step {n} is {ds.times[-1]}.")
-    lines += [
-        f"With no arguments: a table of every band, the mean over the {box}{per} with n_px, "
-        'the count of valid pixels ("-" is cloud or no data'
-        + ("; black in an image is ground without imagery)." if ds.valid is not None else ")."),
-        f'bands: band names, e.g. ["{names[0]}"] or [{rgb}]; one gives one table column or a '
-        "grayscale image, three give an RGB image. Omit for every band (table) or true color "
-        "(image).",
-        f"buffer: meters from the location to the image edge, up to {max_buffer(ds):g}; returns "
-        f"an image{when} instead of the table, the {box} to label outlined in red at the center.",
-    ]
-    if ds.times:
+    what = "every band" if bands else "the true-color bands"
+    table_when = "" if series else when
+    lines.append(
+        f"With no arguments: a table of {what}, the mean over the {box}{per}{table_when} with "
+        'n_px, the count of valid pixels ("-" is cloud or no data'
+        + ("; black in an image is ground without imagery)." if ds.valid is not None else ").")
+    )
+    if bands:
+        lines.append(
+            f'bands: band names, e.g. ["{names[0]}"] or [{rgb}]; one gives one table column or '
+            "a grayscale image, three give an RGB image. Omit for every band (table) or true "
+            "color (image)."
+        )
+    if zoom:
+        lines.append(
+            f"buffer: meters from the location to the image edge, up to {max_buffer(ds):g}; "
+            f"returns an image{when} instead of the table, the {box} to label outlined in red at "
+            "the center."
+        )
+    else:
+        lines.append(
+            f"image: true returns the {patch_m:g} m wide image around the location{when} instead "
+            f"of the table, the {box} to label outlined in red at the center."
+        )
+    if series:
         lines.append(
             f"period: time steps, e.g. [8] or [6, 8, 12]; up to {MAX_IMAGES} steps come back "
             "side by side in one image, so ask for every step you want to compare in one call. "
             "Omit for all steps (table) or the clearest step (image)."
         )
-    lines.append(
-        "expression: one formula over band names with + - * / ** ( ) and abs sqrt log exp, "
-        "instead of bands: one table column or a grayscale image."
-    )
-    if ds.times:
+    if bands:
+        lines.append(
+            "expression: one formula over band names with + - * / ** ( ) and abs sqrt log exp, "
+            "instead of bands: one table column or a grayscale image."
+        )
+    if series:
         lines.append(
             "stat: collapse the table over the period to one number per band or expression: "
             f"{', '.join(ex.STATS)} (peak and trough give the step of the max and min)."
@@ -96,10 +130,23 @@ def describe(datasets: Sequence[Dataset], unit: int | None = None, view_doc: str
     return "\n".join(lines)
 
 
-def reader(ds: Dataset, unit: int, side_map: Callable | None = None) -> Callable:
+def reader(
+    ds: Dataset,
+    unit: int,
+    side_map: Callable | None = None,
+    *,
+    zoom: bool = True,
+    bands: bool = True,
+    timeseries: bool = True,
+    patch_m: float | None = None,
+) -> Callable:
+    """The read of one dataset at one unit. The keyword flags are the `[ablation]` switches:
+    with `zoom` off `image=True` reads the one `patch_m`-wide image and `buffer` is ignored; with
+    `bands` off every read is true color; with `timeseries` off every read is the clearest step."""
     unit = int(unit)
     box_m = float(ds.unit_m)
     n_t = len(ds.times) if ds.times else 1
+    use_zoom, use_bands, use_series = zoom, bands, timeseries
 
     @functools.lru_cache(maxsize=4)
     def window(width_m: float, rows: tuple[int, ...]) -> np.ndarray:
@@ -164,7 +211,14 @@ def reader(ds: Dataset, unit: int, side_map: Callable | None = None) -> Callable
             return [cap, Image(data=chips.png(img), format="png")]
         return [cap, Image(data=chips.sheet(tiles, OUT_PX, box_m / w), format="png")]
 
-    def read(bands, buffer, period, expression, stat) -> str | list:
+    def read(bands, buffer, period, expression, stat, image=None) -> str | list:
+        if not use_zoom:
+            buffer = patch_m if image else None
+        if not use_bands:
+            bands, expression = (list(ds.true_color) if ds.true_color else None), None
+        if not use_series:
+            period = [r + 1 for r in default_rows(ds, unit)] if ds.times else None
+            stat = None
         stat = (stat or "").strip() or None
         if buffer is None:
             what = exprs_of(bands, expression) or tuple(ds.bands)
@@ -243,22 +297,79 @@ def tiles_of(
     return tiles
 
 
+def patch_rows(ds: Dataset, unit: int) -> list[int]:
+    """The time steps a labeler without tools sees: for a stack, `MAX_IMAGES` steps spread evenly
+    over the series, the default view step among them; one step for a static image."""
+    if not ds.times or len(ds.times) <= MAX_IMAGES:
+        return default_rows(ds, unit) if not ds.times else list(range(len(ds.times)))
+    n = len(ds.times)
+    picks = [int(round(x)) for x in np.linspace(0, n - 1, MAX_IMAGES)]
+    view = default_rows(ds, unit)[0]
+    if view not in picks:
+        picks[int(np.argmin([abs(p - view) for p in picks]))] = view
+    return sorted(set(picks))
+
+
+def patch(ds: Dataset, unit: int, buffer_m: float) -> tuple[str, bytes]:
+    """The one image a labeler without tools receives: true color, `2 * buffer_m` across, the
+    unit outlined in red; for a stack, `patch_rows` steps side by side in one sheet. The caption
+    and the PNG."""
+    unit = int(unit)
+    w = 2.0 * float(buffer_m)
+    exprs = default_exprs(ds)
+    rows = patch_rows(ds, unit)
+    with IO_LOCK:
+        arr = np.asarray(ds.window(unit, w, rows), dtype=np.float32)
+    tiles = tiles_of(ds, arr, rows, exprs)
+    cap = (
+        f"{ds.name}, {w:g} m across, {how(ds, exprs)}; the {ds.unit_m:g} m square to label is "
+        "outlined in red."
+    )
+    if len(tiles) > 1:
+        steps = ", ".join(lab for lab, _ in tiles)
+        cap = f"{cap} One image, steps left to right, top to bottom: {steps}."
+    elif ds.times:
+        cap = f"{tiles[0][0]}, {cap}"
+        tiles = [("", tiles[0][1])]
+    return cap, chips.sheet(tiles, OUT_PX, float(ds.unit_m) / w)
+
+
 def tools(
-    datasets: Sequence[Dataset], unit: int | None = None, explorer=None
+    datasets: Sequence[Dataset],
+    unit: int | None = None,
+    explorer=None,
+    *,
+    zoom: bool = True,
+    bands: bool = True,
+    timeseries: bool = True,
+    patch_units: int = 8,
 ) -> dict[str, Callable]:
     """The `read` tool over a case's datasets (`Case.datasets`, imagery first), bound to `unit`
     now or later through `read.bind(unit)` (a claim). An `explorer` (`dira.spatial.Explorer`)
     adds the goal holder's extras: `beside(unit, width_m)` may return `(class grid, classes,
     palette)` so the image shows the map beside the imagery (single-step images only), and
     `view(path, bands, expression, period)` serves the `path` mode that `doc()` describes.
-    Without one the tool has no `path`."""
+    Without one the tool has no `path`. The keyword flags are the `[ablation]` switches: a
+    parameter they withhold leaves the signature, so the schema the model sees has no trace of
+    it; `patch_units` is the half-width, in units, of the one image `zoom` off allows."""
     ds = datasets[0]
+    use_zoom, use_bands, use_series = zoom, bands, timeseries
+    patch_m = float(patch_units) * float(ds.unit_m)
     readers: dict[str, Callable] = {}
     beside = explorer.beside if explorer is not None else None
 
     def bind(u: int) -> None:
         readers.clear()
-        readers.update({d.name: reader(d, int(u), beside if d is ds else None) for d in datasets})
+        for d in datasets:
+            readers[d.name] = reader(
+                d,
+                int(u),
+                beside if d is ds else None,
+                zoom=use_zoom,
+                bands=use_bands,
+                timeseries=use_series,
+                patch_m=patch_m,
+            )
 
     if unit is not None:
         bind(unit)
@@ -268,10 +379,15 @@ def tools(
         path: str | None = None,
         bands: list[str] | None = None,
         buffer: float | None = None,
+        image: bool | None = None,
         period: list[int] | None = None,
         expression: str | None = None,
         stat: str | None = None,
     ) -> str | list:
+        if not use_bands:
+            bands, expression = None, None
+        if not use_series:
+            period = None
         if path is not None and explorer is not None:
             return explorer.view(path, bands, expression, period)
         if not readers:
@@ -279,17 +395,30 @@ def tools(
         name = type or ds.name
         if name not in readers:
             raise ValueError(f"type must be one of {list(readers)}")
-        return readers[name](bands, buffer, period, expression, stat)
+        return readers[name](bands, buffer, period, expression, stat, image)
 
-    read.__doc__ = describe(datasets, unit, explorer.doc() if explorer is not None else "")
+    view_doc = ""
+    if explorer is not None:
+        view_doc = explorer.doc(zoom=use_zoom, bands=use_bands, timeseries=use_series)
+    read.__doc__ = describe(
+        datasets,
+        unit,
+        view_doc,
+        zoom=use_zoom,
+        bands=use_bands,
+        timeseries=use_series,
+        patch_m=2 * patch_m,
+    )
     read.bind = bind  # type: ignore
-    drop = set()
+    drop = {"image" if use_zoom else "buffer"}
     if len(datasets) == 1:
         drop.add("type")
     if explorer is None:
         drop.add("path")
-    if not ds.times:
+    if not ds.times or not use_series:
         drop |= {"period", "stat"}
+    if not use_bands:
+        drop |= {"bands", "expression"}
     sig = inspect.signature(read)  # the MCP schema is built from __signature__
     read.__signature__ = sig.replace(  # type: ignore
         parameters=[p for n, p in sig.parameters.items() if n not in drop]

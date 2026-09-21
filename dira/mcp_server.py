@@ -207,7 +207,8 @@ and `rng` (a random number generator seeded for each iteration).
 
 The loop keeps only distinct units from the candidate list, up to `n`. Judge goals and reviews
 of possible labeling mistakes also contribute to each batch. Those mechanisms are fixed and
-cannot be replaced by a custom oracle.
+cannot be replaced by a custom oracle; the `[ablation]` section of dira/config.toml, described
+in the README, can turn them off for controlled experiments.
 
 ## Brief (dira/BRIEF.md)
 

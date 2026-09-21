@@ -49,6 +49,7 @@ DEFAULT_CLASSES = ["water", "forest", "field", "built"]
 
 mode = os.environ.get("FAKE_MODE", "ok")
 schema = None; out_file = None; image = None; mcp_spec = None; wanted = None
+IMAGE_BYTES = None  # ACP: the prompt's image block, decoded
 ACP = FLAVOR == "copilot" and "--acp" in argv  # one process, sessions over JSON-RPC on stdio
 SID = None
 if FLAVOR == "copilot":
@@ -228,10 +229,13 @@ def fail_mcp():
     finish({"label": "unknown", "confidence": "low", "reason": "The read tool is unavailable."},
            text=text)
 
-def judge_read():  # Claude's judge sees the sheet through Read; the other CLIs attach it
-    if ROLE == "judge" and FLAVOR == "claude" and image and mode != "noview":
+def judge_read():  # Claude sees an attached image through Read; the other CLIs attach it
+    if FLAVOR == "claude" and image and mcp_spec is None and mode != "noview":
         block = {"type": "tool_use", "name": "Read", "input": {"file_path": image}}
         emit({"type": "assistant", "message": {"content": [block]}})
+
+def attached_png():  # the one image of a labeler without tools, as the CLI received it
+    return IMAGE_BYTES if ACP else Path(image).read_bytes()
 
 HUES = [(40, 90, 200), (40, 160, 60), (200, 190, 80), (150, 150, 150)]
 
@@ -459,7 +463,7 @@ def dispatch():
 def acp_main():
     # `copilot --acp` as the pool drives it: initialize, sessions with an HTTP unit server, one
     # prompt per session run in turn, close
-    global prompt, image, mcp_spec, SID
+    global prompt, image, mcp_spec, SID, IMAGE_BYTES
     sessions = {}
     n = 0
     def reply(i, body): emit({"jsonrpc": "2.0", "id": i} | body)
@@ -494,6 +498,8 @@ def acp_main():
             blocks = p.get("prompt") or []
             prompt = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
             image = any(b.get("type") == "image" for b in blocks)
+            data = next((b.get("data") for b in blocks if b.get("type") == "image"), None)
+            IMAGE_BYTES = base64.b64decode(data) if data else None
             http = [x for x in sess["mcp"] if x.get("type") == "http" and x.get("name") == "unit"]
             mcp_spec = http[0] if http else None
             bind(SID)
@@ -530,7 +536,13 @@ def role_flow():
 
     if ROLE != "labeler":
         sys.stderr.write("unknown role\n"); sys.exit(2)
-    got = session() if mcp_spec is not None else {}
+    if mcp_spec is None and image:  # a labeler without tools: one attached image, no server
+        servers("connected")
+        judge_read()
+        got = {"task": "patch", "review": None, "png": attached_png(), "n_imgs": 1,
+               "texts": ["the attached image"]}
+    else:
+        got = session() if mcp_spec is not None else {}
     task, review, png = got.get("task"), got.get("review"), got.get("png")
     seen = classify(png) if png is not None else "unknown"
     err = float(os.environ.get("FAKE_ERROR", "0.1"))

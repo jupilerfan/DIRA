@@ -160,14 +160,32 @@ picks the next sites from the model's mistakes and uncertainty. Set `iters_per_e
 `[project]` to run without a judge.
 
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
-`timeout_s`, `effort`, `new_cells_per_iter`, `min_sep_m`, and `similarity_uncertainty_split`.
+`timeout_s`, `effort`, `new_cells_per_iter`, `min_sep_m`, `similarity_uncertainty_split`, and
+`early_stop` (`false` runs to the iteration cap instead of stopping on a plateau).
+
+The `[ablation]` section exists for controlled experiments. Every key defaults to DIRA as
+shipped; a run freezes the section it was created with.
+
+| Key | Default | `false` (or a value) means |
+|---|---|---|
+| `tools` | `true` | Labelers get one fixed image of their site and no tools; the harness assigns the sites. |
+| `zoom` | `true` | `read` serves one image size (`image = true`) instead of a `buffer`. |
+| `bands` | `true` | `read` serves true color only: no `bands`, no `expression`. |
+| `timeseries` | `true` | `read` serves the clearest time step only: no `period`, no `stat`. |
+| `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
+| `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
+| `hints` | `true` | Task lines show no map class, uncertainty, or label counts. |
+| `mistakes` | `true` | No mistake reviews are posted; `review_mistake` is not offered. |
+| `holdout_cells` | `[]` | Cell ids the loop never samples; the map still covers them. |
+| `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 
 ## Paper and experiments
 
 `paper/` holds the manuscript (`make -C paper` builds `main.pdf`; its README carries the
-writing contract). `experiments/` holds the paper's case studies on DIRA: three real cases with
-hidden truth, a run matrix over sampling arms, the scorer, and the exhibit generator. It is its
-own `uv` project, so the tool's dependencies stay small; its README has the protocol.
+writing contract). `experiments/` holds the paper's case studies on DIRA: seven real cases with
+hidden truth and held-out cells, a run matrix over tool, sampler, and knowledge-base ablations
+and five models, the scorer, and the exhibit generator. It is its own `uv` project, so the
+tool's dependencies stay small; its README has the protocol.
 
 ## Develop
 

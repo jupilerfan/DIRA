@@ -171,7 +171,7 @@ def test_claude_judge_that_never_reads_is_retried_and_never_scored(tmp_path, mon
     install(tmp_path, monkeypatch.setenv, "claude", FAKE_MODE="noview")
     res = run_job(judge(tmp_path), runners.get("claude"))
     assert not res.ok and res.attempts == 3 and res.data is None
-    assert res.note == "unit server: judge never read the sheet"
+    assert res.note == "unit server: never read the attached image"
 
 
 def test_claude_falls_back_to_fenced_json_without_structured_output(tmp_path, monkeypatch):

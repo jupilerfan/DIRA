@@ -148,7 +148,9 @@ def test_map_window_aligns_with_the_unit_and_read_shows_it(synthetic_project):
     assert (edge[:190, :] == -1).all() and edge[224, 224] == m[0]  # beyond the lattice
     pal = np.zeros((4, 3), np.uint8)
     pal[:, 0] = 255
-    ex = SimpleNamespace(beside=lambda u, w: (cls, list("abcd"), pal), view=None, doc=lambda: "")
+    ex = SimpleNamespace(
+        beside=lambda u, w: (cls, list("abcd"), pal), view=None, doc=lambda **_: ""
+    )
     tool = read.tools(p.case.datasets, unit, ex)["read"]
     cap, img = tool(buffer=3 * ds.unit_m)
     a = png_array(img.data)
@@ -167,7 +169,7 @@ def test_read_has_no_path_without_a_view(synthetic_project):
     assert "path" not in inspect.signature(plain).parameters and "path:" not in str(plain.__doc__)
     seen = []
     ex = SimpleNamespace(
-        beside=None, view=lambda *a: seen.append(a) or ["cap"], doc=lambda: "path: x"
+        beside=None, view=lambda *a: seen.append(a) or ["cap"], doc=lambda **_: "path: x"
     )
     with_view = read.tools(p.case.datasets, 2000, ex)["read"]
     assert "path" in inspect.signature(with_view).parameters and "path: x" in str(with_view.__doc__)

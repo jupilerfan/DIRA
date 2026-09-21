@@ -26,7 +26,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from dira import memory, read, spatial
 from dira.agents.runner import MCP_NAME
-from dira.project import LABELER_TOOLS
 
 
 def logged(fn, log_path: Path | None):
@@ -57,13 +56,23 @@ def logged(fn, log_path: Path | None):
 def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
     """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the case's datasets
     (bound to `unit`, to the task the job already holds, or later by a claim), the memory tools
-    and the explorer's. `project` is shared: the case and its GDAL handles load once per process."""
-    case = project.case
+    and the explorer's, pruned as the run's `[ablation]` says (`Project.labeler_tools`).
+    `project` is shared: the case and its GDAL handles load once per process."""
+    case, a = project.case, project.ablation
     log = run_dir / "tools.jsonl" if run_dir else None
     job = run_dir.name if run_dir else "tool"
-    mem = memory.Memory(project.root)
+    mem = project.memory()
     ex = spatial.Explorer(project, case, mem, job)
-    fns: dict = read.tools(case.datasets, unit, ex)
+    goals = int(project.k["iters_per_epoch"]) > 0  # only a judge posts goals to explore
+    fns: dict = read.tools(
+        case.datasets,
+        unit,
+        ex if goals else None,
+        zoom=a["zoom"],
+        bands=a["bands"],
+        timeseries=a["timeseries"],
+        patch_units=a["patch_units"],
+    )
     bind = fns["read"].bind
     held = mem.held(job)  # a claim left by the harness or an earlier attempt of this job
     if unit is None and held is not None and held.unit is not None:
@@ -79,7 +88,7 @@ def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
         locate=ex.locate,
     )
     fns |= ex.tools(bind)
-    return {name: logged(fns[name], log) for name in LABELER_TOOLS}
+    return {name: logged(fns[name], log) for name in project.labeler_tools()}
 
 
 def make_server(case_name: str, fns: dict) -> MCPServer:

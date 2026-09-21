@@ -55,6 +55,8 @@ CLAIM_RULE = (
     "Claim one task with `claim_task`, listing up to five task ids in order of preference, the "
     "most valuable to the map first. You get the first still open; `read` then fetches its "
     "location.\n"
+)
+REOPEN_RULE = (
     "A reopened task is a location that came back because it is hard: read its earlier label "
     "and reasons.\n"
 )
@@ -85,6 +87,11 @@ MEMORY_RULE = (
     "finding and task at that view, above it and inside it; plain, it refreshes the brief, "
     "findings and open tasks above and adds the labels each view holds and the newest notes.\n"
 )
+MEMORY_RULE_NO_NOTES = (
+    "Whenever you need more context, `read_memory` with a `path` shows every judge finding "
+    "and task at that view, above it and inside it; plain, it refreshes the brief, findings "
+    "and open tasks above and adds the labels each view holds.\n"
+)
 NOTE_RULE = (
     "At the end, if you learned a rule, test or view that helps agents labeling other "
     'locations, `write_memory` it with the `path` it applies to ("" for the whole region). '
@@ -93,14 +100,53 @@ NOTE_RULE = (
 )
 
 
-def labeler(case: Case, briefing: str) -> str:
+def labeler(
+    case: Case,
+    briefing: str,
+    *,
+    mistakes: bool = True,
+    judge: bool = True,
+    notes: bool = True,
+    history: bool = True,
+) -> str:
+    """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
+    turned off (mistake reviews, judge goals, notes, task history)."""
     classes = ", ".join(case.classes)
+    goal = " (a judge score of 10 out of 10)" if judge else ""
+    rules = CLAIM_RULE
+    if history:
+        rules += REOPEN_RULE
+    if mistakes:
+        rules += MISTAKE_RULE
+    if judge:
+        rules += EXPLORE_RULE
+    rules += LABEL_RULE
+    rules += MEMORY_RULE if notes else MEMORY_RULE_NO_NOTES
+    if notes:
+        rules += NOTE_RULE
     return (
         f"Your goal is to correctly label one location so that we build an excellent map of "
-        f"{case.name} (a judge score of 10 out of 10).\n\n"
+        f"{case.name}{goal}.\n\n"
         f"Classes: {classes}, or unknown.\n\n"
         f"{briefing}\n\n"
-        "# Task\n" + CLAIM_RULE + MISTAKE_RULE + EXPLORE_RULE + LABEL_RULE + MEMORY_RULE + NOTE_RULE
+        "# Task\n" + rules
+    )
+
+
+def labeler_patch(case: Case, brief: str, caption: str, site: dict) -> str:
+    """The prompt of a labeler without tools: the brief, the site and its one attached image."""
+    classes = ", ".join(case.classes)
+    where = f"unit {site.get('unit')}"
+    if site.get("lat") is not None and site.get("lon") is not None:
+        where += f" at {site['lat']:.5f}, {site['lon']:.5f} (latitude, longitude)"
+    return (
+        f"Your goal is to correctly label one location so that we build an excellent map of "
+        f"{case.name}.\n\n"
+        f"Classes: {classes}, or unknown.\n\n"
+        f"# Brief\n{brief.strip()}\n\n"
+        f"# Location\n{where}.\n"
+        f"Attached is one image: {caption}\n\n"
+        "# Task\n" + LABEL_RULE
     )
 
 

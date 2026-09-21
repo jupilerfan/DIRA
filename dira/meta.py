@@ -7,6 +7,7 @@ judge, posted at the unit's leaf view by the harness (`system`) or, for goals, b
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 from dira import quadtree
 from dira.memory import Memory
@@ -15,17 +16,20 @@ from dira.train import model_for
 
 
 def describe(project: Project, units) -> list[dict]:
-    """One meta dict per unit: its site, the labels its cell holds and, once a map exists, the
-    map's class with its uncertainty and runner-up."""
+    """One meta dict per unit: its site and, unless `[ablation] hints` is off, the labels its
+    cell holds and, once a map exists, the map's class with its uncertainty and runner-up."""
     case, t = project.case, project.iteration
     it = project.it_dir(t)
     units = np.asarray(units, dtype=int)
+    rows = [case.site(int(u)) for u in units]
+    if not project.ablation["hints"]:
+        return rows
     labeled = project.active_labels()["unit"].to_numpy()
     per_cell = np.bincount(case.unit_cell[labeled], minlength=int(case.unit_cell.max()) + 1)
-    rows = [case.site(int(u)) for u in units]
     for r in rows:
         r["labels_in_cell"] = int(per_cell[r["cell"]])
-    if len(units) and (it / "map_class.npy").exists():
+    trained = (it / "labels.parquet").exists() and len(pd.read_parquet(it / "labels.parquet"))
+    if len(units) and trained and (it / "map_class.npy").exists():
         map_class = np.load(it / "map_class.npy")
         X = np.asarray(project.features()[units], dtype=np.float32)
         P = model_for(project, t).predict_proba(X)

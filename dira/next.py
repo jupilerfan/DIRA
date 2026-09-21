@@ -5,9 +5,9 @@
 
 When the loop continues, out-of-fold disagreements become `mistake` tasks for the next wave's
 labelers (the model's most confident ones first, up to `similarity_uncertainty_split` of the
-batch, none when `disagreements` is off), the judge's goals already hold their slots, and the
-most uncertain unlabeled units of every predicted class (uniform random ones when `uncertainty`
-is off) fill the batch. `next.json` records it all and the iteration advances."""
+batch; none when `[ablation] mistakes` is off), the judge's goals already hold their slots, and
+the case's oracle fills the batch (the most uncertain unlabeled units of every predicted class
+by default). `next.json` records it all and the iteration advances."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ import numpy as np
 import pandas as pd
 
 from dira import meta
-from dira.memory import Memory
 from dira.oracles.batch import next_batch
 from dira.project import Project
 from dira.stop import stop_check
@@ -33,8 +32,11 @@ def next(project: Project) -> dict:  # noqa: A001
     if out["stop"]:
         (it / "next.json").write_text(json.dumps(out, indent=1))
         return out
-    mem = Memory(project.root)
+    mem = project.memory()
+    a = project.ablation
     cap = int(round(float(k["similarity_uncertainty_split"]) * int(k["batch_size"])))
+    if not a["mistakes"]:
+        cap = 0
     st = mem.state()
     queued = mem.live_units(st)
     n_goals = sum(
@@ -47,7 +49,7 @@ def next(project: Project) -> dict:  # noqa: A001
     extra = []
     for r in mist.to_dict("records"):
         u = int(r["unit"])
-        reason = str(last.loc[u, "reason"]) if u in last.index else None
+        reason = str(last.loc[u, "reason"]) if u in last.index and a["history"] else None
         extra.append(
             {
                 "label": case.classes[int(r["label"])],
@@ -59,9 +61,10 @@ def next(project: Project) -> dict:  # noqa: A001
     mistake_units = [int(u) for u in mist["unit"]]
     mistake_ids = meta.post_tasks(project, mem, mistake_units, "mistake", extra)
     nb = next_batch(project, labels, queued | set(mistake_units), n_goals + len(mistake_ids))
+    kind = str(getattr(case.oracle, "kind", "uncertain"))  # what the fill's task records say
     tasks = {
         "mistake": mistake_ids,
-        "uncertain": meta.post_tasks(project, mem, nb.uncertain, "uncertain"),
+        "uncertain": meta.post_tasks(project, mem, nb.uncertain, kind),
     }
     picked = nb.map_class[np.array(nb.uncertain, dtype=int)]
     out |= {

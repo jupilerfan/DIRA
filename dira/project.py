@@ -26,13 +26,22 @@ from dira.core import Case, part_path, read_json, write_atomic
 if TYPE_CHECKING:
     import pandas as pd
 
-# what a labeler's unit server serves (`agents.unit_server`); the judge sees its panels only
+    from dira.memory import Memory
+
+# every tool a labeler's unit server may serve (`agents.unit_server`); a run's `[ablation]`
+# section can keep some back (`Project.labeler_tools`); the judge sees its panels only
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS)
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object"]
 PROGRESS = "progress.json"
 # constants that runs created before them lack
-LEGACY = {"iters_per_epoch": 1, "starts_per_minute": 0, "transport": "acp"}
+LEGACY = {
+    "iters_per_epoch": 1,
+    "starts_per_minute": 0,
+    "transport": "acp",
+    "early_stop": True,
+    "ablation": dict(config.ABLATION),
+}
 _CASES: dict[tuple, Case] = {}
 # drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
 # rasterio's own cleanup (they raise in their finalizers otherwise)
@@ -81,6 +90,9 @@ class Project:
             raise FileExistsError(f"project exists: {root}")
         c = casefile.load_case(cfg)
         k = config.constants_for(cfg, c.unit_m)
+        bad = sorted(set(k["ablation"]["holdout_cells"]) - set(c.cell_ids))
+        if bad:
+            raise ValueError(f"holdout_cells not on the lattice of {len(c.cells)} cells: {bad[:5]}")
         root.mkdir(parents=True, exist_ok=True)
         meta = {
             "name": cfg.name,
@@ -121,6 +133,8 @@ class Project:
         saved, live = self.snapshot.project, cfg.project
         keys = sorted((set(saved) | set(live)) - set(RESUMABLE))
         out = [k for k in keys if saved.get(k) != live.get(k)]
+        if config.ablation_for(self.snapshot) != config.ablation_for(cfg):
+            out.append("ablation")
         if cfg.case_path.read_bytes() != (self.root / "case.py").read_bytes():
             out.append("case.py")
         return out
@@ -136,6 +150,40 @@ class Project:
     @property
     def k(self) -> dict:
         return LEGACY | self.meta["constants"]
+
+    @property
+    def ablation(self) -> dict:
+        """The run's `[ablation]` switches, frozen at creation (`dira.config.ABLATION`)."""
+        return dict(self.k["ablation"])
+
+    @property
+    def holdout(self) -> set[int]:
+        """Cells the loop never samples; the map still covers them."""
+        return {int(c) for c in self.ablation["holdout_cells"]}
+
+    @property
+    def train_cells(self) -> list[int]:
+        held = self.holdout
+        return [c for c in self.case.cell_ids if c not in held]
+
+    def labeler_tools(self) -> tuple[str, ...]:
+        """What this run's labelers may call: nothing when `tools` is off (each gets one fixed
+        image of its site), else `read`, the memory tools and the review tool as the ablation
+        keeps them, in `LABELER_TOOLS` order."""
+        a = self.ablation
+        if not a["tools"]:
+            return ()
+        keep = {"read", "read_memory", "claim_task"}
+        if a["notes"]:
+            keep.add("write_memory")
+        if a["mistakes"]:
+            keep.add("review_mistake")
+        return tuple(t for t in LABELER_TOOLS if t in keep)
+
+    def memory(self) -> Memory:
+        """The run's spatial memory, rendering notes and history as the ablation allows."""
+        a = self.ablation
+        return memory.Memory(self.root, notes=a["notes"], history=a["history"])
 
     @property
     def iteration(self) -> int:
@@ -232,6 +280,8 @@ class Project:
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
             "constants": self.k,
+            "n_holdout_cells": len(self.holdout),
+            "ablation": self.ablation,
             "out_dir": self.meta["out_dir"],
             "history": history(self),
         }
@@ -271,6 +321,8 @@ class Project:
         path."""
         from dira.agents import runners, unit_http
 
+        if not self.labeler_tools():
+            return  # fixed-image labelers: no unit server, no sessions to keep warm
         pool = self.pool()
         if pool is not None:
             pool.warm()
@@ -332,8 +384,9 @@ class Project:
         image: Path | None = None,
     ) -> runner.Job:
         """One sub-agent job; the run dir's name is its id in the memory. Labelers get `read`
-        (bound by their claim) and the memory tools; the judge gets its one sheet and no tools."""
-        tools = LABELER_TOOLS if role == "labeler" else ()
+        (bound by their claim) and the memory tools the ablation keeps; the judge, and a
+        fixed-image labeler (role `patch`), get their one image and no tools."""
+        tools = self.labeler_tools() if role == "labeler" else ()
         mcp = self.unit_job_mcp(run_dir) if tools else None
         job = runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
         job.starts_per_minute = int(self.k["starts_per_minute"])

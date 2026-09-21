@@ -12,10 +12,11 @@ from dira.project import Project
 
 
 def open_cells(project: Project, k: int, rng: np.random.Generator) -> list[int]:
-    """`k` cells not yet active that hold a valid unit; recorded in the project's active_cells."""
+    """`k` cells not yet active that hold a valid unit, held-out cells excluded; recorded in the
+    project's active_cells."""
     active = set(project.meta["active_cells"])
     case = project.case
-    pool = [c for c in case.cell_ids if c not in active and len(case.units_in(c))]
+    pool = [c for c in project.train_cells if c not in active and len(case.units_in(c))]
     take = [int(c) for c in rng.permutation(pool)[:k]]
     project.meta["active_cells"] = sorted(active | set(take))
     project.save()

@@ -34,10 +34,18 @@ if TYPE_CHECKING:
 
 MCP_NAME = "unit"
 # USD per million tokens: (input, output, cache read, cache write); reasoning is part of output.
-# Public list prices read on 2026-09-13. A model missing here runs with cost None.
+# Public list prices read on PRICE_DATE (OpenAI: developers.openai.com/api/docs/pricing;
+# Anthropic: platform.claude.com/docs/en/about-claude/pricing, 5-minute cache writes). A model
+# missing here runs with cost None.
+PRICE_DATE = "2026-09-21"
 PRICES_PER_M: dict[str, tuple[float, float, float, float]] = {
     "gpt-6-astra": (10.0, 50.0, 1.0, 12.5),
+    "gpt-5.6-sol": (4.0, 20.0, 0.4, 5.0),
+    "gpt-5.6-luna": (0.2, 1.2, 0.02, 0.25),
+    "claude-opus-5": (5.0, 25.0, 0.5, 6.25),
+    "claude-sonnet-5": (2.0, 10.0, 0.2, 2.5),
 }
+ALIASES = {"opus": "claude-opus-5", "sonnet": "claude-sonnet-5"}  # the Claude CLI's short names
 TOKEN_KEYS = ("input", "output", "cache_read", "cache_write", "reasoning")
 RETRYABLE = ("rate", "overloaded", "529", "No such tool", "429", "too many requests")
 # CLIs list models at startup; ~100 simultaneous starts get 429 there. Back off and retry.
@@ -91,6 +99,7 @@ class Result:
     t_end: float = 0.0
     runner: str = ""
     model: str = ""
+    price_date: str = ""  # the PRICE_DATE the table price was read on; "" for older results
 
 
 @dataclass
@@ -159,10 +168,16 @@ def last_json_object(text: str) -> dict | None:
     return None
 
 
+def priced_model(model: str | None) -> str:
+    """The price table's name for a model: lower case, a CLI alias resolved."""
+    m = str(model or "").strip().lower()
+    return ALIASES.get(m, m)
+
+
 def price(tokens: dict, model: str | None) -> float | None:
-    if model not in PRICES_PER_M:
+    rates = PRICES_PER_M.get(priced_model(model))
+    if rates is None:
         return None
-    rates = PRICES_PER_M[model]
     return sum(tokens.get(k, 0) * r for k, r in zip(TOKEN_KEYS[:4], rates)) / 1e6
 
 
@@ -285,6 +300,7 @@ def run_job(
         runner.prepare(job)  # the CLI's config files: a session reads none of them
     t0 = time.time()
     res = Result(ok=False, data=None, t_start=round(t0, 3), runner=runner.name, model=model or "")
+    res.price_date = PRICE_DATE
     limit = max_attempts
     attempt = 0
     while attempt < limit:

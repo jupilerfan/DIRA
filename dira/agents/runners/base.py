@@ -43,8 +43,11 @@ class Runner:
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         raise NotImplementedError
 
-    def acp_command(self, log_dir: Path, model: str | None, effort: str) -> list[str]:
-        """The run's one Agent Client Protocol process, for a runner with `acp`."""
+    def acp_command(
+        self, log_dir: Path, model: str | None, effort: str, tools: tuple[str, ...] = ()
+    ) -> list[str]:
+        """The run's one Agent Client Protocol process, for a runner with `acp`; `tools` are
+        the unit tools its labeler sessions may call."""
         raise NotImplementedError
 
     def env(self, job: Job) -> dict[str, str]:

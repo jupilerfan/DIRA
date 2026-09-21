@@ -2,7 +2,8 @@
 # Licensed under the MIT License.
 
 """Stop rule: CV F1 and mean map uncertainty flat over the last three iterations and the judge
-score stable over its last three verdicts (one per epoch), or budgets."""
+score stable over its last three verdicts (one per epoch), or budgets. With `early_stop` off
+only the caps (labels, dollars, iterations) end a run."""
 
 from __future__ import annotations
 
@@ -46,6 +47,8 @@ def stop_check(project: Project) -> dict:
         out |= {"stop": True, "reason": f"USD budget {k['usd_max']} reached"}
     elif t >= k["max_iters"]:
         out |= {"stop": True, "reason": f"{k['max_iters']} iterations reached"}
+    elif not k.get("early_stop", True):
+        out["reason"] = "early stop off: the run goes to its iteration cap"
     elif scores[-2:] == [10, 10]:
         out |= {"stop": True, "reason": "judge scored 10 twice in a row"}
     elif t >= WINDOW + 1:

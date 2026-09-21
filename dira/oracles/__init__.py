@@ -30,12 +30,16 @@ class Where:
 
 class Oracle(Protocol):
     def pick(self, where: Where, candidates: np.ndarray, n: int) -> list[int]:
-        """Up to `n` distinct units out of `candidates`, the ones most worth a label."""
+        """Up to `n` distinct units out of `candidates`, the ones most worth a label. An
+        optional `kind` attribute (a `dira.memory.TASK_KINDS` entry, default `uncertain`) names
+        the task records the picks become."""
         ...
 
 
 class UncertaintyOracle:
     """The least certain units, split evenly over the predicted classes, `min_sep_m` apart."""
+
+    kind = "uncertain"
 
     def pick(self, where: Where, candidates: np.ndarray, n: int) -> list[int]:
         c = np.asarray(candidates, dtype=int)

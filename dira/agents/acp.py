@@ -194,7 +194,8 @@ class Pool:
     def __init__(self, project: Project, runner: Runner):
         k = project.k
         self.project, self.runner = project, runner
-        self.spare = int(k["workers"])
+        self.tools = project.labeler_tools()
+        self.spare = int(k["workers"]) if self.tools else 0  # bare sessions are made on the spot
         self.model: str | None = k["model"]
         self.effort = str(k["effort"])
         self.http = unit_http.server_for(project)
@@ -232,7 +233,7 @@ class Pool:
     def _spawn(self) -> Process:
         cwd = _runner.scratch_cwd(self.root)
         cwd.mkdir(parents=True, exist_ok=True)
-        cmd = self.runner.acp_command(self.root, self.model, self.effort)
+        cmd = self.runner.acp_command(self.root, self.model, self.effort, self.tools)
         env = {**os.environ, **self.runner.env(Job("", self.root, {}))}
         return Process(cmd, cwd, env, self.root / "acp.err")
 

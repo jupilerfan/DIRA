@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dira import casefile, config
+from dira import config, pipelinefile
 from dira.config import Config
 
 CLASSES = ["water", "forest", "field", "built"]
@@ -85,10 +85,10 @@ def write_project(
         },
     )
     cfg = config.load(project_dir)
-    casefile.write_template(cfg)
+    pipelinefile.write_template(cfg)
     if test:
-        text = cfg.case_path.read_text().replace(
+        text = cfg.pipeline_path.read_text().replace(
             "RandomForestTrainer()", "RandomForestTrainer(n_estimators=50)"
         )
-        cfg.case_path.write_text(text)
+        cfg.pipeline_path.write_text(text)
     return cfg

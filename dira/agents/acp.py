@@ -292,7 +292,7 @@ class Pool:
         s = None
         if (model, effort, tools) == (self.model, self.effort, True):
             with self._cv:
-                # the first wave arrives while `warm` is still creating: wait for that work
+                # the first iteration arrives while `warm` is still creating: wait for that work
                 # instead of starting a second round of session/new
                 self._cv.wait_for(
                     lambda: bool(self._ready) or not self._creating, timeout=NEW_SESSION_S

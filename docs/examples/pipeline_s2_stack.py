@@ -4,7 +4,7 @@
 """A Sentinel-2 biweekly stack as the dataset: one GeoTIFF whose planes run biweek by biweek,
 band by band, uint8 reflectance quantized as (q - 1) / 254 * 10000 with 0 for no data, band
 descriptions "{biweek}_{band}", and a JSON tag `qc` with each biweek's quality, for example
-{"2023_bw06": {"n_scenes": 3, "valid_frac": 0.98}, ...}. Copy this file to dira/case.py.
+{"2023_bw06": {"n_scenes": 3, "valid_frac": 0.98}, ...}. Copy this file to dira/pipeline.py.
 
 The stack layout, the per-date table, `stat`, `period` and `expression` come from
 `dira.RasterDataset`. This class adds the scaling and takes each biweek's share and scene
@@ -19,7 +19,7 @@ from functools import cached_property
 
 import numpy as np
 
-from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
+from dira import Pipeline, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
 
 QUANT_STEPS = 254
 REFLECTANCE_SPAN = 10000.0
@@ -54,7 +54,7 @@ class S2Stack(RasterDataset):
         return cols
 
 
-def build(cfg) -> Case:
+def build(cfg) -> Pipeline:
     p = cfg["project"]
     data = S2Stack(
         cfg.image,
@@ -67,7 +67,7 @@ def build(cfg) -> Case:
         description=p.get("description", "Sentinel-2 biweekly composites, reflectance x 10000."),
         cache_dir=cfg.cache_dir,
     )
-    return Case(
+    return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),

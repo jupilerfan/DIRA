@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Create and load dira/case.py, which connects the components in a user's `Case`.
+"""Create and load dira/pipeline.py, which connects the components in a user's `Pipeline`.
 
 `setup` creates the file from a template, `check` validates it, and every run process loads it.
 """
@@ -13,18 +13,18 @@ import sys
 from pathlib import Path
 
 from dira.config import Config
-from dira.core import Case
+from dira.core import Pipeline
 
-TEMPLATE = '''"""Connect the imagery, encoder, trainer, and site selection for this case.
+TEMPLATE = '''"""Connect the imagery, encoder, trainer, and site selection for this pipeline.
 
 Edit this file to customize the project, then run `dira check` to validate it.
 `cfg` contains the settings from dira/config.toml as a dira.config.Config object.
 """
 
-from dira import Case, RandomForestTrainer, RasterDataset, UncertaintySampler, {encoder_cls}
+from dira import Pipeline, RandomForestTrainer, RasterDataset, UncertaintySampler, {encoder_cls}
 
 
-def build(cfg) -> Case:
+def build(cfg) -> Pipeline:
     p = cfg["project"]
     data = RasterDataset(
         cfg.image,
@@ -36,7 +36,7 @@ def build(cfg) -> Case:
         stretch=p.get("stretch", "auto"),
         cache_dir=cfg.cache_dir,
     )
-    return Case(
+    return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
@@ -57,29 +57,40 @@ def render(cfg: Config) -> str:
     return TEMPLATE.format(encoder_cls=cls, encoder=expr)
 
 
+def require(path: Path) -> None:
+    """`path` must exist; a project or run that still has the old `case.py` says how to fix it."""
+    if path.exists():
+        return
+    if path.with_name("case.py").exists():
+        raise FileNotFoundError(f"{path.parent}/case.py is now {path.name}: rename it")
+    raise FileNotFoundError(f"{path} is missing: run setup first")
+
+
 def write_template(cfg: Config, force: bool = False) -> bool:
-    """Create dira/case.py from the template. Keep an existing file unless `force` is true."""
-    if cfg.case_path.exists() and not force:
+    """Create dira/pipeline.py from the template. Keep an existing file unless `force` is true,
+    and never write one beside an old `case.py`."""
+    if cfg.pipeline_path.exists() and not force:
         return False
+    if cfg.pipeline_path.with_name("case.py").exists() and not force:
+        require(cfg.pipeline_path)
     cfg.project_dir.mkdir(parents=True, exist_ok=True)
-    cfg.case_path.write_text(render(cfg))
+    cfg.pipeline_path.write_text(render(cfg))
     return True
 
 
-def load_case(cfg: Config, path: Path | None = None) -> Case:
-    path = path or cfg.case_path
-    if not path.exists():
-        raise FileNotFoundError(f"{path} is missing: run setup first")
-    spec = importlib.util.spec_from_file_location("dira_case", path)
+def load_pipeline(cfg: Config, path: Path | None = None) -> Pipeline:
+    path = path or cfg.pipeline_path
+    require(path)
+    spec = importlib.util.spec_from_file_location("dira_pipeline", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["dira_case"] = mod
+    sys.modules["dira_pipeline"] = mod
     spec.loader.exec_module(mod)
     build = getattr(mod, "build", None)
     if build is None:
         raise AttributeError(f"{path} defines no build(cfg)")
-    case = build(cfg)
-    if not isinstance(case, Case):
-        raise TypeError(f"{path}: build(cfg) returned {type(case).__name__}, not a Case")
-    return case
+    pipeline = build(cfg)
+    if not isinstance(pipeline, Pipeline):
+        raise TypeError(f"{path}: build(cfg) returned {type(pipeline).__name__}, not a Pipeline")
+    return pipeline

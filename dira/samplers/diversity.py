@@ -4,7 +4,7 @@
 """Diversity sampler: k-means over a random sample of the candidates in standardized feature
 space, `k` chosen by silhouette between the batch size and `k_max`, and the unit nearest each
 cluster's centre labeled, so a batch spans the imagery's kinds rather than its most uncertain
-pixels. Off by default: set `sampler=DiversitySampler()` in `dira/case.py`."""
+pixels. Off by default: set `sampler=DiversitySampler()` in `dira/pipeline.py`."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from dira.samplers.similarity import moments, standardize
 from dira.samplers.uncertainty import top_n_per_class
 
 if TYPE_CHECKING:
-    from dira.samplers import Where
+    from dira.samplers import SampleContext
 
 K_SELECT = 1024  # rows the silhouette sweep runs on; the final fit uses the whole sample
 
@@ -28,21 +28,21 @@ class DiversitySampler:
     sample: int = 4096  # candidates drawn at random and clustered
     k_max: int = 24  # largest k tried; the smallest is the batch size
 
-    def pick(self, where: Where, candidates: np.ndarray, n: int) -> list[int]:
+    def pick(self, ctx: SampleContext, candidates: np.ndarray, n: int) -> list[int]:
         c = np.asarray(candidates, dtype=int)
         if not len(c):
             return []
-        S = np.sort(where.rng.choice(c, min(self.sample, len(c)), replace=False))  # memmap order
-        X = np.asarray(where.features[S], dtype=np.float32)
+        S = np.sort(ctx.rng.choice(c, min(self.sample, len(c)), replace=False))  # memmap order
+        X = np.asarray(ctx.features[S], dtype=np.float32)
         keep = ~np.isnan(X).all(1)
         S, X = S[keep], X[keep]
-        km = self._cluster(standardize(X, *moments(X)), n, where.rng) if len(X) >= 3 else None
+        km = self._cluster(standardize(X, *moments(X)), n, ctx.rng) if len(X) >= 3 else None
         if km is None:  # nothing to cluster: the default policy
-            score, group = where.uncertainty[S], where.map_class[S]
+            score, group = ctx.uncertainty[S], ctx.map_class[S]
         else:
             X -= km.cluster_centers_[km.labels_]
             score, group = -np.linalg.norm(X, axis=1), km.labels_
-        return top_n_per_class(S, score, group, n, None, where.unit_xy, where.min_sep_m)
+        return top_n_per_class(S, score, group, n, None, ctx.unit_xy, ctx.min_sep_m)
 
     def _cluster(self, X: np.ndarray, n: int, rng: np.random.Generator):
         """K-means on `X` at the silhouette-best k in [n, k_max]; None if X has no clusters."""

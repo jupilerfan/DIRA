@@ -1,14 +1,14 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The `Dataset` contract: what a case must implement so the harness can read it.
+"""The `Dataset` contract: what a pipeline must implement so the harness can read it.
 
 A dataset returns arrays and declares what it holds; `dira.read` turns that into the one
 `read` MCP tool the sub-agents call (`window` is the read behind every table and image), renders
 judge and film panels, and writes the tool's description. Subclass, set the class attributes,
-and implement `window`, `cell` and `grid`; override the hooks when the data has more to say (the
-clearest date, composite quality). A case lists further datasets, such as a
-`BasemapDataset`, in `Case.datasets`; the agent picks one with `type`.
+and implement the abstract reads (`window`, `region`, ...); override the hooks when the data
+has more to say (the clearest date, composite quality). A pipeline lists further datasets, such as a
+`BasemapDataset`, in `Pipeline.datasets`; the agent picks one with `type`.
 """
 
 from __future__ import annotations
@@ -49,9 +49,9 @@ class Dataset(ABC):
     true_color: tuple[str, str, str] | None = None  # bands of the default image
     stretch: tuple  # (lo, hi) of the true-color stretch, scalars or one value per plane
     unit_cell: np.ndarray  # (n_units,) cell id of every unit
-    cells: list[dict]  # id, row, col of every cell of the square lattice
+    cells: list[dict]  # id, row, col of every cell of the square grid
     unit_xy: np.ndarray | None = None  # (n_units, 2) coordinates for spacing similar picks
-    side: int  # units per side of the square lattice (unit = row * side + col, row 0 at the top)
+    side: int  # units per side of the square grid (unit = row * side + col, row 0 at the top)
     valid: np.ndarray | None = None  # (n_units,) bool: units with imagery, the only ones the loop
     # samples, maps or scores; None when every unit is valid
     crs: Any = None  # the CRS the map is written in; None when the data is not georeferenced
@@ -59,9 +59,9 @@ class Dataset(ABC):
     def region(
         self, fx0: float, fy0: float, fx1: float, fy1: float, out_px: int, times: Sequence[int]
     ) -> np.ndarray:
-        """(T, B, out_px, out_px) float32 of the lattice box given as fractions of the region
+        """(T, B, out_px, out_px) float32 of the grid box given as fractions of the region
         (x right, y down), decimated or enlarged to `out_px`, every band in `bands` order, one
-        step per index in `times` (static data returns T = 1). A case's own imagery implements
+        step per index in `times` (static data returns T = 1). A pipeline's own imagery implements
         it; secondary datasets such as the basemap need not."""
         raise NotImplementedError(f"{self.name} has no region read")
 
@@ -76,18 +76,18 @@ class Dataset(ABC):
         return None
 
     def unit_transform(self) -> Any:
-        """Affine transform of the unit lattice (one pixel per unit), for writing the map as a
+        """Affine transform of the unit grid (one pixel per unit), for writing the map as a
         raster; None when the data is not georeferenced."""
         return None
 
     def grid_shape(self) -> tuple[int, int]:
-        """(rows, cols) of units that carry data, from the top-left of the lattice; the rest of
-        the square lattice is padding."""
+        """(rows, cols) of units that carry data, from the top-left of the grid; the rest of
+        the square grid is padding."""
         return int(self.side), int(self.side)
 
     @property
     def cell_m(self) -> float:
-        """Width of a cell in meters, from the lattice geometry."""
+        """Width of a cell in meters, from the grid geometry."""
         cells_side = max(int(c["col"]) for c in self.cells) + 1
         return float(self.side) / cells_side * float(self.unit_m)
 

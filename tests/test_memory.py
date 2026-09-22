@@ -20,10 +20,8 @@ DS = SimpleNamespace(side=64, valid=None)  # depth 3
 CLASSES = ["water", "forest", "field", "built"]
 
 
-def _tasks(m: Memory, n: int, kind="seed", start=100, wave=0) -> list[str]:
-    return [
-        m.add(kind, "1/1/1", "system", wave, unit=start + i, meta={"cell": 1}) for i in range(n)
-    ]
+def _tasks(m: Memory, n: int, kind="seed", start=100, it=0) -> list[str]:
+    return [m.add(kind, "1/1/1", "system", it, unit=start + i, meta={"cell": 1}) for i in range(n)]
 
 
 def _tools(m: Memory, job="j0_00", bound=None):
@@ -162,8 +160,8 @@ def test_a_location_that_comes_back_reopens_its_record(tmp_path):
 
 def test_review_defend_opens_a_similar_task_claimed_by_the_same_job(tmp_path):
     m = Memory(tmp_path)
-    (a,) = _tasks(m, 1, kind="mistake", wave=1)
-    (b,) = _tasks(m, 1, start=300, wave=1)
+    (a,) = _tasks(m, 1, kind="mistake", it=1)
+    (b,) = _tasks(m, 1, start=300, it=1)
     m.pick([b], "j1_01")
     with pytest.raises(ToolError, match="not a mistake task you hold"):
         m.review(b, "j1_01", "defend", "sure")
@@ -193,7 +191,7 @@ def test_review_defend_opens_a_similar_task_claimed_by_the_same_job(tmp_path):
 
 def test_review_drop_keeps_the_task_and_defend_without_a_lookalike_closes_it(tmp_path):
     m = Memory(tmp_path)
-    a, c = _tasks(m, 2, kind="mistake", wave=1)
+    a, c = _tasks(m, 2, kind="mistake", it=1)
     m.pick([a], "j1_00")
     rec, sim = m.review(a, "j1_00", "drop", "it is a road")
     assert sim is None and rec.status == "claimed" and rec.meta["review"] == "drop"

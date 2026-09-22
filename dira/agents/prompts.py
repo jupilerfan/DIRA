@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dira.core import Case
+from dira.core import Pipeline
 
 LABEL_SCHEMA = {
     "type": "object",
@@ -101,7 +101,7 @@ NOTE_RULE = (
 
 
 def labeler(
-    case: Case,
+    pipeline: Pipeline,
     briefing: str,
     *,
     mistakes: bool = True,
@@ -111,7 +111,7 @@ def labeler(
 ) -> str:
     """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
     turned off (mistake reviews, judge goals, notes, task history)."""
-    classes = ", ".join(case.classes)
+    classes = ", ".join(pipeline.classes)
     goal = " (a judge score of 10 out of 10)" if judge else ""
     rules = CLAIM_RULE
     if history:
@@ -126,22 +126,22 @@ def labeler(
         rules += NOTE_RULE
     return (
         f"Your goal is to correctly label one location so that we build an excellent map of "
-        f"{case.name}{goal}.\n\n"
+        f"{pipeline.name}{goal}.\n\n"
         f"Classes: {classes}, or unknown.\n\n"
         f"{briefing}\n\n"
         "# Task\n" + rules
     )
 
 
-def labeler_patch(case: Case, brief: str, caption: str, site: dict) -> str:
+def labeler_patch(pipeline: Pipeline, brief: str, caption: str, site: dict) -> str:
     """The prompt of a labeler without tools: the brief, the site and its one attached image."""
-    classes = ", ".join(case.classes)
+    classes = ", ".join(pipeline.classes)
     where = f"unit {site.get('unit')}"
     if site.get("lat") is not None and site.get("lon") is not None:
         where += f" at {site['lat']:.5f}, {site['lon']:.5f} (latitude, longitude)"
     return (
         f"Your goal is to correctly label one location so that we build an excellent map of "
-        f"{case.name}.\n\n"
+        f"{pipeline.name}.\n\n"
         f"Classes: {classes}, or unknown.\n\n"
         f"# Brief\n{brief.strip()}\n\n"
         f"# Location\n{where}.\n"
@@ -150,9 +150,9 @@ def labeler_patch(case: Case, brief: str, caption: str, site: dict) -> str:
     )
 
 
-def judge(case: Case, paths: list[str], units: list[int]) -> str:
-    legend = "; ".join(f"{c}" for c in case.classes)
-    unit_m = case.dataset.unit_m
+def judge(pipeline: Pipeline, paths: list[str], units: list[int]) -> str:
+    legend = "; ".join(f"{c}" for c in pipeline.classes)
+    unit_m = pipeline.dataset.unit_m
     quoted = ", ".join(f'"{p}" ({n} x {n} units)' for p, n in zip(paths, units))
     where = (
         f"{len(paths)} titled views of the region's quadtree, each named by its path (quadrant "
@@ -163,10 +163,10 @@ def judge(case: Case, paths: list[str], units: list[int]) -> str:
         f"The map's grain is one unit of {unit_m:.4g} m: a boundary cannot be sharper than a "
         "unit, and a feature narrower than one shows as whole units or not at all. "
     )
-    if case.dataset.valid is not None:
+    if pipeline.dataset.valid is not None:
         where += "Black on both sides is ground without imagery and without map; do not score it. "
     return (
-        f"You judge a map of {case.name}.\n\n"
+        f"You judge a map of {pipeline.name}.\n\n"
         f"Attached is one image: {where}"
         f"Classes: {legend}.\n\n"
         "# Task\n"

@@ -63,8 +63,8 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
                     iters_per_epoch=1,
                     name="demo",
                 )
-                (home / "case.py").write_text(
-                    (home / "case.py")
+                (home / "pipeline.py").write_text(
+                    (home / "pipeline.py")
                     .read_text()
                     .replace("RandomForestTrainer()", "RandomForestTrainer(n_estimators=50)")
                 )
@@ -84,12 +84,12 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert out["resources"] == ["dira://contracts"] and "## Sampler" in out["contracts"]
     assert out["inspect"]["width"] == 256 and out["inspect"]["suggest"]["unit_px"] == 1
     assert out["inspect"]["missing"] == ["image", "classes", "brief"]
-    assert out["setup_1px"]["lattice"]["unit_m"] == 2.5  # one pixel per unit, saved to config
-    assert out["setup"]["lattice"]["unit_m"] == 10.0
+    assert out["setup_1px"]["grid"]["unit_m"] == 2.5  # one pixel per unit, saved to config
+    assert out["setup"]["grid"]["unit_m"] == 10.0
     assert out["inspect"]["suggest"]["cell_units"] == 32  # 8 cells across the 256 px world
-    assert (out["setup"]["lattice"]["cell_m"], out["setup"]["lattice"]["n_cells"]) == (160.0, 16)
+    assert (out["setup"]["grid"]["cell_m"], out["setup"]["grid"]["n_cells"]) == (160.0, 16)
     assert out["inspect"]["effective"]["runner"]["name"] == "copilot"
-    assert out["setup_1px"]["case_written"] and out["setup"]["lattice"]["side"] == 64
+    assert out["setup_1px"]["pipeline_written"] and out["setup"]["grid"]["side"] == 64
     assert out["setup"]["brief"] == "provided"
     assert (home / "BRIEF.md").read_text().startswith("# Area")
     assert out["setup"]["constants"]["batch_size"] == 4 and out["setup"]["next"] == "check"

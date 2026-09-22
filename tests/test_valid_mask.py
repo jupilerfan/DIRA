@@ -18,21 +18,21 @@ from tests.fixtures.fake_cli import install
 from tests.fixtures.synthetic_project import fabricate, project
 
 
-def _mask(case, keep) -> np.ndarray:
-    side = int(case.dataset.side)
-    rows, cols = np.divmod(np.arange(case.n_units), side)
+def _mask(pipeline, keep) -> np.ndarray:
+    side = int(pipeline.dataset.side)
+    rows, cols = np.divmod(np.arange(pipeline.n_units), side)
     valid = keep(rows, cols)
-    case.dataset.valid = valid
+    pipeline.dataset.valid = valid
     return valid
 
 
 def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     p = project(tmp_path, world)
-    valid = _mask(p.case, lambda r, c: c >= 32)  # the left half has no imagery
+    valid = _mask(p.pipeline, lambda r, c: c >= 32)  # the left half has no imagery
     out = loop.seed(p)
     assert valid[out["sites"]].all() and len(out["sites"]) == p.k["batch_size"]
-    assert all(len(p.case.units_in(c)) for c in out["cells"])
+    assert all(len(p.pipeline.units_in(c)) for c in out["cells"])
     fabricate(p, n_mistakes=5)
     res = next_step(p)
     picks = np.array(res["uncertain"], int)
@@ -40,13 +40,13 @@ def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     opened = set()
     for salt in range(30):
         opened |= set(seed.open_cells(p, 3, p.rng(salt=salt)))
-    assert all(len(p.case.units_in(c)) for c in opened)
+    assert all(len(p.pipeline.units_in(c)) for c in opened)
 
 
 def test_student_maps_nothing_off_imagery_and_export_masks_it(synthetic_project):
     p = synthetic_project
-    case = p.case
-    valid = _mask(case, lambda r, c: (r >= 16) | (c >= 16))  # the top-left cell has no imagery
+    pipeline = p.pipeline
+    valid = _mask(pipeline, lambda r, c: (r >= 16) | (c >= 16))  # the top-left cell has no imagery
     rng = np.random.default_rng(0)
     units = rng.choice(np.flatnonzero(valid), 40, replace=False)
     rows = [
@@ -64,7 +64,7 @@ def test_student_maps_nothing_off_imagery_and_export_masks_it(synthetic_project)
     res = export.export(p, 0)
     with rasterio.open(res["map"]) as src:
         code, conf = src.read(1), src.read(2)
-        assert src.nodata == 255 and src.count == 2 and src.crs == case.dataset.crs
+        assert src.nodata == 255 and src.count == 2 and src.crs == pipeline.dataset.crs
     assert (code[:16, :16] == 255).all() and (conf[:16, :16] == 255).all()  # the void is nodata
     assert (code[16:, :] < 4).all() and (conf[16:, :] <= 100).all()
 
@@ -82,26 +82,26 @@ def test_despeckle_ignores_and_keeps_the_void():
 
 def test_judge_panels_prefer_imaged_views(synthetic_project):
     p = synthetic_project
-    ds = p.case.dataset
-    _mask(p.case, lambda r, c: (r >= 32) | (c >= 32))  # the whole quadrant 1 is void
+    ds = p.pipeline.dataset
+    _mask(p.pipeline, lambda r, c: (r >= 32) | (c >= 32))  # the whole quadrant 1 is void
     for t in range(3):
         for path in judge.pick_panels(p, t):
             assert quadtree.imaged_share(ds, path) >= judge.PANEL_COVER
     assert quadtree.imaged_share(ds, "1") == 0.0 and quadtree.imaged_share(ds, "4") == 1.0
-    _mask(p.case, lambda r, c: (r >= 56) & (c >= 56))  # one leaf imaged: fallback still answers
+    _mask(p.pipeline, lambda r, c: (r >= 56) & (c >= 56))  # one leaf imaged: fallback still answers
     assert len(judge.pick_panels(p, 0)) == p.k["n_panels"]
 
 
 def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     p = synthetic_project
-    case = p.case
-    _mask(case, lambda r, c: (r >= 32) | (c >= 32))
+    pipeline = p.pipeline
+    _mask(pipeline, lambda r, c: (r >= 32) | (c >= 32))
     m = Memory(p.root)
-    p.meta["iteration"] = -1  # goals are posted for the next wave
+    p.meta["iteration"] = -1  # goals are posted for the next iteration
     (gid,) = meta.post_goals(p, m, [{"goal": "water", "path": ""}])
     p.meta["iteration"] = 0
     m.pick([gid], "j0_00")
-    ex = spatial.Explorer(p, case, m, "j0_00")
+    ex = spatial.Explorer(p, pipeline, m, "j0_00")
     cap, _ = ex.view()
     assert "75% imaged" in cap and "without imagery" in ex.doc()
     with pytest.raises(ToolError, match="no imagery"):
@@ -115,6 +115,6 @@ def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
 
 def test_describe_skips_the_void(synthetic_project):
     p = synthetic_project
-    assert "without imagery" not in read.describe(p.case.datasets)
-    _mask(p.case, lambda r, c: c >= 32)
-    assert "without imagery" in read.describe(p.case.datasets)
+    assert "without imagery" not in read.describe(p.pipeline.datasets)
+    _mask(p.pipeline, lambda r, c: c >= 32)
+    assert "without imagery" in read.describe(p.pipeline.datasets)

@@ -1,14 +1,15 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""`check` accepts the demo case, names a broken encoder, and accepts a custom trainer."""
+"""`check` accepts the demo pipeline, names a broken encoder, and accepts a custom trainer."""
 
 import numpy as np
+import pytest
 
-from dira import check, config
+from dira import check, config, pipelinefile
 
 
-def test_demo_case_passes_with_timings(project_dir):
+def test_demo_pipeline_passes_with_timings(project_dir):
     out = check.check(project_dir)
     assert out["ok"], out["errors"]
     assert out["dataset"]["side"] == 64 and out["dataset"]["n_cells"] == 16
@@ -22,14 +23,14 @@ def test_demo_case_passes_with_timings(project_dir):
 
 def test_wrong_encoder_shape_is_named(project_dir):
     cfg = project_dir
-    src = cfg.case_path.read_text().replace(
+    src = cfg.pipeline_path.read_text().replace(
         "encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir)", "encoder=Bad()"
     )
     src += (
         "\n\nclass Bad:\n    def encode_all(self):\n        import numpy as np\n\n"
         "        return np.zeros((10, 3), np.float32)\n"
     )
-    cfg.case_path.write_text(src)
+    cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
     assert (
         not out["ok"]
@@ -40,7 +41,7 @@ def test_wrong_encoder_shape_is_named(project_dir):
 
 def test_custom_trainer_and_encoder_pass(project_dir):
     cfg = project_dir
-    src = cfg.case_path.read_text()
+    src = cfg.pipeline_path.read_text()
     src = src.replace("trainer=RandomForestTrainer(n_estimators=50)", "trainer=Nearest()")
     src = src.replace("sampler=UncertaintySampler()", "sampler=Random()")
     src = src.replace(
@@ -49,6 +50,7 @@ def test_custom_trainer_and_encoder_pass(project_dir):
     src += """
 
 import numpy as np
+import pytest
 from sklearn.neighbors import KNeighborsClassifier
 
 
@@ -68,12 +70,23 @@ class Nearest:
 
 
 class Random:
-    def pick(self, where, candidates, n):
-        return where.rng.choice(candidates, size=min(n, len(candidates)), replace=False).tolist()
+    def pick(self, ctx, candidates, n):
+        return ctx.rng.choice(candidates, size=min(n, len(candidates)), replace=False).tolist()
 """
-    cfg.case_path.write_text(src)
+    cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
     assert out["ok"], out["errors"]
-    assert out["case"]["trainer"] == "Nearest" and out["encoder"]["shape"][1] == 3
+    assert out["pipeline"]["trainer"] == "Nearest" and out["encoder"]["shape"][1] == 3
     assert out["sampler"]["name"] == "Random" and out["sampler"]["picked"] == 10
     assert np.isfinite(out["timings"]["fit_s"])
+
+
+def test_an_old_case_py_is_named_not_overwritten(project_dir):
+    cfg = project_dir
+    cfg.pipeline_path.rename(cfg.pipeline_path.with_name("case.py"))
+    with pytest.raises(FileNotFoundError, match="case.py is now pipeline.py"):
+        pipelinefile.load_pipeline(cfg)
+    with pytest.raises(FileNotFoundError, match="case.py is now pipeline.py"):
+        pipelinefile.write_template(cfg)
+    assert not cfg.pipeline_path.exists()
+    assert pipelinefile.write_template(cfg, force=True) and cfg.pipeline_path.exists()

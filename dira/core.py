@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The contract between the loop and a user's case: `Case` composes the `Dataset`s the agents
-read, the `Encoder` that turns units into features and the `Trainer` that learns the map."""
+"""The contract between the loop and a user's pipeline: `Pipeline` composes the `Dataset`s the
+agents read, the `Encoder` that turns units into features and the `Trainer` that learns the map."""
 
 from __future__ import annotations
 
@@ -35,10 +35,10 @@ class Trainer(Protocol):
 
 
 @dataclass
-class Case:
+class Pipeline:
     name: str
     classes: list[str]
-    datasets: list[Dataset]  # what `read` serves; the first is the case's own imagery
+    datasets: list[Dataset]  # what `read` serves; the first is the pipeline's own imagery
     encoder: Encoder
     trainer: Trainer
     colors: list[str] = field(default_factory=list)
@@ -46,7 +46,7 @@ class Case:
 
     @property
     def dataset(self) -> Dataset:
-        """The case's own imagery: geometry, cell views and the film come from it."""
+        """The pipeline's own imagery: geometry, cell views and the film come from it."""
         return self.datasets[0]
 
     @property
@@ -78,7 +78,7 @@ class Case:
 
     def xy(self) -> np.ndarray:
         if self.unit_xy is None:
-            raise ValueError(f"case {self.name} has no unit_xy")
+            raise ValueError(f"pipeline {self.name} has no unit_xy")
         return self.unit_xy
 
     def site(self, unit: int, map_class=None, unc=None) -> dict:

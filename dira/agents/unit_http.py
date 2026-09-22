@@ -99,7 +99,7 @@ class UnitHttpServer:
 
         template = job_tools(self.project, None, None)
         fns = {name: self._dispatcher(name, template[name]) for name in template}
-        server = make_server(self.project.case.name, fns)
+        server = make_server(self.project.pipeline.name, fns)
         app = server.streamable_http_app(stateless_http=True, json_response=True)
         config = uvicorn.Config(  # port 0: the OS picks a free one, no probe-then-bind race
             app, host="127.0.0.1", port=0, log_level="warning", access_log=False

@@ -1,13 +1,13 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The one `read` MCP tool over a case's `dira.dataset.Dataset`s, and the panel renderer.
+"""The one `read` MCP tool over a pipeline's `dira.dataset.Dataset`s, and the panel renderer.
 
-One API for every case: `type` names the dataset (the case's imagery first, then any extra such
-as a basemap), `bands` or an `expression` choose what to read, `buffer` turns the answer from
+One API for every pipeline: `type` names the dataset (the pipeline's imagery first, then any extra
+such as a basemap), `bands` or an `expression` choose what to read, `buffer` turns the answer from
 numbers at the location into an image around it, `period` and `stat` select and collapse time
 steps. The location is fixed to the unit, so it is stated in the description and is not an
-argument. Parameters no dataset of the case can serve (one dataset, no time axis), or that the
+argument. Parameters no dataset of the pipeline can serve (one dataset, no time axis), or that the
 run's `[ablation]` withholds (`zoom`: one fixed image instead of `buffer`; `bands`: true color
 only; `timeseries`: the clearest step only), are left out of the tool's signature and its
 description. With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree
@@ -344,8 +344,8 @@ def tools(
     timeseries: bool = True,
     patch_units: int = 8,
 ) -> dict[str, Callable]:
-    """The `read` tool over a case's datasets (`Case.datasets`, imagery first), bound to `unit`
-    now or later through `read.bind(unit)` (a claim). An `explorer` (`dira.spatial.Explorer`)
+    """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first), bound to
+    `unit` now or later through `read.bind(unit)` (a claim). An `explorer` (`dira.spatial.Explorer`)
     adds the goal holder's extras: `beside(unit, width_m)` may return `(class grid, classes,
     palette)` so the image shows the map beside the imagery (single-step images only), and
     `view(path, bands, expression, period)` serves the `path` mode that `doc()` describes.

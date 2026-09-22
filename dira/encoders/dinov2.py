@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from dira.encoders.external import SubprocessEncoder
-from dira.raster import Lattice, RasterDataset
+from dira.raster import Grid, RasterDataset
 
 PATCH = 14
 CROP_TOKENS = 16
@@ -109,15 +109,15 @@ def encode_stack(
 
 
 def read_resampled(
-    src, r0: int, n: int, lat: Lattice, lo: np.ndarray, hi: np.ndarray, planes: list[int]
+    src, r0: int, n: int, grid: Grid, lo: np.ndarray, hi: np.ndarray, planes: list[int]
 ) -> np.ndarray:
-    """(C, n*14, w_pad*14) uint8: the `planes` over lattice rows r0..r0+n resampled so one unit
+    """(C, n*14, w_pad*14) uint8: the `planes` over grid rows r0..r0+n resampled so one unit
     is PATCH px, zero beyond the imagery."""
     from rasterio.enums import Resampling
     from rasterio.windows import Window
 
-    px = lat.unit_px
-    w_pad = math.ceil(lat.w_units / CROP_TOKENS) * CROP_TOKENS
+    px = grid.unit_px
+    w_pad = math.ceil(grid.w_units / CROP_TOKENS) * CROP_TOKENS
     out = np.zeros((len(planes), n * PATCH, w_pad * PATCH), dtype=np.uint8)
     row_px = (r0 * px, min((r0 + n) * px, src.height))
     if row_px[1] <= row_px[0]:
@@ -126,7 +126,7 @@ def read_resampled(
     arr = src.read(
         planes,
         window=Window.from_slices(row_px, (0, src.width)),
-        out_shape=(len(planes), rows_here * PATCH, lat.w_units * PATCH),
+        out_shape=(len(planes), rows_here * PATCH, grid.w_units * PATCH),
         resampling=Resampling.average if px > PATCH else Resampling.bilinear,
         masked=True,
     )
@@ -140,12 +140,12 @@ def read_resampled(
 
 def encode_raster(
     image: Path,
-    lat: Lattice,
+    grid: Grid,
     dev: str | None = None,
     batch: int | None = None,
     planes: list[int] | None = None,
 ) -> np.ndarray:
-    """(side*side, D) float32 features of every lattice unit, NaN where there is no imagery.
+    """(side*side, D) float32 features of every grid unit, NaN where there is no imagery.
     `planes` are the 1-based planes to read, default all: one time step of a stack."""
     import rasterio
 
@@ -162,16 +162,16 @@ def encode_raster(
             lo, hi = np.zeros(nb, np.float32), np.full(nb, 255.0, np.float32)
         else:
             lo, hi = auto_stretch(src, planes)
-        w_pad = math.ceil(lat.w_units / CROP_TOKENS) * CROP_TOKENS
-        feats = np.full((lat.n_units, DIM * len(passes)), np.nan, dtype=np.float32)
-        for r0 in range(0, lat.h_units, CROP_TOKENS):
-            stack = read_resampled(src, r0, CROP_TOKENS, lat, lo, hi, planes)
+        w_pad = math.ceil(grid.w_units / CROP_TOKENS) * CROP_TOKENS
+        feats = np.full((grid.n_units, DIM * len(passes)), np.nan, dtype=np.float32)
+        for r0 in range(0, grid.h_units, CROP_TOKENS):
+            stack = read_resampled(src, r0, CROP_TOKENS, grid, lo, hi, planes)
             if nb < 3:
                 stack = np.repeat(stack[:1], 3, axis=0)
             block = encode_stack(stack, model, dev, batch, passes)
-            for r in range(min(CROP_TOKENS, lat.h_units - r0)):
-                units = (r0 + r) * lat.side + np.arange(lat.w_units)
-                feats[units] = block[r * w_pad : r * w_pad + lat.w_units]
+            for r in range(min(CROP_TOKENS, grid.h_units - r0)):
+                units = (r0 + r) * grid.side + np.arange(grid.w_units)
+                feats[units] = block[r * w_pad : r * w_pad + grid.w_units]
     return feats
 
 
@@ -191,13 +191,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--planes", default=None, help="comma-separated 1-based planes, default all")
     a = p.parse_args(argv)
     planes = [int(x) for x in a.planes.split(",")] if a.planes else None
-    lat = Lattice(a.unit_px, a.side, a.cells_side, a.side // a.cells_side, a.h_units, a.w_units)
+    grid = Grid(a.unit_px, a.side, a.cells_side, a.side // a.cells_side, a.h_units, a.w_units)
     dev = a.device or pick_device()
     batch = a.batch or default_batch(dev)
     if dev == "cpu":
         torch.set_num_threads(max(1, min(CPU_THREADS, os.cpu_count() or 1)))
     t0 = time.time()
-    feats = encode_raster(a.image, lat, dev, batch, planes)
+    feats = encode_raster(a.image, grid, dev, batch, planes)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     np.save(a.out, feats.astype(np.float16))
     info = {
@@ -222,13 +222,13 @@ class DinoV2Encoder(SubprocessEncoder):
         batch: int | None = None,
         cache_dir: Path | None = None,
     ):
-        lat = dataset.lat
-        name = f"dinov2-{dataset.source.stem}-{lat.unit_px}.npy"
+        grid = dataset.grid
+        name = f"dinov2-{dataset.source.stem}-{grid.unit_px}.npy"
         out = Path(cache_dir or dataset.path.parent) / name
         cmd = [sys.executable, "-P", "-m", "dira.encoders.dinov2", str(dataset.path)]
-        cmd += ["--unit-px", str(lat.unit_px), "--side", str(lat.side)]
-        cmd += ["--cells-side", str(lat.cells_side)]
-        cmd += ["--h-units", str(lat.h_units), "--w-units", str(lat.w_units), "--out", str(out)]
+        cmd += ["--unit-px", str(grid.unit_px), "--side", str(grid.side)]
+        cmd += ["--cells-side", str(grid.cells_side)]
+        cmd += ["--h-units", str(grid.h_units), "--w-units", str(grid.w_units), "--out", str(out)]
         if device:
             cmd += ["--device", str(device)]
         if batch:

@@ -36,10 +36,10 @@ def fabricate(p: Project, n_mistakes: int) -> pd.DataFrame:
     """Iteration 0 as if labeled and trained: 20 labels in opened cells, an oof table with
     `n_mistakes` confident disagreements, a map and an uncertainty field."""
     rng = np.random.default_rng(0)
-    case = p.case
-    k = len(case.classes)
+    pipeline = p.pipeline
+    k = len(pipeline.classes)
     cells = seed.open_cells(p, 3, p.rng(salt=0))
-    units = rng.choice(case.units_in(cells), 20, replace=False)
+    units = rng.choice(pipeline.units_in(cells), 20, replace=False)
     labels = rng.integers(0, k, 20)
     df = pd.DataFrame(
         {
@@ -59,9 +59,9 @@ def fabricate(p: Project, n_mistakes: int) -> pd.DataFrame:
     predicted[:n_mistakes] = (labels[:n_mistakes] + 1) % k
     oof = {"unit": units, "label": labels, "predicted": predicted}
     pd.DataFrame(oof | {"confidence": np.linspace(0.9, 0.5, 20)}).to_parquet(it / "oof.parquet")
-    np.save(it / "map_class.npy", rng.integers(0, k, case.n_units).astype(np.int16))
-    np.save(it / "uncertainty.npy", rng.random(case.n_units).astype(np.float32))
-    (it / "cv.json").write_text(json.dumps({"per_class_f1": {c: 0.5 for c in case.classes}}))
+    np.save(it / "map_class.npy", rng.integers(0, k, pipeline.n_units).astype(np.int16))
+    np.save(it / "uncertainty.npy", rng.random(pipeline.n_units).astype(np.float32))
+    (it / "cv.json").write_text(json.dumps({"per_class_f1": {c: 0.5 for c in pipeline.classes}}))
     return df
 
 

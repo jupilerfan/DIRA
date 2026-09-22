@@ -15,8 +15,8 @@ def open_cells(project: Project, k: int, rng: np.random.Generator) -> list[int]:
     """`k` cells not yet active that hold a valid unit, held-out cells excluded; recorded in the
     project's active_cells."""
     active = set(project.meta["active_cells"])
-    case = project.case
-    pool = [c for c in project.train_cells if c not in active and len(case.units_in(c))]
+    pipeline = project.pipeline
+    pool = [c for c in project.train_cells if c not in active and len(pipeline.units_in(c))]
     take = [int(c) for c in rng.permutation(pool)[:k]]
     project.meta["active_cells"] = sorted(active | set(take))
     project.save()
@@ -29,7 +29,7 @@ def sample_uniform(
     """n units spread evenly over the cells (the first cells get the remainder)."""
     out: list[int] = []
     for c, take in zip(cells, shares(np.arange(len(cells)), n, None)):
-        out += [int(u) for u in rng.permutation(project.case.units_in(c))[:take]]
+        out += [int(u) for u in rng.permutation(project.pipeline.units_in(c))[:take]]
     return out
 
 

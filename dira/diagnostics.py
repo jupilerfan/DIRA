@@ -32,7 +32,7 @@ PARSERS = {"copilot": "_copilot", "claude": "_claude", "codex": "_codex"}
 
 
 def corners(ds) -> list[list[float]] | None:
-    """WGS84 [lon, lat] of the lattice's corners (top-left, top-right, bottom-left,
+    """WGS84 [lon, lat] of the grid's corners (top-left, top-right, bottom-left,
     bottom-right), or None when the data has no geography."""
     from rasterio.warp import transform as warp
 
@@ -59,7 +59,7 @@ def run_dirs(project: Project) -> dict[str, tuple[int, str, Path]]:
 
 
 def events(rec: Record, side: int, runs: dict) -> list[dict]:
-    """The record's events as the page replays them. A task the judge posts is for the wave
+    """The record's events as the page replays them. A task the judge posts is for the iteration
     after the judge run; its findings share the judge's iteration."""
     out: list[dict] = []
     it, kind = 0, None
@@ -445,8 +445,8 @@ def _data_url(img: Image.Image) -> str:
 
 
 def collect(project: Project, t: int) -> dict:
-    case = project.case
-    side = int(case.dataset.side)
+    pipeline = project.pipeline
+    side = int(pipeline.dataset.side)
     runs = run_dirs(project)
     mem = Memory(project.root)  # the page shows everything the log holds, ablation or not
     recs = mem.records()
@@ -461,9 +461,9 @@ def collect(project: Project, t: int) -> dict:
         "root": str(project.root),
         "iteration": t,
         "depth": quadtree.depth(side),
-        "corners": corners(case.dataset),
-        "classes": list(case.classes),
-        "colors": render.colors_for(list(case.classes), case.colors),
+        "corners": corners(pipeline.dataset),
+        "classes": list(pipeline.classes),
+        "colors": render.colors_for(list(pipeline.classes), pipeline.colors),
         "constants": project.k,
         "task_kinds": list(TASK_KINDS),
         "records": [record(mem, r) for r in recs],

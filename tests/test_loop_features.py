@@ -43,7 +43,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     posted = sum(len(v) for v in nx0["tasks"].values())
     assert nx0["goals"] + posted == k["batch_size"]
     assert nx0["n_mistakes"] == len(nx0["tasks"]["mistake"]) == len(reviewers) >= 1
-    assert log[1]["label"]["n"] == k["batch_size"]  # one job per task, one wave
+    assert log[1]["label"]["n"] == k["batch_size"]  # one job per task, one iteration
     s1 = log[1]["label"]
     assert s1["reviewed"] == len(reviewers) == s1["defended"] + s1["dropped"]
     assert s1["unreviewed"] == 0 and s1["lookalikes"] <= s1["defended"]
@@ -95,7 +95,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     assert len(goals) == 2 and goals[0].status == "done" and goals[0].creator == "judge"
     assert goals[0].meta["found_by"] == goals[0].jobs[0] == goals[0].by == explorers[0]
     assert goals[0].unit is not None and {"x", "y"} <= set(goals[0].meta)
-    assert goals[0].meta["predicted"] in p.case.classes and "uncertainty" in goals[0].meta
+    assert goals[0].meta["predicted"] in p.pipeline.classes and "uncertainty" in goals[0].meta
     assert goals[0].events[-1]["text"].startswith("label: ") and goals[0].path.count("/") == 2
     assert goals[1].status == "open" and goals[1].iteration == 2  # posted by judge 1
     assert jd["tasks"] == [{"goal": "fake: find water the map misses", "path": ""}]
@@ -107,7 +107,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     verdicts = {}
     for x in mistakes:
         opening = next(h for h in x.history if h["kind"] == "mistake" and h["iteration"] == 1)
-        assert opening["meta"]["label"] in p.case.classes
+        assert opening["meta"]["label"] in p.pipeline.classes
         assert opening["meta"]["model"] != opening["meta"]["label"]
         (review,) = [e for e in x.events if e["op"] == "review" and str(e["by"]).startswith("j1_")]
         assert review["decision"] in ("drop", "defend") and review["by"] in reviewers

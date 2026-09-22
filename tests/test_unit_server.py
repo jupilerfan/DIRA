@@ -124,14 +124,14 @@ def test_review_moves_a_defender_to_a_lookalike_and_leaves_a_dropper_in_place(
     synthetic_project, tmp_path
 ):
     p = synthetic_project
-    case = p.case
+    pipeline = p.pipeline
     df = fabricate(p, n_mistakes=2)
     units, labels = df["unit"].to_numpy(), df["label"].to_numpy()
     p.features()  # features.npy, what `review_mistake` ranks lookalikes with
     p.meta["iteration"] = 1
     p.save()
     m = Memory(p.root)
-    mistake = {"label": case.classes[labels[0]], "model": case.classes[(labels[0] + 1) % 4]}
+    mistake = {"label": pipeline.classes[labels[0]], "model": pipeline.classes[(labels[0] + 1) % 4]}
     a = m.add("mistake", "1/1/1", "system", 1, unit=int(units[0]), meta=mistake)
     b = m.add("mistake", "1/1/1", "system", 1, unit=int(units[1]), meta=mistake)
     ra, rb = tmp_path / "j1_00", tmp_path / "j1_01"
@@ -163,8 +163,8 @@ def test_review_moves_a_defender_to_a_lookalike_and_leaves_a_dropper_in_place(
     assert sim.status == "claimed" and sim.by == "j1_00" and sim.creator == "j1_00"
     assert sim.unit not in set(units) and sim.iteration == 1 and sim.meta["mistake"] == a
     lookalike_class = np.load(p.it_dir(0) / "map_class.npy")[sim.unit]
-    assert case.classes[int(lookalike_class)] == mistake["model"]
-    assert case.unit_cell[sim.unit] != case.unit_cell[units[0]]
+    assert pipeline.classes[int(lookalike_class)] == mistake["model"]
+    assert pipeline.unit_cell[sim.unit] != pipeline.unit_cell[units[0]]
     assert st[a].status == "done" and st[a].meta["review"] == "defend"
     assert m.unit_of_jobs()["j1_00"] == sim.unit
 

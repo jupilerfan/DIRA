@@ -10,26 +10,26 @@ from tests.fixtures.synthetic_project import fabricate as _fabricate
 
 def test_describe_fields_before_and_after_a_map(synthetic_project):
     p = synthetic_project
-    case = p.case
-    units = case.units_in(case.cell_ids)[:3]
+    pipeline = p.pipeline
+    units = pipeline.units_in(pipeline.cell_ids)[:3]
     rows = meta.describe(p, units)
-    assert [r["cell"] for r in rows] == [int(case.unit_cell[u]) for u in units]
+    assert [r["cell"] for r in rows] == [int(pipeline.unit_cell[u]) for u in units]
     assert all(r["labels_in_cell"] == 0 and "predicted" not in r for r in rows)
     _fabricate(p, n_mistakes=2)
-    cell = int(case.unit_cell[units[0]])
+    cell = int(pipeline.unit_cell[units[0]])
     rows = meta.describe(p, units)
     r = rows[0]
     assert r["cell"] == cell and set(r) >= {"lat", "lon", "labels_in_cell"}
-    assert r["predicted"] in case.classes and 0 <= r["uncertainty"] <= 1
-    assert r["runner_up"].rsplit(" ", 1)[0] in case.classes
+    assert r["predicted"] in pipeline.classes and 0 <= r["uncertainty"] <= 1
+    assert r["runner_up"].rsplit(" ", 1)[0] in pipeline.classes
     labeled = p.active_labels()["unit"].to_numpy()
-    assert r["labels_in_cell"] == int((case.unit_cell[labeled] == cell).sum())
+    assert r["labels_in_cell"] == int((pipeline.unit_cell[labeled] == cell).sum())
     m = Memory(p.root)
     ids = meta.post_tasks(p, m, units, "mistake", [{"label": "water"}] * 3)
     rec = m.state()[ids[0]]
     assert rec.kind == "mistake" and rec.creator == "system" and rec.status == "open"
-    assert rec.meta["label"] == "water" and rec.iteration == 1  # the wave that labels it
-    assert rec.path == meta.leaf(p.case.dataset, int(units[0])) and rec.path.count("/") == 2
+    assert rec.meta["label"] == "water" and rec.iteration == 1  # the iteration that labels it
+    assert rec.path == meta.leaf(p.pipeline.dataset, int(units[0])) and rec.path.count("/") == 2
     assert m.line(rec).startswith(f"{ids[0]} · mistake · unit: {int(units[0])} · cell: ")
     again = meta.post_tasks(p, m, units[:1], "uncertain")
     assert again == ids[:1] and m.state()[ids[0]].kind == "uncertain"  # the same unit reopens

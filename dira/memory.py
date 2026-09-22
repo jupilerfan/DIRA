@@ -6,7 +6,7 @@
 Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path "",
 creator `system`), judge findings (one per view the judge saw, creator `judge`), notes agents
 leave for the agents after them, and tasks (`seed`, `uncertain`, `random`, `mistake`, `goal`,
-`similar`) that go open, claimed, done; a task's iteration is the wave that labels it. A record
+`similar`) that go open, claimed, done; a task's `iteration` is the one that labels it. A record
 is its events: the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`,
 `locate`, `review` and `done`; kind, meta, status and holder are read off them. Every write
 replays the log under an exclusive lock, checks, then appends, so a claim is atomic across the
@@ -234,7 +234,7 @@ class Memory:
         unit: int | None = None,
         meta: dict | None = None,
     ) -> str:
-        """A record; for a task, `iteration` is the wave that labels it."""
+        """A record; for a task, `iteration` is the one that labels it."""
         _, written = self._mutate(
             lambda st: [self._add(st, kind, path, creator, iteration, text, unit, meta)]
         )
@@ -295,7 +295,7 @@ class Memory:
 
     def claims(self, st: dict[str, Record] | None = None) -> dict[str, Record]:
         """Job id to the task it claimed last, unless that claim was released (a failed job); a
-        later reopening of the task for another wave does not undo it."""
+        later reopening of the task for another iteration does not undo it."""
         best: dict[str, tuple[int, Record]] = {}
         for rec in self.tasks(st=st):
             stands: dict[str, int] = {}
@@ -379,7 +379,7 @@ class Memory:
     ) -> tuple[Record, Record | None]:
         """Record a mistake verdict. `defend` closes the mistake and, when `lookalike(state)`
         names a free unit, opens a `similar` task there claimed by the same job, all under one
-        lock; `drop` only records the verdict (the harness applies it after the wave)."""
+        lock; `drop` only records the verdict (the harness applies it after the iteration)."""
         why = " ".join(reason.split())
         if decision not in ("drop", "defend"):
             raise ToolError("decision must be drop or defend")

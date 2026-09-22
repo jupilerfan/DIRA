@@ -18,20 +18,20 @@ def test_export_writes_map_labels_and_report(synthetic_project):
     p = synthetic_project
     fabricate(p, n_mistakes=3)
     res = export.export(p, 0)
-    ds = p.case.dataset
+    ds = p.pipeline.dataset
     with rasterio.open(res["map"]) as src:
         assert src.count == 2 and src.nodata == 255 and src.crs == ds.crs
         assert src.width == src.height == 64 and src.transform == ds.unit_transform()
         code, conf = src.read(1), src.read(2)
         assert src.colormap(1)[0][:3] and "class code" in src.descriptions[0]
-        assert json.loads(src.tags()["classes"]) == p.case.classes
+        assert json.loads(src.tags()["classes"]) == p.pipeline.classes
     assert code.max() < 4 and conf.max() <= 100
     gj = json.loads(open(res["labels"]).read())
     assert len(gj["features"]) == 20
     f = gj["features"][0]
     lon, lat = f["geometry"]["coordinates"]
     assert -180 <= lon <= 180 and -90 <= lat <= 90
-    assert f["properties"]["class"] in p.case.classes and f["properties"]["job"] == "j0_00"
+    assert f["properties"]["class"] in p.pipeline.classes and f["properties"]["job"] == "j0_00"
     assert f["properties"]["dropped"] is False
     report = open(res["report"]).read()
     assert "| iteration |" in report and export.CV_NOTE in report and "map.tif" in report

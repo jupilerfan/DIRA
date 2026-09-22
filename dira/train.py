@@ -124,7 +124,7 @@ def mistakes(oof: pd.DataFrame) -> pd.DataFrame:
 
 
 def trainer_for(project: Project) -> Trainer:
-    return project.case.trainer
+    return project.pipeline.trainer
 
 
 def weights_for(project: Project, df: pd.DataFrame) -> np.ndarray | None:
@@ -143,7 +143,7 @@ def model_for(project: Project, t: int | None = None) -> Fitted:
             trainer_for(project),
             X,
             df["label"].to_numpy(),
-            len(project.case.classes),
+            len(project.pipeline.classes),
             weights_for(project, df),
         )
     return _MODELS[key]
@@ -164,15 +164,15 @@ def despeckle_3x3(map_class: np.ndarray, side: int) -> np.ndarray:
 def empty_map(project: Project) -> dict:
     """An iteration whose labelers all abstained or failed: no student, no map (-1 everywhere),
     so the judge scores an empty map and the sampler draws from an unmapped box."""
-    case = project.case
+    pipeline = project.pipeline
     it = project.it_dir()
     df = project.active_labels().iloc[0:0]
     df.to_parquet(it / "labels.parquet", index=False)
     pd.DataFrame({"unit": [], "label": [], "predicted": [], "confidence": []}).to_parquet(
         it / "oof.parquet", index=False
     )
-    np.save(it / "map_class.npy", np.full(case.n_units, -1, dtype=np.int16))
-    np.save(it / "uncertainty.npy", np.full(case.n_units, np.nan, dtype=np.float32))
+    np.save(it / "map_class.npy", np.full(pipeline.n_units, -1, dtype=np.int16))
+    np.save(it / "uncertainty.npy", np.full(pipeline.n_units, np.nan, dtype=np.float32))
     summary = {
         "iteration": project.iteration,
         "n_labels": 0,
@@ -186,14 +186,14 @@ def empty_map(project: Project) -> dict:
         "n_mistakes": 0,
         "mean_confidence_factor": None,
         "mean_uncertainty": None,
-        "class_shares": {c: 0.0 for c in case.classes},
+        "class_shares": {c: 0.0 for c in pipeline.classes},
     }
     (it / "cv.json").write_text(json.dumps(summary, indent=1))
     return summary
 
 
 def train(project: Project) -> dict:
-    case, k = project.case, len(project.case.classes)
+    pipeline, k = project.pipeline, len(project.pipeline.classes)
     df = project.active_labels().sort_values("unit").drop_duplicates("unit", keep="last")
     if len(df) == 0:
         return empty_map(project)
@@ -204,7 +204,7 @@ def train(project: Project) -> dict:
     F = project.features()
     project.timing("features", project.iteration, t0)
     X = np.asarray(F[units], dtype=np.float32)
-    groups = case.unit_cell[units]
+    groups = pipeline.unit_cell[units]
     w = weights_for(project, df)
     cv, oof = cross_validate(
         trainer_for(project), X, y, groups, k, seed=int(project.k["seed"]), w=w
@@ -215,18 +215,19 @@ def train(project: Project) -> dict:
     oof_df.to_parquet(it / "oof.parquet", index=False)
     model = fit_model(trainer_for(project), X, y, k, w)
     _MODELS[(str(project.root.resolve()), project.iteration)] = model
-    valid = case.dataset.valid
-    rows = np.arange(case.n_units) if valid is None else np.flatnonzero(valid)
+    valid = pipeline.dataset.valid
+    rows = np.arange(pipeline.n_units) if valid is None else np.flatnonzero(valid)
     P = model.predict_proba(F if valid is None else F[rows])
-    map_class = np.full(case.n_units, -1, dtype=np.int16)  # -1: no imagery, never mapped
+    map_class = np.full(pipeline.n_units, -1, dtype=np.int16)  # -1: no imagery, never mapped
     map_class[rows] = P.argmax(1)
-    map_class = despeckle_3x3(map_class, int(case.dataset.side))
-    unc = np.full(case.n_units, np.nan, dtype=np.float32)
+    map_class = despeckle_3x3(map_class, int(pipeline.dataset.side))
+    unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
     unc[rows] = 1.0 - P.max(1)
     n_valid = len(rows)
     np.save(it / "map_class.npy", map_class)
     np.save(it / "uncertainty.npy", unc)
-    per_class = {case.classes[int(c)]: round(v, 3) for c, v in cv.get("per_class_f1", {}).items()}
+    classes = pipeline.classes
+    per_class = {classes[int(c)]: round(v, 3) for c, v in cv.get("per_class_f1", {}).items()}
     summary = {
         "iteration": project.iteration,
         "n_labels": int(len(df)),
@@ -241,7 +242,7 @@ def train(project: Project) -> dict:
         "mean_confidence_factor": None if w is None else round(float(w.mean()), 4),
         "mean_uncertainty": round(float(np.nanmean(unc)), 4),
         "class_shares": {
-            case.classes[i]: round(float((map_class == i).sum() / max(n_valid, 1)), 4)
+            pipeline.classes[i]: round(float((map_class == i).sum() / max(n_valid, 1)), 4)
             for i in range(k)
         },
     }

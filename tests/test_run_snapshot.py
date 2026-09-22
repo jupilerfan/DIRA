@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""A run keeps the case it was created with: later edits to config.toml or case.py do not
+"""A run keeps the pipeline it was created with: later edits to config.toml or pipeline.py do not
 change what its saved labels mean, and resuming under changed settings is refused."""
 
 import json
@@ -13,27 +13,27 @@ from dira import config, export, mcp_server, runctl
 from dira.project import Project
 
 
-def test_a_run_keeps_its_case(synthetic_project, project_dir, tmp_path, monkeypatch):
+def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monkeypatch):
     p, cfg = synthetic_project, project_dir
     first, *rest = p.meta["classes"]
-    n = p.case.n_units
+    n = p.pipeline.n_units
     row = {"unit": [0], "label": [0], "confidence": "high", "reason": "r", "iteration": 0}
     p.write_labels(pd.DataFrame(row | {"dropped": False, "job": "j0_00"}))
 
     # reordered classes: saved code 0 still exports as the class it was
     config.save(cfg.project_dir, project={"classes": [*rest, first]})
     reopened = Project(p.root)
-    assert reopened.case.classes[0] == first
+    assert reopened.pipeline.classes[0] == first
     out = export.write_labels(reopened, tmp_path / "labels.geojson")
     assert json.loads(out.read_text())["features"][0]["properties"]["class"] == first
     with pytest.raises(RuntimeError, match="different classes"):
         runctl.start(config.load(cfg.project_dir), iters=1)
     assert not runctl.locked(p.root)
 
-    # an edited case.py never reaches the existing run, and resuming under it is refused too
-    cfg.case_path.write_text("def build(cfg):\n    raise RuntimeError('edited')\n")
-    assert Project(p.root).case.n_units == n
-    assert Project(p.root).drift(config.load(cfg.project_dir)) == ["classes", "case.py"]
+    # an edited pipeline.py never reaches the existing run, and resuming under it is refused too
+    cfg.pipeline_path.write_text("def build(cfg):\n    raise RuntimeError('edited')\n")
+    assert Project(p.root).pipeline.n_units == n
+    assert Project(p.root).drift(config.load(cfg.project_dir)) == ["classes", "pipeline.py"]
 
     # setup refuses a live run, and notes an idle one
     monkeypatch.setenv("DIRA_HOME", str(cfg.project_dir))

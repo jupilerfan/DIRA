@@ -3,10 +3,10 @@
 
 """The step after the judge: the stop check, then the next batch.
 
-When the loop continues, out-of-fold disagreements become `mistake` tasks for the next wave's
+When the loop continues, out-of-fold disagreements become `mistake` tasks for the next iteration's
 labelers (the model's most confident ones first, up to `similarity_uncertainty_split` of the
 batch; none when `[ablation] mistakes` is off), the judge's goals already hold their slots, and
-the case's sampler fills the batch (the most uncertain unlabeled units of every predicted class
+the pipeline's sampler fills the batch (the most uncertain unlabeled units of every predicted class
 by default). `next.json` records it all and the iteration advances."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from dira.train import mistakes
 
 
 def next(project: Project) -> dict:  # noqa: A001
-    case, k, t = project.case, project.k, project.iteration
+    pipeline, k, t = project.pipeline, project.k, project.iteration
     it = project.it_dir()
     if not (it / "map_class.npy").exists():
         raise ValueError(f"iteration {t} has no map yet: run label, train and judge before next")
@@ -46,14 +46,14 @@ def next(project: Project) -> dict:  # noqa: A001
     mist = mistakes(pd.read_parquet(it / "oof.parquet"))
     mist = mist[~mist["unit"].isin(list(queued))].head(cap)
     last = labels.sort_values("iteration").drop_duplicates("unit", keep="last").set_index("unit")
-    extra = []
+    extra, classes = [], pipeline.classes
     for r in mist.to_dict("records"):
         u = int(r["unit"])
         reason = str(last.loc[u, "reason"]) if u in last.index and a["history"] else None
         extra.append(
             {
-                "label": case.classes[int(r["label"])],
-                "model": case.classes[int(r["predicted"])],  # out of fold; `predicted` is the map
+                "label": classes[int(r["label"])],
+                "model": classes[int(r["predicted"])],  # out of fold; `predicted` is the map
                 "oof_confidence": round(float(r["confidence"]), 3),
                 "labeler_reason": reason,
             }
@@ -61,7 +61,7 @@ def next(project: Project) -> dict:  # noqa: A001
     mistake_units = [int(u) for u in mist["unit"]]
     mistake_ids = meta.post_tasks(project, mem, mistake_units, "mistake", extra)
     nb = next_batch(project, labels, queued | set(mistake_units), n_goals + len(mistake_ids))
-    kind = str(getattr(case.sampler, "kind", "uncertain"))  # what the fill's task records say
+    kind = str(getattr(pipeline.sampler, "kind", "uncertain"))  # what the fill's task records say
     tasks = {
         "mistake": mistake_ids,
         "uncertain": meta.post_tasks(project, mem, nb.uncertain, kind),
@@ -74,7 +74,7 @@ def next(project: Project) -> dict:  # noqa: A001
         "goals": n_goals,  # judge goal tasks already open for the next iteration
         "min_sep_m": nb.min_sep_m,
         "uncertain_by_class": {
-            case.classes[c]: int(n) for c, n in zip(*np.unique(picked, return_counts=True))
+            pipeline.classes[c]: int(n) for c, n in zip(*np.unique(picked, return_counts=True))
         },
         "next_sites": sorted(set(mistake_units) | set(nb.sites)),
         "tasks": tasks,

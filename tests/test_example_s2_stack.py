@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The Sentinel-2 example case scales quantized reflectance, reads quality from the `qc` tag,
-and passes `check` as dira/case.py."""
+"""The Sentinel-2 example pipeline scales quantized reflectance, reads quality from the `qc` tag,
+and passes `check` as dira/pipeline.py."""
 
 import json
 import shutil
@@ -11,11 +11,11 @@ from pathlib import Path
 import numpy as np
 
 from dira import check, config
-from dira.casefile import load_case
+from dira.pipelinefile import load_pipeline
 from dira.raster import RasterDataset
 from tests.fixtures import rasters
 
-EXAMPLE = Path(__file__).resolve().parents[1] / "docs" / "examples" / "case_s2_stack.py"
+EXAMPLE = Path(__file__).resolve().parents[1] / "docs" / "examples" / "pipeline_s2_stack.py"
 KEYS = ["2023_bw06", "2023_bw07", "2023_bw08"]
 BANDS = ["B02", "B03", "B04", "B08"]
 
@@ -34,14 +34,14 @@ def s2_stack(path: Path) -> Path:
     return rasters.write(path, data, res=10.0, nodata=0, tiled=True, descriptions=names, tags=tags)
 
 
-def test_example_case_reads_the_stack_and_passes_check(tmp_path):
+def test_example_pipeline_reads_the_stack_and_passes_check(tmp_path):
     image = s2_stack(tmp_path / "s2.tif")
     home = tmp_path / "dira"
     config.save(home, project={"image": str(image), "classes": ["maize", "other"]})
     cfg = config.load(home)
     home.mkdir(exist_ok=True)
-    shutil.copy(EXAMPLE, cfg.case_path)
-    ds = load_case(cfg).dataset
+    shutil.copy(EXAMPLE, cfg.pipeline_path)
+    ds = load_pipeline(cfg).dataset
     assert isinstance(ds, RasterDataset)
     assert ds.times == KEYS and list(ds.bands) == ["b02", "b03", "b04", "b08"]
     assert ds.true_color == ("b04", "b03", "b02") and ds.name == "sentinel2"

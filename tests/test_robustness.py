@@ -1,7 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""A stack's `view` tag names the default step, and a wave without labels does not end a run."""
+"""A stack's `view` tag names the default step, and an iteration without labels does not end a
+run."""
 
 import json
 
@@ -62,7 +63,7 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
             }
         )
     )
-    assert meta.describe(p, [7])[0]["labels_in_cell"] == 0  # a wave whose jobs all failed
+    assert meta.describe(p, [7])[0]["labels_in_cell"] == 0  # an iteration whose jobs all failed
     p.meta["constants"]["iters_per_epoch"] = 0
     assert judge.judge(p)["skipped"]
     nx = next_.next(p)

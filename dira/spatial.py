@@ -26,7 +26,7 @@ from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
 
 from dira import chips, read, render
-from dira.core import Case
+from dira.core import Pipeline
 from dira.dataset import IO_LOCK, Dataset
 from dira.memory import Memory, Record, path_of
 from dira.quadtree import (
@@ -82,7 +82,7 @@ def label_arrays(project) -> tuple[np.ndarray, np.ndarray]:
 
 def latest_map(project) -> tuple[np.ndarray | None, np.ndarray | None]:
     """The most recent iteration's map and uncertainty, cached by the map file's mtime: the map
-    is frozen for the whole wave, so concurrent in-process jobs read it once."""
+    is frozen for the whole iteration, so concurrent in-process jobs read it once."""
     for t in range(project.iteration - 1, -1, -1):
         mc = project.it_dir(t) / "map_class.npy"
         if mc.exists():
@@ -132,7 +132,7 @@ def draw_grid(img: PILImage.Image, ub: tuple[float, float, float, float] | None)
 
 
 def view_image(
-    case: Case,
+    pipeline: Pipeline,
     path,
     rows: Sequence[int],
     exprs: Sequence[str],
@@ -140,7 +140,7 @@ def view_image(
     mark: int | None,
     title: str = "",
 ) -> PILImage.Image:
-    ds = case.dataset
+    ds = pipeline.dataset
     fx0, fy0, fx1, fy1 = box(path)
     with IO_LOCK:
         arr = np.asarray(ds.region(fx0, fy0, fx1, fy1, OUT_PX, list(rows)), dtype=np.float32)
@@ -153,7 +153,7 @@ def view_image(
     left = chips.sheet_image(tiles, OUT_PX)
     if map_class is None:
         return left
-    pal = render.palette(case.classes, case.colors)
+    pal = render.palette(pipeline.classes, pipeline.colors)
     cls = np.asarray(map_class)[unit_grid(ds, path)].astype(int)
     right = PILImage.fromarray(render.colorize(cls, pal))
     right = right.resize((OUT_PX, OUT_PX), PILImage.Resampling.NEAREST)
@@ -162,18 +162,18 @@ def view_image(
         canvas = PILImage.new("RGB", left.size, (255, 255, 255))
         canvas.paste(right, (0, 0))
         right = canvas
-    return render.panel(np.asarray(left), np.asarray(right), case.classes, pal, title=title)
+    return render.panel(np.asarray(left), np.asarray(right), pipeline.classes, pal, title=title)
 
 
 class Explorer:
     """One job's spatial context: the map it works against (read once, since train runs after
-    the wave), the region views a `goal` holder reads through `read(path=...)`, the pin
+    the iteration), the region views a `goal` holder reads through `read(path=...)`, the pin
     (`claim_task` with `x` and `y`) that turns a spot in the latest view into the job's location,
     the map beside a goal holder's `read` images, and the `review_mistake` tool."""
 
-    def __init__(self, project: Project, case: Case, mem: Memory, job: str):
-        self.project, self.case, self.mem, self.job = project, case, mem, job
-        self.ds = case.dataset
+    def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
+        self.project, self.pipeline, self.mem, self.job = project, pipeline, mem, job
+        self.ds = pipeline.dataset
         self.n = depth(int(self.ds.side))
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
@@ -238,7 +238,8 @@ class Explorer:
         if map_class is None:
             return None
         cls = map_window(self.ds, map_class, unit, width_m, read.OUT_PX)
-        return cls, self.case.classes, render.palette(self.case.classes, self.case.colors)
+        p = self.pipeline
+        return cls, p.classes, render.palette(p.classes, p.colors)
 
     def view(
         self,
@@ -259,14 +260,14 @@ class Explorer:
         unit = center_unit(ds, q)
         exprs, rows = read.image_args(ds, unit, bands, expression, period)
         map_class, _ = self.current_map()
-        img = view_image(self.case, q, rows, exprs, map_class, unit)
+        img = view_image(self.pipeline, q, rows, exprs, map_class, unit)
         self.path, self.views = join(q), self.views + 1
         fx0, fy0, fx1, fy1 = box(q)
         width = (fx1 - fx0) * int(ds.side) * ds.unit_m
         how = read.how(ds, exprs, stretch=False)
         units, codes = label_arrays(self.project)
         inside = np.isin(units, unit_grid(ds, q).ravel())
-        held = Counter(self.case.classes[c] for c in codes[inside] if c >= 0)
+        held = Counter(self.pipeline.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
         kinds = ("note", "judge") if self.mem.notes_on else ("judge",)
         above = [x for x in self.mem.at(q, st) if x.kind in kinds]
@@ -300,10 +301,10 @@ class Explorer:
             raise ToolError(f"unit {unit} at that spot is labeled; pick another spot")
         if ds.valid is not None and not ds.valid[unit]:
             raise ToolError(f"unit {unit} has no imagery (black); pick another spot")
-        if int(self.case.unit_cell[unit]) in self.project.holdout:
+        if int(self.pipeline.unit_cell[unit]) in self.project.holdout:
             raise ToolError(f"unit {unit} is in a cell held out for evaluation; pick another spot")
         map_class, unc = self.current_map()
-        meta = self.case.site(unit, map_class, unc) | {"found_by": self.job, "x": x, "y": y}
+        meta = self.pipeline.site(unit, map_class, unc) | {"found_by": self.job, "x": x, "y": y}
         return self.mem.locate(rec.id, self.job, unit, path_of_unit(ds, unit, self.n), meta)
 
     # ---- tools
@@ -311,9 +312,9 @@ class Explorer:
         return {"review_mistake": self._review_mistake(bind)}
 
     def _review_mistake(self, bind: Callable[[int], None]) -> Callable:
-        project, case, mem, job, ds, n = (
+        project, pipeline, mem, job, ds, n = (
             self.project,
-            self.case,
+            self.pipeline,
             self.mem,
             self.job,
             self.ds,
@@ -337,7 +338,7 @@ class Explorer:
             if decision == "defend":
                 ranked, map_class, unc = self.lookalikes(rec, wrong)
                 sep = float(project.k.get("min_sep_m", 0.0))
-                xy = case.unit_xy if sep > 0 else None
+                xy = pipeline.unit_xy if sep > 0 else None
 
                 def look(st):
                     taken = set(mem.by_unit(st))
@@ -350,7 +351,7 @@ class Explorer:
                         ):
                             continue
                         picked["unit"] = u
-                        site = case.site(u, map_class, unc) | {"wrong": wrong}
+                        site = pipeline.site(u, map_class, unc) | {"wrong": wrong}
                         return u, path_of_unit(ds, u, n), site
                     return None
 
@@ -378,15 +379,16 @@ class Explorer:
     ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
         """Unlabeled units the map gives the model's class, outside the label's cell and the
         held-out cells, nearest first in feature space."""
-        case, project = self.case, self.project
+        pipeline, project = self.pipeline, self.project
         map_class, unc = self.current_map()
-        if map_class is None or rec.unit is None or wrong not in case.classes:
+        if map_class is None or rec.unit is None or wrong not in pipeline.classes:
             return np.array([], dtype=int), map_class, unc
-        target = case.classes.index(wrong)
+        target = pipeline.classes.index(wrong)
         F = project.features()
         labeled = project.labels()["unit"].to_numpy().astype(int)
-        cand = case.units_in(project.train_cells)
-        keep = (map_class[cand] == target) & (case.unit_cell[cand] != case.unit_cell[rec.unit])
+        cand = pipeline.units_in(project.train_cells)
+        cell = pipeline.unit_cell
+        keep = (map_class[cand] == target) & (cell[cand] != cell[rec.unit])
         cand = np.setdiff1d(cand[keep], labeled)
         ref = labeled if len(labeled) else np.asarray([int(rec.unit)])
         return similarity.ranked(F, cand, int(rec.unit), ref, k=LOOKALIKES), map_class, unc

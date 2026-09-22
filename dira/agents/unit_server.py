@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Per-job MCP server: `read` over the case's datasets plus the spatial memory tools.
+"""Per-job MCP server: `read` over the pipeline's datasets plus the spatial memory tools.
 
 Bound by `--project` (the run dir under dira/runs), `--run-dir` (tool log; its name is the job's
 id in the memory) and optionally `--unit`, which pre-binds `read` (tests, tools). Otherwise
@@ -54,18 +54,18 @@ def logged(fn, log_path: Path | None):
 
 
 def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
-    """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the case's datasets
+    """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the pipeline's datasets
     (bound to `unit`, to the task the job already holds, or later by a claim), the memory tools
     and the explorer's, pruned as the run's `[ablation]` says (`Project.labeler_tools`).
-    `project` is shared: the case and its GDAL handles load once per process."""
-    case, a = project.case, project.ablation
+    `project` is shared: the pipeline and its GDAL handles load once per process."""
+    pipeline, a = project.pipeline, project.ablation
     log = run_dir / "tools.jsonl" if run_dir else None
     job = run_dir.name if run_dir else "tool"
     mem = project.memory()
-    ex = spatial.Explorer(project, case, mem, job)
+    ex = spatial.Explorer(project, pipeline, mem, job)
     goals = int(project.k["iters_per_epoch"]) > 0  # only a judge posts goals to explore
     fns: dict = read.tools(
-        case.datasets,
+        pipeline.datasets,
         unit,
         ex if goals else None,
         zoom=a["zoom"],
@@ -81,8 +81,8 @@ def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
         mem,
         job,
         bind,
-        ds=case.dataset,
-        classes=case.classes,
+        ds=pipeline.dataset,
+        classes=pipeline.classes,
         labels=lambda: spatial.label_arrays(project),
         iteration=project.iteration,
         locate=ex.locate,
@@ -108,7 +108,7 @@ def build_server(project_dir: Path, unit: int | None, run_dir: Path | None) -> M
     from dira.project import Project
 
     project = Project(project_dir)
-    return make_server(project.case.name, job_tools(project, unit, run_dir))
+    return make_server(project.pipeline.name, job_tools(project, unit, run_dir))
 
 
 def main(argv: list[str] | None = None) -> None:

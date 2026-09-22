@@ -27,7 +27,7 @@ def labeler_job(p: Project, name="j0_00"):
     mem = Memory(p.root)
     if not mem.tasks("open"):
         mem.add("seed", "", "system", 0, unit=5)
-    prompt = prompts.labeler(p.case, "\n".join(memory.briefing(mem, name)))
+    prompt = prompts.labeler(p.pipeline, "\n".join(memory.briefing(mem, name)))
     run_dir = p.it_dir() / "runs" / "label" / name
     return p.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA, "labeler")
 
@@ -123,7 +123,7 @@ def test_kill_live_stops_the_process_and_the_job(synthetic_project, tmp_path, mo
 
 
 def test_transports_produce_the_same_artifacts(tmp_path, world, monkeypatch):
-    """One wave and its judge over ACP and as a CLI process per job: identical labels, maps,
+    """One iteration and its judge over ACP and as a CLI process per job: identical labels, maps,
     judge results and exported files; the CLI transport starts one process per job."""
     projects = []
     for transport in ("cli", "acp"):

@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Shared fixtures: the demo world as the test case, a project on it, and PATH guards so no test
+"""Shared fixtures: the demo world as the test pipeline, a project on it, and PATH guards so no test
 can reach a real coding CLI."""
 
 import os
@@ -48,9 +48,9 @@ GUARD = r"""#!/bin/sh
 echo "test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}" >&2
 exit 3
 """
-# the loop tests' constants: one wave of 12 fake jobs, short timeouts, a small budget
+# the loop tests' constants: one iteration of 12 fake jobs, short timeouts, a small budget
 LABELERS = 12
-ADVANCED = {"timeout_s": 60, "new_cells_per_iter": 3, "iters_per_epoch": 1}  # judge each wave
+ADVANCED = {"timeout_s": 60, "new_cells_per_iter": 3, "iters_per_epoch": 1}  # judge each iteration
 
 
 def pytest_configure(config):

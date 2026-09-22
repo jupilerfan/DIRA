@@ -13,7 +13,8 @@ from dira.cli import main
 def test_demo_and_inspect(tmp_path):
     r = CliRunner().invoke(main, ["demo", "--out", str(tmp_path / "d"), "--size", "256"])
     assert r.exit_code == 0, r.output
-    assert (tmp_path / "d" / "demo.tif").exists() and (tmp_path / "d" / "dira" / "case.py").exists()
+    assert (tmp_path / "d" / "demo.tif").exists()
+    assert (tmp_path / "d" / "dira" / "pipeline.py").exists()
     assert (tmp_path / "d" / "dira" / "config.toml").exists()
     r = CliRunner().invoke(main, ["inspect", str(tmp_path / "d" / "demo.tif")])
     assert r.exit_code == 0, r.output

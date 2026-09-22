@@ -16,18 +16,18 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import casefile, config, raster, runctl
 from dira import check as _check
+from dira import config, pipelinefile, raster, runctl
 from dira.agents import runners
 
 INSTRUCTIONS = """\
 DIRA turns one GeoTIFF into a class map without a starting set of labels. Agents label
 locations through your coding CLI. A random forest learns from those labels, a judge reviews
-the map, and an sampler selects more locations to label.
+the map, and a sampler selects more locations to label.
 
-Project state is stored in ./dira: config.toml, case.py, BRIEF.md, cache/, runs/<name>/, and
+Project state is stored in ./dira: config.toml, pipeline.py, BRIEF.md, cache/, runs/<name>/, and
 out/<name>/. The server provides six tools. The dira://contracts resource explains the Dataset,
-Encoder, Trainer, and Sampler interfaces, with a case.py example and the brief format.
+Encoder, Trainer, and Sampler interfaces, with a pipeline.py example and the brief format.
 
 Follow these steps in order:
 
@@ -58,12 +58,12 @@ Follow these steps in order:
    if the user objects. Offer `remember` if the runner or models differ from the machine
    defaults.
 3. Call setup(...) with the confirmed values. It saves dira/config.toml and creates
-   dira/case.py, keeping that file if it already exists. Passing brief_text also writes
+   dira/pipeline.py, keeping that file if it already exists. Passing brief_text also writes
    dira/BRIEF.md. When needed, setup prepares a tiled GeoTIFF with lower-resolution previews
    (overviews) in dira/cache. With brief=research, write dira/BRIEF.md before continuing. Use
    the format in dira://contracts.
-4. Call check(). Fix dira/case.py until ok is true, and report the timings. Put custom datasets,
-   encoders, trainers, and samplers in case.py. Built-in components are in `dira`; their
+4. Call check(). Fix dira/pipeline.py until ok is true, and report the timings. Put custom datasets,
+   encoders, trainers, and samplers in pipeline.py. Built-in components are in `dira`; their
    interface requirements are in dira://contracts. Call check() again after every edit.
 5. Call run(). It starts a detached process and returns immediately. Never label, train, or
    judge the map yourself.
@@ -86,24 +86,24 @@ dira/runs.
 CONTRACTS = """\
 # DIRA interface reference
 
-Define `build(cfg) -> dira.Case` in `dira/case.py`. The `cfg` argument is a `dira.config.Config`
-object. Use `cfg["project"]` to read the `[project]` section of `dira/config.toml`. It also
-provides `cfg.image`, `cfg.name`, and `cfg.cache_dir`.
+Define `build(cfg) -> dira.Pipeline` in `dira/pipeline.py`. The `cfg` argument is a
+`dira.config.Config` object. Use `cfg["project"]` to read the `[project]` section of
+`dira/config.toml`. It also provides `cfg.image`, `cfg.name`, and `cfg.cache_dir`.
 
-Install any packages your case imports in the environment that runs `dira serve`. Each job's
+Install any packages your pipeline imports in the environment that runs `dira serve`. Each job's
 unit server and the detached run use that same Python interpreter.
 
 ```python
-from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
+from dira import Pipeline, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
 
 
-def build(cfg) -> Case:
+def build(cfg) -> Pipeline:
     p = cfg["project"]
     data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), cell_m=p.get("cell_m"),
                          times=p.get("times"), bands=p.get("bands"),
                          description=p.get("description", ""), stretch=p.get("stretch", "auto"),
                          cache_dir=cfg.cache_dir)
-    return Case(name=cfg.name, classes=list(p["classes"]), colors=list(p.get("colors", [])),
+    return Pipeline(name=cfg.name, classes=list(p["classes"]), colors=list(p.get("colors", [])),
                 datasets=[data], encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
                 trainer=RandomForestTrainer(), sampler=UncertaintySampler())
 ```
@@ -111,7 +111,7 @@ def build(cfg) -> Case:
 ## Dataset (`dira.Dataset`, abstract)
 
 A dataset describes the imagery and provides methods to read it. Mapping units form a square
-grid, or lattice, with `side` rows and `side` columns. Each unit is `unit_m` meters across. Its
+grid, with `side` rows and `side` columns. Each unit is `unit_m` meters across. Its
 ID is `row * side + col`, with row 0 at the top.
 
 Define these attributes:
@@ -158,11 +158,11 @@ picks the most imaged step as the default view, reports each step's imaged share
 `valid` column, and reads the view step's true color for the judge. Override `plane_index(t, b)`
 for another plane order, `step_shares()` to rank the steps from a quality tag instead of the
 mask, `planes(arr)` to scale raw values, and `quality(unit)` for other columns;
-`docs/examples/case_s2_stack.py` does the last three for Sentinel-2 stacks.
+`docs/examples/pipeline_s2_stack.py` does the last three for Sentinel-2 stacks.
 `PixelStatsEncoder` uses every plane, so a stack's features hold the whole series.
 `DinoV2Encoder` sees the view step only.
 
-For other raster layouts, subclass `dira.LatticeDataset`. Set `unit_px` (the unit width in
+For other raster layouts, subclass `dira.GridDataset`. Set `unit_px` (the unit width in
 pixels) and `fill`, implement `src_for(t)` to return a rasterio handle, and implement
 `planes(arr)`. Call `super().__init__(unit_cell, unit_xy, valid, cells, side, cells_side)` to
 initialize it.
@@ -198,9 +198,9 @@ accepts `sample_weight`.
 Provide `pick(where, candidates, n) -> list[int]`. Return up to `n` different unit IDs from
 `candidates`, which contains valid, unlabeled units that are not already queued.
 
-The `where` argument is a `dira.Where` object with these fields: `map_class` (-1 means unmapped),
-`uncertainty` (1 minus the highest class probability), `features`, `unit_xy`, `min_sep_m`,
-and `rng` (a random number generator seeded for each iteration).
+The `ctx` argument is a `dira.SampleContext` object with these fields: `map_class` (-1 means
+unmapped), `uncertainty` (1 minus the highest class probability), `features`, `unit_xy`,
+`min_sep_m`, and `rng` (a random number generator seeded for each iteration).
 
 `dira.UncertaintySampler` (the default) takes the least certain units of each predicted class;
 `dira.DiversitySampler` takes the unit nearest each cluster centre of the candidates' features.
@@ -293,7 +293,7 @@ def setup(
 ) -> dict:
     """Save confirmed settings to dira/config.toml and prepare the project.
 
-    Create dira/case.py from built-in components, but keep it if it already exists. If the
+    Create dira/pipeline.py from built-in components, but keep it if it already exists. If the
     image lacks tiles or overviews, prepare a GeoTIFF with both in dira/cache. `unit_m` is the
     map pixel and `cell_m` the labeling block, both in meters. `times` and `bands` name the
     dates and bands of a multi-date stack when detection gets them wrong. `iters_per_epoch`
@@ -343,13 +343,13 @@ def setup(
         raise ToolError(f"{cfg.image} does not exist")
     t0 = time.time()
     prepared = raster.prepare(cfg.image, cfg.cache_dir)
-    written = casefile.write_template(cfg)
+    written = pipelinefile.write_template(cfg)
     unit_m_resolved: float | None = None
     try:
-        case = casefile.load_case(cfg)
-        ds = case.dataset
+        pipeline = pipelinefile.load_pipeline(cfg)
+        ds = pipeline.dataset
         unit_m_resolved = float(ds.unit_m)
-        lattice = {
+        grid = {
             "side": int(ds.side),
             "unit_m": float(ds.unit_m),
             "n_units": int(ds.n_units),
@@ -358,7 +358,7 @@ def setup(
             "valid_share": 1.0 if ds.valid is None else round(float(ds.valid.mean()), 3),
         }
     except Exception as exc:
-        lattice = {"error": f"{type(exc).__name__}: {exc}"}
+        grid = {"error": f"{type(exc).__name__}: {exc}"}
     k = config.constants_for(cfg, unit_m_resolved)
     todo = "check"
     if config.brief_pending(cfg):
@@ -368,11 +368,11 @@ def setup(
         "brief": cfg.project.get("brief", "infer"),
         "brief_path": str(brief_path) if brief_path.exists() else None,
         "remembered": bool(remember),
-        "case": str(cfg.case_path),
-        "case_written": written,
+        "pipeline": str(cfg.pipeline_path),
+        "pipeline_written": written,
         "image": str(prepared),
         "prepared_s": round(time.time() - t0, 1),
-        "lattice": lattice,
+        "grid": grid,
         "constants": k,
         "estimate_usd": _estimate(k),
         "next": todo,
@@ -387,14 +387,14 @@ def setup(
 
 @server.tool()
 def check() -> dict:
-    """Check that dira/case.py meets the interface requirements.
+    """Check that dira/pipeline.py meets the interface requirements.
 
     Check dataset array shapes and read times, encoder output and runtime, and trainer fitting
-    with fake labels. Fix case.py until `ok` is true.
+    with fake labels. Fix pipeline.py until `ok` is true.
     """
     cfg = config.load(home())
-    if not cfg.case_path.exists():
-        raise ToolError("no dira/case.py yet: run setup first")
+    if not cfg.pipeline_path.exists():
+        raise ToolError("no dira/pipeline.py yet: run setup first")
     return _check.check(cfg)
 
 
@@ -405,8 +405,8 @@ def run(iters: int | None = None) -> dict:
     Follow its progress by calling status(wait=true).
     """
     cfg = config.load(home())
-    if not cfg.case_path.exists():
-        raise ToolError("no dira/case.py yet: run setup and check first")
+    if not cfg.pipeline_path.exists():
+        raise ToolError("no dira/pipeline.py yet: run setup and check first")
     try:
         return runctl.start(cfg, iters)
     except RuntimeError as exc:
@@ -430,7 +430,7 @@ def stop() -> dict:
 
 @server.resource("dira://contracts", mime_type="text/markdown")
 def contracts() -> str:
-    """Read the component interfaces, a case.py example, and the labeler brief format."""
+    """Read the component interfaces, a pipeline.py example, and the labeler brief format."""
     return CONTRACTS
 
 

@@ -42,7 +42,7 @@ def test_readme_animation(name, format, budget, size, frames, duration):
         assert image.convert("RGB").tobytes() != first
 
 
-def test_judge_keeps_large_red_goals_while_all_three_labellers_zoom():
+def test_judge_keeps_large_red_goals_while_all_three_labelers_zoom():
     with Image.open(ASSETS / "dira-judge.webp") as image:
         panels = [(x, 110, x + 294, 404) for x in (20, 333, 646)]
         overview = [image.crop(box).tobytes() for box in panels]

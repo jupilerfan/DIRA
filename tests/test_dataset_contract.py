@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from dira import chips, read
-from dira.core import Case
+from dira.core import Pipeline
 from dira.dataset import Dataset
 from dira.demo import CLASSES, COLORS
 from dira.encoders.pixels import PixelStatsEncoder
@@ -23,7 +23,7 @@ from tests.fixtures import is_red, png_array, rasters
 
 
 @pytest.fixture(scope="module", params=["demo", "multiband", "stack"])
-def case(request, world, tmp_path_factory):
+def pipeline(request, world, tmp_path_factory):
     root = tmp_path_factory.mktemp(request.param)
     if request.param == "demo":
         ds = RasterDataset(world, 10.0, stretch=(0, 255))
@@ -31,7 +31,7 @@ def case(request, world, tmp_path_factory):
         ds = RasterDataset(rasters.stack(root / "st.tif"), cache_dir=root / "cache")
     else:
         ds = RasterDataset(rasters.multiband(root / "mb.tif"), 10.0, cache_dir=root / "cache")
-    return Case("t", CLASSES, [ds], PixelStatsEncoder(ds), RandomForestTrainer(), COLORS)
+    return Pipeline("t", CLASSES, [ds], PixelStatsEncoder(ds), RandomForestTrainer(), COLORS)
 
 
 def _unit(ds: Dataset) -> int:
@@ -42,21 +42,21 @@ def _steps(ds: Dataset) -> int:
     return len(ds.times) if ds.times else 1
 
 
-def test_declaration(case):
-    ds = case.dataset
+def test_declaration(pipeline):
+    ds = pipeline.dataset
     assert isinstance(ds, Dataset) and ds.description and ds.bands and ds.unit_m > 0
-    assert ds.n_units == len(ds.unit_cell) == case.n_units == ds.side * ds.side
+    assert ds.n_units == len(ds.unit_cell) == pipeline.n_units == ds.side * ds.side
     assert {c["id"] for c in ds.cells} == set(range(len(ds.cells)))
     assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
-    doc = read.describe(case.datasets, _unit(ds))
+    doc = read.describe(pipeline.datasets, _unit(ds))
     assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
     assert ds.region(0, 0, 1, 1, 32, [0]).shape == (1, len(ds.bands), 32, 32)
     h, w = ds.grid_shape()
     assert h <= ds.side and w <= ds.side and ds.unit_transform() is not None
 
 
-def test_window_shapes(case):
-    ds = case.dataset
+def test_window_shapes(pipeline):
+    ds = pipeline.dataset
     u = _unit(ds)
     for w in (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m):
         arr = ds.window(u, w, None)
@@ -64,10 +64,10 @@ def test_window_shapes(case):
         assert arr.shape[2] == arr.shape[3] > 0
 
 
-def test_read_default_image_is_outlined_at_the_center(case):
-    ds = case.dataset
+def test_read_default_image_is_outlined_at_the_center(pipeline):
+    ds = pipeline.dataset
     u = _unit(ds)
-    read_ = read.tools(case.datasets, u)["read"]
+    read_ = read.tools(pipeline.datasets, u)["read"]
     out = read_(buffer=4 * ds.unit_m)
     assert len(out) == 2 and isinstance(out[0], str) and "outlined in red" in out[0]
     arr = png_array(out[1].data)
@@ -84,10 +84,10 @@ def test_read_default_image_is_outlined_at_the_center(case):
     assert set(inspect.signature(read_).parameters) == params
 
 
-def test_read_images_and_tables(case):
-    ds = case.dataset
+def test_read_images_and_tables(pipeline):
+    ds = pipeline.dataset
     u = _unit(ds)
-    read_ = read.tools(case.datasets, u)["read"]
+    read_ = read.tools(pipeline.datasets, u)["read"]
     names = list(ds.bands)
     b = 4 * ds.unit_m
     gray = read_(bands=[names[-1]], buffer=b)
@@ -114,9 +114,9 @@ def test_read_images_and_tables(case):
             read_(**bad)
 
 
-def test_dataset_reads_never_overlap(case, monkeypatch):
+def test_dataset_reads_never_overlap(pipeline, monkeypatch):
     """The model may issue two `read` calls in one turn; GDAL handles are not thread-safe."""
-    ds = case.dataset
+    ds = pipeline.dataset
     state = {"active": 0, "peak": 0}
     lock = threading.Lock()
     original = type(ds).window
@@ -132,7 +132,7 @@ def test_dataset_reads_never_overlap(case, monkeypatch):
         return out
 
     monkeypatch.setattr(type(ds), "window", slow)
-    tool = read.tools(case.datasets, _unit(ds))["read"]
+    tool = read.tools(pipeline.datasets, _unit(ds))["read"]
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda i: tool(buffer=8.0 + i), range(8)))
     assert state["peak"] == 1

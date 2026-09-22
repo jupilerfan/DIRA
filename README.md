@@ -1,6 +1,6 @@
 # DIRA
 
-![DIRA: over Kariobangi and Dandora in Nairobi, a class map of buildings, vegetation, bare ground and roads laid as a mosaic in honey, black, green and cobalt, with the DIRA wordmark and the Microsoft AI for Good Lab lockup over its darkened left; a light slider line with a drag handle cuts it from the raw aerial view of the Nairobi River valley and Dandora on the right, where a few pins mark labelled buildings and vegetation.](docs/assets/dira-cover.png)
+![DIRA: over Kariobangi and Dandora in Nairobi, a class map of buildings, vegetation, bare ground and roads laid as a mosaic in honey, black, green and cobalt, with the DIRA wordmark and the Microsoft AI for Good Lab lockup over its darkened left; a light slider line with a drag handle cuts it from the raw aerial view of the Nairobi River valley and Dandora on the right, where a few pins mark labeled buildings and vegetation.](docs/assets/dira-cover.png)
 *Dira* is Swahili for compass.
 
 DIRA (Distributed Imagery Reasoning Agents) turns remote sensing imagery into a map by using Vision-language models to create and improve on its own labels. It connects to your coding assistant through the Model Context Protocol (MCP).
@@ -40,10 +40,10 @@ the predicted land-cover map improves on the right. No starting labels are suppl
 
 ### Judge-guided navigation
 
-The judge turns map errors into short goals. Three parallel labellers zoom into the imagery
+The judge turns map errors into short goals. Three parallel labelers zoom into the imagery
 and label useful sites. This separate NAIP run replays their recorded navigation and labels.
 
-![Three parallel labellers follow the judge's goals, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
+![Three parallel labelers follow the judge's goals, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
 
 *Imagery: USDA NAIP. Goals are shortened for readability.
 [Animation sources and rebuild instructions](docs/animations/README.md).*
@@ -56,8 +56,8 @@ Ask your coding assistant to map an image:
 
 The assistant follows this workflow:
 1. Reads the image details and suggest a loop configuration.
-2. Asks you to confirm the classes and how to prepare the labellers.
-3. Saves `dira/config.toml`, creates `dira/case.py` for the config, and saves any heuristics you provide.
+2. Asks you to confirm the classes and how to prepare the labelers.
+3. Saves `dira/config.toml`, creates `dira/pipeline.py` for the config, and saves any heuristics you provide.
 4. It `run`s to start the loop in the background.
 5. It keeps calling `status` until the run finishes, and reports progress after each iteration.
 
@@ -68,14 +68,14 @@ Each iteration updates these files in `dira/out/<name>/`:
 | `map.tif` | The predicted map. Band 1 contains class codes. Band 2 contains confidence as a percentage. |
 | `labels.geojson` | labels with their class, confidence, reason, iteration, job, and `dropped` flag. |
 | `report.md` | Iterations showing label counts, F1 and judge scores, spending, followed by class shares. |
-| `diagnostics.html` | A diagnostics page to analyze both the produced knowledge base and latency. |
+| `diagnostics.html` | A diagnostics page to analyze both the produced memory and latency. |
 
 ### Project files and defaults
 
 DIRA stores project state in the project's `dira/` folder:
 
 - `config.toml` stores settings.
-- `case.py` connects the dataset, encoder, trainer, and sampler.
+- `pipeline.py` connects the dataset, encoder, trainer, and sampler.
 - `BRIEF.md` holds the labelers' brief, if you use one.
 - `cache/` holds prepared imagery and cached data.
 - `runs/<name>/` holds labels, agent memory, and every job's transcript.
@@ -97,17 +97,17 @@ the new run its own `name`.
 
 ## Customize DIRA
 
-Edit `dira/case.py` to customize the four components below:
+Edit `dira/pipeline.py` to customize the four components below:
 
 ```python
-from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
+from dira import Pipeline, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
 
 
-def build(cfg) -> Case:
+def build(cfg) -> Pipeline:
     p = cfg["project"]
     data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), cell_m=p.get("cell_m"),
                          cache_dir=cfg.cache_dir)
-    return Case(
+    return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
         datasets=[data],
@@ -119,7 +119,7 @@ def build(cfg) -> Case:
 
 ### Dataset: read the imagery
 
-A `Dataset` defines the image bands, mapping unit size, and square grid. It provides `window`, `region`, and `lonlat`. For raster data, subclass `dira.LatticeDataset`. For other data, subclass `dira.Dataset`.
+A `Dataset` defines the image bands, mapping unit size, and square grid. It provides `window`, `region`, and `lonlat`. For raster data, subclass `dira.GridDataset`. For other data, subclass `dira.Dataset`.
 
 ### Encoder: turn imagery into features
 
@@ -131,12 +131,12 @@ each unit. `DinoV2Encoder` requires the `dinov2` extra. Any encoder that uses Py
 
 ### Sampler: choose where to label next
 
-An `Sampler` provides `pick(where, candidates, n) -> units`. The `where` object contains the
+A `Sampler` provides `pick(ctx, candidates, n) -> units`. The `ctx` object contains the
 current map, uncertainty, features, and spacing rule.
 
 The default `UncertaintySampler` selects the least certain units in each predicted class.
 `DiversitySampler` clusters a sample of the candidates in feature space and selects the unit
-nearest each cluster centre; set `sampler=DiversitySampler()` in `case.py` to use it.
+nearest each cluster centre; set `sampler=DiversitySampler()` in `pipeline.py` to use it.
 
 ### Trainer: learn from the labels
 
@@ -155,7 +155,7 @@ class XGBoostTrainer:
 ```
 
 An epoch is `iters_per_epoch` iterations (default `min(max_iters, 3)`). The judge reviews the
-map once at the end of each epoch; between reviews, the loop still trains after every wave and
+map once at the end of each epoch; between reviews, the loop still trains after every iteration and
 picks the next sites from the model's mistakes and uncertainty. Set `iters_per_epoch = 0` in
 `[project]` to run without a judge.
 

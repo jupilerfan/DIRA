@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The quadtree over a lattice region: zoom 0 is the whole box; every view splits into quadrants
+"""The quadtree over a grid region: zoom 0 is the whole box; every view splits into quadrants
 1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right, and a path such as "2/4/1" names a view.
 Pure geometry between paths, unit-square fractions and unit ids; a leaf is about LEAF_UNITS wide."""
 

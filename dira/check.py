@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""`check`: does dira/case.py satisfy the contract, and how fast are its reads, its encoder and
-its trainer? Runs before a paid run and after every edit of case.py."""
+"""`check`: does dira/pipeline.py satisfy the contract, and how fast are its reads, its encoder and
+its trainer? Runs before a paid run and after every edit of pipeline.py."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import traceback
 
 import numpy as np
 
-from dira import casefile, read
+from dira import pipelinefile, read
 from dira.config import Config
-from dira.core import Case
+from dira.core import Pipeline
 from dira.dataset import Dataset
 
 BUDGET = {"window_s": 0.5, "region_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
@@ -28,8 +28,8 @@ def _median(fn, n: int = 3) -> float:
     return float(np.median(ts))
 
 
-def _dataset(case: Case, out: dict) -> int:
-    ds = case.dataset
+def _dataset(pipeline: Pipeline, out: dict) -> int:
+    ds = pipeline.dataset
     if not isinstance(ds, Dataset):
         raise TypeError(f"datasets[0] is {type(ds).__name__}, not a dira.Dataset")
     side, n = int(ds.side), int(ds.n_units)
@@ -60,7 +60,7 @@ def _dataset(case: Case, out: dict) -> int:
     ll = ds.lonlat(u)
     if ll is None or not all(np.isfinite(ll)):
         raise ValueError(f"lonlat({u}) -> {ll}")
-    tools = read.tools(case.datasets, u)
+    tools = read.tools(pipeline.datasets, u)
     img = tools["read"](buffer=4 * ds.unit_m)
     if not (isinstance(img, list) and len(img) == 2 and isinstance(img[0], str)):
         raise ValueError("read(buffer=...) did not return [caption, image]")
@@ -80,16 +80,16 @@ def _dataset(case: Case, out: dict) -> int:
     return u
 
 
-def _encoder(case: Case, out: dict) -> np.ndarray:
+def _encoder(pipeline: Pipeline, out: dict) -> np.ndarray:
     t0 = time.perf_counter()
-    X = case.encoder.encode_all()
+    X = pipeline.encoder.encode_all()
     out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
-    n = case.n_units
+    n = pipeline.n_units
     if getattr(X, "ndim", 0) != 2 or X.shape[0] != n or X.shape[1] < 1:
         raise ValueError(f"encode_all() -> shape {getattr(X, 'shape', None)}, expected ({n}, d)")
     if not np.issubdtype(X.dtype, np.floating):
         raise ValueError(f"encode_all() dtype {X.dtype} is not float")
-    valid = case.dataset.valid
+    valid = pipeline.dataset.valid
     rows = np.arange(n) if valid is None else np.flatnonzero(valid)
     sample = np.asarray(X[rows[:: max(1, len(rows) // 2000)]], dtype=np.float32)
     missing = np.isnan(sample)
@@ -105,25 +105,25 @@ def _encoder(case: Case, out: dict) -> np.ndarray:
     return X
 
 
-def _trainer(case: Case, X: np.ndarray, out: dict, n_fake: int) -> None:
+def _trainer(pipeline: Pipeline, X: np.ndarray, out: dict, n_fake: int) -> None:
     from dira.train import cross_validate, fit_model
 
-    valid = case.dataset.valid
-    rows = np.arange(case.n_units) if valid is None else np.flatnonzero(valid)
+    valid = pipeline.dataset.valid
+    rows = np.arange(pipeline.n_units) if valid is None else np.flatnonzero(valid)
     rng = np.random.default_rng(0)
     units = rng.choice(rows, size=min(n_fake, len(rows)), replace=False)
-    k = len(case.classes)
+    k = len(pipeline.classes)
     y = rng.integers(0, k, size=len(units))
     y[:k] = np.arange(k)
     w = np.ones(len(units), dtype=np.float32)
     Xs = np.asarray(X[units], dtype=np.float32)
     t0 = time.perf_counter()
-    P = fit_model(case.trainer, Xs, y, k, w).predict_proba(Xs)
+    P = fit_model(pipeline.trainer, Xs, y, k, w).predict_proba(Xs)
     out["timings"]["fit_s"] = round(time.perf_counter() - t0, 3)
     if P.shape != (len(units), k) or not np.allclose(P.sum(1), 1.0, atol=1e-3):
         raise ValueError(f"predict_proba -> {P.shape}, rows must sum to 1 over {k} classes")
     t0 = time.perf_counter()
-    cv, _ = cross_validate(case.trainer, Xs, y, case.unit_cell[units], k, seed=0, w=w)
+    cv, _ = cross_validate(pipeline.trainer, Xs, y, pipeline.unit_cell[units], k, seed=0, w=w)
     out["timings"]["cv_s"] = round(time.perf_counter() - t0, 3)
     out["trainer"] = {
         "proba_shape": list(P.shape),
@@ -132,54 +132,54 @@ def _trainer(case: Case, X: np.ndarray, out: dict, n_fake: int) -> None:
     }
 
 
-def _sampler(case: Case, X: np.ndarray, out: dict, cfg: Config) -> None:
+def _sampler(pipeline: Pipeline, X: np.ndarray, out: dict, cfg: Config) -> None:
     from dira.config import constants_for
-    from dira.samplers import Where, sanitize
+    from dira.samplers import SampleContext, sanitize
 
-    ds = case.dataset
-    cand = case.units_in(case.cell_ids[:4])  # a few cells: enough to exercise the contract
+    ds = pipeline.dataset
+    cand = pipeline.units_in(pipeline.cell_ids[:4])  # a few cells: enough to exercise the contract
     rng = np.random.default_rng(0)
-    map_class = np.full(case.n_units, -1, dtype=np.int16)
-    map_class[cand] = rng.integers(0, len(case.classes), size=len(cand))
-    unc = np.full(case.n_units, np.nan, dtype=np.float32)
+    map_class = np.full(pipeline.n_units, -1, dtype=np.int16)
+    map_class[cand] = rng.integers(0, len(pipeline.classes), size=len(cand))
+    unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
     unc[cand] = rng.random(len(cand))
     sep = float(constants_for(cfg, ds.unit_m)["min_sep_m"]) if ds.unit_xy is not None else 0.0
-    where = Where(
+    ctx = SampleContext(
         map_class=map_class, uncertainty=unc, features=X, unit_xy=ds.unit_xy, min_sep_m=sep, rng=rng
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
-    picks = sanitize(case.sampler.pick(where, cand, n), cand, n)
+    picks = sanitize(pipeline.sampler.pick(ctx, cand, n), cand, n)
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
     if n and not picks:
         raise ValueError("pick() returned no unit")
-    out["sampler"] = {"name": type(case.sampler).__name__, "picked": len(picks), "asked": n}
+    out["sampler"] = {"name": type(pipeline.sampler).__name__, "picked": len(picks), "asked": n}
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:
     out: dict = {"ok": False, "errors": [], "warnings": [], "timings": {}}
-    step = "case"
+    step = "pipeline"
     try:
-        case = casefile.load_case(cfg)
-        if len(case.classes) < 2:
+        pipeline = pipelinefile.load_pipeline(cfg)
+        if len(pipeline.classes) < 2:
             raise ValueError("a map needs at least two classes")
-        if case.colors and len(case.colors) < len(case.classes):
+        if pipeline.colors and len(pipeline.colors) < len(pipeline.classes):
             out["warnings"].append("fewer colors than classes: the default palette fills in")
-        out["case"] = {
-            "name": case.name,
-            "classes": case.classes,
-            "encoder": type(case.encoder).__name__,
-            "trainer": type(case.trainer).__name__,
-            "path": str(cfg.case_path),
+        out["pipeline"] = {
+            "name": pipeline.name,
+            "classes": pipeline.classes,
+            "encoder": type(pipeline.encoder).__name__,
+            "trainer": type(pipeline.trainer).__name__,
+            "path": str(cfg.pipeline_path),
         }
         step = "dataset"
-        _dataset(case, out)
+        _dataset(pipeline, out)
         step = "encoder"
-        X = _encoder(case, out)
+        X = _encoder(pipeline, out)
         step = "trainer"
-        _trainer(case, X, out, n_fake)
+        _trainer(pipeline, X, out, n_fake)
         step = "sampler"
-        _sampler(case, X, out, cfg)
+        _sampler(pipeline, X, out, cfg)
     except Exception as exc:  # the report is the point; every failure is named
         tb = traceback.format_exc(limit=-3)
         out["errors"].append(f"{step}: {type(exc).__name__}: {exc}\n{tb}")

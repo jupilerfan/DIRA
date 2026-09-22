@@ -55,8 +55,8 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     st = m.state()
     open_ = m.tasks("open", st=st)
     assert p.iteration == 2 and len(open_) == batch and all(x.iteration == 2 for x in open_)
-    waves = [h["iteration"] for x in m.tasks(st=st) for h in x.history if h["kind"] != "similar"]
-    assert it0["label"]["unclaimed"] == 0 and sum(w < 2 for w in waves) == 2 * batch
+    iters = [h["iteration"] for x in m.tasks(st=st) for h in x.history if h["kind"] != "similar"]
+    assert it0["label"]["unclaimed"] == 0 and sum(t < 2 for t in iters) == 2 * batch
     judge = [x for x in m.of_kind("judge", st) if x.path == ""]
     assert len(judge) == 2 and "improve:" in judge[-1].text
     prog = p.read_progress()

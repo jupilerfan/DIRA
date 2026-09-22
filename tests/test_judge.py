@@ -18,7 +18,7 @@ def test_panels_are_distinct_views_and_tile_into_a_sheet(synthetic_project, tmp_
     panels = judge.pick_panels(p, 0)
     metas = [judge.panel_meta(p, x) for x in panels]
     assert len(panels) == p.k["n_panels"] and len({m["cell"] for m in metas}) == len(panels)
-    assert {m["zoom"] for m in metas} <= set(range(2, quadtree.depth(p.case.dataset.side) + 1))
+    assert {m["zoom"] for m in metas} <= set(range(2, quadtree.depth(p.pipeline.dataset.side) + 1))
     assert judge.pick_panels(p, 1) != panels  # fresh draws per iteration
     paths = judge.render_panels(p, panels, metas, tmp_path / "panels", 0)
     assert all(path.exists() for path in paths)
@@ -28,15 +28,15 @@ def test_panels_are_distinct_views_and_tile_into_a_sheet(synthetic_project, tmp_
 
 
 def test_units_across_matches_the_grid(synthetic_project):
-    ds = synthetic_project.case.dataset
+    ds = synthetic_project.pipeline.dataset
     for path in ["", "2", "1/4", "3/3/2"]:
         assert quadtree.units_across(ds, path) == quadtree.unit_grid(ds, path).shape[1]
 
 
 def test_prompt_states_the_grain(synthetic_project):
-    case = synthetic_project.case
-    text = prompts.judge(case, ["1/2", "3"], [16, 32])
+    pipeline = synthetic_project.pipeline
+    text = prompts.judge(pipeline, ["1/2", "3"], [16, 32])
     assert '"1/2" (16 x 16 units)' in text and '"3" (32 x 32 units)' in text
-    assert f"one unit of {case.dataset.unit_m:.4g} m" in text
+    assert f"one unit of {pipeline.dataset.unit_m:.4g} m" in text
     assert "Do not fault blockiness" in text
     assert len(text.split()) < 400

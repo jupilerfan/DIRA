@@ -18,9 +18,9 @@ from tests.fixtures.synthetic_project import write_history
 def test_seed_opens_cells_anywhere(synthetic_project):
     p = synthetic_project
     out = loop.seed(p)
-    assert len(out["cells"]) == 3 and set(out["cells"]) <= set(p.case.cell_ids)
+    assert len(out["cells"]) == 3 and set(out["cells"]) <= set(p.pipeline.cell_ids)
     assert len(out["sites"]) == p.k["batch_size"] == len(out["tasks"])
-    assert set(p.case.unit_cell[out["sites"]]) <= set(out["cells"])
+    assert set(p.pipeline.unit_cell[out["sites"]]) <= set(out["cells"])
     posted = Memory(p.root).tasks("open")
     assert [x.id for x in posted] == out["tasks"] and {x.kind for x in posted} == {"seed"}
     assert sorted(x.unit or -1 for x in posted) == sorted(out["sites"])
@@ -34,17 +34,17 @@ def test_seed_opens_cells_anywhere(synthetic_project):
 
 def test_open_cells_skips_cells_without_units(synthetic_project, monkeypatch):
     p = synthetic_project
-    empty = p.case.cell_ids[0]
-    original = p.case.dataset.__class__.units_in
+    empty = p.pipeline.cell_ids[0]
+    original = p.pipeline.dataset.__class__.units_in
     monkeypatch.setattr(
-        p.case.dataset.__class__,
+        p.pipeline.dataset.__class__,
         "units_in",
         lambda self, cells: np.array([], int) if cells == empty else original(self, cells),
     )
     opened = set()
     for salt in range(20):
         opened |= set(seed.open_cells(p, 3, p.rng(salt=salt)))
-    assert empty not in opened and len(opened) == len(p.case.cell_ids) - 1
+    assert empty not in opened and len(opened) == len(p.pipeline.cell_ids) - 1
 
 
 def test_despeckle_3x3_flips_only_fully_isolated_units():

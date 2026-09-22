@@ -44,14 +44,14 @@ def class_band(dst, band: int, classes: list[str], colors: list[str] | None) -> 
 
 
 def _grid(project: Project, arr: np.ndarray) -> np.ndarray:
-    ds = project.case.dataset
+    ds = project.pipeline.dataset
     h, w = ds.grid_shape()
     return arr.reshape(int(ds.side), int(ds.side))[:h, :w]
 
 
 def write_map(project: Project, t: int, out: Path) -> Path:
-    case, it = project.case, project.it_dir(t)
-    ds = case.dataset
+    pipeline, it = project.pipeline, project.it_dir(t)
+    ds = pipeline.dataset
     transform = ds.unit_transform()
     if ds.crs is None or transform is None:
         raise ValueError(f"{type(ds).__name__} is not georeferenced: no crs or unit_transform")
@@ -78,23 +78,24 @@ def write_map(project: Project, t: int, out: Path) -> Path:
     with rasterio.open(tmp, "w", **profile) as dst:
         dst.write(code, 1)
         dst.write(conf, 2)
-        class_band(dst, 1, case.classes, case.colors)
+        class_band(dst, 1, pipeline.classes, pipeline.colors)
         dst.set_band_description(2, "confidence of the mapped class, percent")
         dst.update_tags(
-            classes=json.dumps(case.classes), iteration=str(t), dira=project.meta["name"]
+            classes=json.dumps(pipeline.classes), iteration=str(t), dira=project.meta["name"]
         )
     os.replace(tmp, out)
     return out
 
 
 def write_labels(project: Project, out: Path) -> Path:
-    case = project.case
+    pipeline = project.pipeline
     df = project.labels()
-    xy = case.xy()
+    xy = pipeline.xy()
     feats = []
-    if len(df) and case.dataset.crs is not None:
+    if len(df) and pipeline.dataset.crs is not None:
         units = df["unit"].to_numpy(int)
-        lon, lat = warp(case.dataset.crs, "EPSG:4326", xy[units, 0].tolist(), xy[units, 1].tolist())
+        crs = pipeline.dataset.crs
+        lon, lat = warp(crs, "EPSG:4326", xy[units, 0].tolist(), xy[units, 1].tolist())
         for (i, r), x, y in zip(df.iterrows(), lon, lat):
             code = int(r["label"])
             feats.append(
@@ -103,7 +104,7 @@ def write_labels(project: Project, out: Path) -> Path:
                     "geometry": {"type": "Point", "coordinates": [round(x, 6), round(y, 6)]},
                     "properties": {
                         "unit": int(r["unit"]),
-                        "class": case.classes[code] if code >= 0 else "unknown",
+                        "class": pipeline.classes[code] if code >= 0 else "unknown",
                         "code": code,
                         "confidence": r.get("confidence"),
                         "reason": r.get("reason"),
@@ -133,7 +134,7 @@ def _table(rows: list[dict]) -> str:
 
 
 def write_report(project: Project, t: int, out: Path) -> Path:
-    case, k = project.case, project.k
+    pipeline, k = project.pipeline, project.k
     rows = []
     for r in history(project):
         d = project.it_dir(r["iteration"])
@@ -150,14 +151,14 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     cadence = {0: "no judge", 1: "judge every iteration"}.get(
         epoch, f"judge every {epoch} iterations"
     )
-    ds = case.dataset
+    ds = pipeline.dataset
     lines = [
         f"# {project.meta['name']}",
         "",
         f"- Image: `{project.meta['image']}`",
-        f"- Classes: {', '.join(case.classes)}",
-        f"- Unit: {ds.unit_m:g} m; lattice {ds.side} x {ds.side} units, {len(case.cells)} cells",
-        f"- Encoder: {type(case.encoder).__name__}; trainer: {type(case.trainer).__name__}",
+        f"- Classes: {', '.join(pipeline.classes)}",
+        f"- Unit: {ds.unit_m:g} m; grid {ds.side} x {ds.side} units, {len(pipeline.cells)} cells",
+        f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}",
         f"- Runner: {k.get('runner')} (labelers {k.get('model')}, judge {k.get('judge_model')})",
         f"- Iterations done: {len(rows)}; labels: {int(len(project.active_labels()))}; "
         f"spend: {'n/a' if spent == 0 else f'${spent:.2f}'}; {cadence}",

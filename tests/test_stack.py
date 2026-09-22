@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import rasterio
 
-from dira import casefile, config, raster, read
+from dira import config, pipelinefile, raster, read
 from tests.fixtures import rasters
 
 CLASSES = ["crop", "grass", "water"]
@@ -135,17 +135,17 @@ def test_inspect_reports_the_stack(stack):
     assert "warning" not in info["suggest"]
 
 
-def test_template_case_carries_the_time_axis(stack, tmp_path):
+def test_template_pipeline_carries_the_time_axis(stack, tmp_path):
     home = tmp_path / "dira"
     project = {"image": str(stack.source), "classes": CLASSES, "times": ["d0", "d1", "d2"]}
     config.save(home, project=project)
     cfg = config.load(home)
     assert cfg.project["times"] == ["d0", "d1", "d2"]  # a TOML list round-trips
-    assert casefile.write_template(cfg)
-    case = casefile.load_case(cfg)
-    ds = case.dataset
+    assert pipelinefile.write_template(cfg)
+    pipeline = pipelinefile.load_pipeline(cfg)
+    ds = pipeline.dataset
     assert ds.times == ["d0", "d1", "d2"] and list(ds.bands) == ["b0", "b1", "b2", "b3"]
-    F = case.encoder.encode_all()
+    F = pipeline.encoder.encode_all()
     assert F.shape == (64 * 64, 36)  # mean, std and neighbour mean of every plane
     missing = np.isnan(np.asarray(F))
     assert missing.any() and not missing.all(axis=1).any()  # step 0's cloud, never a whole unit

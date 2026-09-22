@@ -2,19 +2,19 @@
 # Licensed under the MIT License.
 
 """The Sampler contract: the default picks the least certain units, a custom one fills the
-batch, and an sampler that picks outside the candidates fails loudly."""
+batch, and a sampler that picks outside the candidates fails loudly."""
 
 import numpy as np
 import pytest
 
 from dira.next import next as next_step
-from dira.samplers import UncertaintySampler, Where, sanitize
+from dira.samplers import SampleContext, UncertaintySampler, sanitize
 from dira.samplers.diversity import DiversitySampler
 from tests.fixtures.synthetic_project import fabricate
 
 
-def _where(n=20, k=2, features=None, seed=0):
-    return Where(
+def _ctx(n=20, k=2, features=None, seed=0):
+    return SampleContext(
         map_class=np.arange(n) % k,
         uncertainty=np.linspace(0.0, 1.0, n).astype(np.float32),
         features=np.zeros((n, 3), np.float32) if features is None else features,
@@ -25,7 +25,7 @@ def _where(n=20, k=2, features=None, seed=0):
 
 
 def test_uncertainty_sampler_takes_the_least_certain_per_class():
-    picks = UncertaintySampler().pick(_where(), np.arange(20), 4)
+    picks = UncertaintySampler().pick(_ctx(), np.arange(20), 4)
     assert sorted(picks) == [16, 17, 18, 19]  # the two most uncertain of each class
 
 
@@ -39,25 +39,25 @@ def test_sanitize_cuts_at_n_and_rejects_strangers_and_repeats():
 
 
 class Ranked:
-    def pick(self, where, candidates, n):
+    def pick(self, ctx, candidates, n):
         return [int(u) for u in candidates]  # a full ranking: the loop keeps the first n
 
 
 class Stranger:
-    def pick(self, where, candidates, n):
+    def pick(self, ctx, candidates, n):
         return [-1]
 
 
 def test_a_custom_sampler_fills_the_batch_and_a_broken_one_fails(synthetic_project):
     p = synthetic_project
-    p.case.sampler = Ranked()  # the cached case object the loop reads
+    p.pipeline.sampler = Ranked()  # the cached pipeline object the loop reads
     fabricate(p, n_mistakes=0)
     res = next_step(p)
     taken = set(p.labels()["unit"].tolist())
-    cand = [u for u in p.case.units_in(p.case.cell_ids).tolist() if u not in taken]
+    cand = [u for u in p.pipeline.units_in(p.pipeline.cell_ids).tolist() if u not in taken]
     assert res["uncertain"] == cand[: p.k["batch_size"]]
     p.meta["iteration"] = 0
-    p.case.sampler = Stranger()
+    p.pipeline.sampler = Stranger()
     with pytest.raises(ValueError, match="not a candidate"):
         next_step(p)
 
@@ -71,7 +71,7 @@ def _blobs(n_per=100, seed=0):
 
 def test_diversity_sampler_covers_every_blob():
     X, centres, blob = _blobs()
-    picks = DiversitySampler().pick(_where(len(X), features=X), np.arange(len(X)), 3)
+    picks = DiversitySampler().pick(_ctx(len(X), features=X), np.arange(len(X)), 3)
     assert len(picks) == 3 and set(blob[picks]) == {0, 1, 2}
     assert (np.linalg.norm(X[picks] - centres[blob[picks]], axis=1) < 1.5).all()
 
@@ -79,9 +79,9 @@ def test_diversity_sampler_covers_every_blob():
 def test_diversity_sampler_handles_nan_rows_and_tiny_pools():
     X, _, _ = _blobs(n_per=10)
     X[::2] = np.nan  # valid units may still lack imagery
-    picks = DiversitySampler().pick(_where(len(X), features=X), np.arange(len(X)), 6)
+    picks = DiversitySampler().pick(_ctx(len(X), features=X), np.arange(len(X)), 6)
     assert len(picks) == 6 and len(set(picks)) == 6 and not (np.asarray(picks) % 2 == 0).any()
-    assert sorted(DiversitySampler().pick(_where(len(X), features=X), np.array([1, 3, 5]), 3)) == [
+    assert sorted(DiversitySampler().pick(_ctx(len(X), features=X), np.array([1, 3, 5]), 3)) == [
         1,
         3,
         5,
@@ -90,19 +90,19 @@ def test_diversity_sampler_handles_nan_rows_and_tiny_pools():
 
 def test_diversity_sampler_is_deterministic():
     X, _, _ = _blobs()
-    a = DiversitySampler().pick(_where(len(X), features=X, seed=7), np.arange(len(X)), 5)
-    b = DiversitySampler().pick(_where(len(X), features=X, seed=7), np.arange(len(X)), 5)
+    a = DiversitySampler().pick(_ctx(len(X), features=X, seed=7), np.arange(len(X)), 5)
+    b = DiversitySampler().pick(_ctx(len(X), features=X, seed=7), np.arange(len(X)), 5)
     assert a == b and len(a) == 5
 
 
 def test_diversity_sampler_fills_a_spaced_batch(synthetic_project):
     p = synthetic_project
-    p.case.sampler = DiversitySampler()
+    p.pipeline.sampler = DiversitySampler()
     fabricate(p, n_mistakes=0)
     picks = next_step(p)["uncertain"]
     taken = set(p.labels()["unit"].tolist())
     assert len(picks) == p.k["batch_size"] and len(set(picks)) == len(picks)
     assert taken.isdisjoint(picks)
-    xy = p.case.unit_xy[picks]
+    xy = p.pipeline.unit_xy[picks]
     gaps = np.hypot(*(xy[:, None] - xy[None]).transpose(2, 0, 1))[~np.eye(len(picks), dtype=bool)]
     assert (gaps >= p.k["min_sep_m"]).all()

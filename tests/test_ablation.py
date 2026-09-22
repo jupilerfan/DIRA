@@ -61,7 +61,7 @@ def test_ablation_defaults_and_validation(tmp_path, monkeypatch):
 
 
 def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
-    ds = synthetic_project.case.datasets
+    ds = synthetic_project.pipeline.datasets
     unit = 2000
     full = read.tools(ds, unit)["read"]
     params = set(inspect.signature(full).parameters)
@@ -174,11 +174,11 @@ def test_holdout_cells_are_never_sampled_but_still_mapped(tmp_path, world):
     p = make(tmp_path, world, ablation={"holdout_cells": held})
     assert p.holdout == set(held) and len(p.train_cells) == 8 and p.status()["n_holdout_cells"] == 8
     fabricate(p, n_mistakes=3)
-    cell = p.case.unit_cell
+    cell = p.pipeline.unit_cell
     assert not np.isin(cell[p.labels()["unit"].to_numpy()], held).any()
     train.train(p)
     mc = np.load(p.it_dir(0) / "map_class.npy")
-    assert (mc[p.case.units_in(held)] >= 0).all()  # the map covers the held-out cells
+    assert (mc[p.pipeline.units_in(held)] >= 0).all()  # the map covers the held-out cells
     out = next_.next(p)
     sites = np.asarray(out["next_sites"], dtype=int)
     assert len(sites) == p.k["batch_size"] and not np.isin(cell[sites], held).any()
@@ -186,10 +186,10 @@ def test_holdout_cells_are_never_sampled_but_still_mapped(tmp_path, world):
     assert all(int(cell[x.unit]) not in held for x in m.tasks() if x.unit is not None)
     gid = m.add("goal", "", "judge", 1, "find water", meta={"view": None})
     m.pick([gid], "j1_00")
-    ex = spatial.Explorer(p, p.case, m, "j1_00")
+    ex = spatial.Explorer(p, p.pipeline, m, "j1_00")
     with pytest.raises(ToolError, match="held out"):
         ex.locate(m.state()[gid], 10.0, 10.0)  # the top-left cell, id 0
-    with pytest.raises(ValueError, match="holdout_cells not on the lattice"):
+    with pytest.raises(ValueError, match="holdout_cells not on the grid"):
         make(tmp_path / "bad", world, ablation={"holdout_cells": [99]})
 
 
@@ -216,13 +216,13 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
     assert p.unit_job("x", p.root / "j", {}, "labeler").tools == p.labeler_tools()
     assert set(job_tools(p, None, None)) == set(p.labeler_tools())
     assert "path" not in inspect.signature(job_tools(p, None, None)["read"]).parameters  # no judge
-    text = prompts.labeler(p.case, "B", mistakes=False, judge=False, notes=False, history=False)
+    text = prompts.labeler(p.pipeline, "B", mistakes=False, judge=False, notes=False, history=False)
     for gone in ("review_mistake", "`goal` task", "write_memory", "reopened task", "10 out of 10"):
         assert gone not in text, gone
-    full = prompts.labeler(p.case, "B")
+    full = prompts.labeler(p.pipeline, "B")
     for kept in ("review_mistake", "`goal` task", "write_memory", "reopened task", "10 out of 10"):
         assert kept in full, kept
-    patch = prompts.labeler_patch(p.case, "brief", "cap", {"unit": 5, "lat": 1.0, "lon": 2.0})
+    patch = prompts.labeler_patch(p.pipeline, "brief", "cap", {"unit": 5, "lat": 1.0, "lon": 2.0})
     assert "label one location" in patch and "Attached is one image: cap" in patch
     assert "claim_task" not in patch and "1.00000, 2.00000" in patch
     cfg = config.load(p.project_dir)

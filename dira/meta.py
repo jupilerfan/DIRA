@@ -18,14 +18,14 @@ from dira.train import model_for
 def describe(project: Project, units) -> list[dict]:
     """One meta dict per unit: its site and, unless `[ablation] hints` is off, the labels its
     cell holds and, once a map exists, the map's class with its uncertainty and runner-up."""
-    case, t = project.case, project.iteration
+    pipeline, t = project.pipeline, project.iteration
     it = project.it_dir(t)
     units = np.asarray(units, dtype=int)
-    rows = [case.site(int(u)) for u in units]
+    rows = [pipeline.site(int(u)) for u in units]
     if not project.ablation["hints"]:
         return rows
     labeled = project.active_labels()["unit"].to_numpy(dtype=int)  # empty frames are object
-    per_cell = np.bincount(case.unit_cell[labeled], minlength=int(case.unit_cell.max()) + 1)
+    per_cell = np.bincount(pipeline.unit_cell[labeled], minlength=int(pipeline.unit_cell.max()) + 1)
     for r in rows:
         r["labels_in_cell"] = int(per_cell[r["cell"]])
     trained = (it / "labels.parquet").exists() and len(pd.read_parquet(it / "labels.parquet"))
@@ -37,9 +37,9 @@ def describe(project: Project, units) -> list[dict]:
         for i, r in enumerate(rows):
             pred = int(map_class[units[i]])  # the despeckled map the agents and judge see
             ru = int(order[i, 0] if order[i, 0] != pred else order[i, 1])
-            r["predicted"] = case.classes[pred]
+            r["predicted"] = pipeline.classes[pred]
             r["uncertainty"] = round(float(1.0 - P[i, pred]), 3)
-            r["runner_up"] = f"{case.classes[ru]} {P[i, ru]:.2f}"
+            r["runner_up"] = f"{pipeline.classes[ru]} {P[i, ru]:.2f}"
     return rows
 
 
@@ -54,29 +54,29 @@ def post_tasks(
     kind: str,
     extra: list[dict] | None = None,
 ) -> list[str]:
-    """One task record per unit at its leaf view, for the wave that labels it (seeds now,
+    """One task record per unit at its leaf view, for the iteration that labels it (seeds now,
     everything else next iteration); a unit that comes back reopens its record."""
     if len(units) == 0:
         return []
     t = project.iteration
-    wave = t if kind == "seed" else t + 1
+    iteration = t if kind == "seed" else t + 1
     have = mem.by_unit()
-    ds = project.case.dataset
+    ds = project.pipeline.dataset
     ids = []
     for i, (u, m) in enumerate(zip(units, describe(project, units))):
         u = int(u)
         m |= (extra or [{}] * len(units))[i]
         if u in have:
-            mem.reopen(have[u].id, kind, wave, m)
+            mem.reopen(have[u].id, kind, iteration, m)
             ids.append(have[u].id)
         else:
-            ids.append(mem.add(kind, leaf(ds, u), "system", wave, unit=u, meta=m))
+            ids.append(mem.add(kind, leaf(ds, u), "system", iteration, unit=u, meta=m))
     return ids
 
 
 def post_goals(project: Project, mem: Memory, goals: list[dict]) -> list[str]:
     """One open `goal` task per non-empty judge goal, at the view it points to, for the next
-    wave. Its explorer pins the unit with `claim_task`; `view` keeps the judge's hint."""
+    iteration. Its explorer pins the unit with `claim_task`; `view` keeps the judge's hint."""
     t = project.iteration
     ids = []
     for g in goals:

@@ -19,9 +19,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dira import casefile, config, memory, read, spatial
+from dira import config, memory, pipelinefile, read, spatial
 from dira.agents import runner
-from dira.core import Case, part_path, read_json, write_atomic
+from dira.core import Pipeline, part_path, read_json, write_atomic
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -42,25 +42,26 @@ LEGACY = {
     "early_stop": True,
     "ablation": dict(config.ABLATION),
 }
-_CASES: dict[tuple, Case] = {}
+_PIPELINES: dict[tuple, Pipeline] = {}
 # drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
 # rasterio's own cleanup (they raise in their finalizers otherwise)
-atexit.register(_CASES.clear)
+atexit.register(_PIPELINES.clear)
 
 
 RESUMABLE = ("labelers", "max_iters", "iters_per_epoch", "budget_usd", "brief", "name")
 
 
-def load_case(project: Project) -> Case:
-    """The run's case from the snapshot of case.py and config.toml taken when the run was
+def load_pipeline(project: Project) -> Pipeline:
+    """The run's pipeline from the snapshot of pipeline.py and config.toml taken when the run was
     created, so later edits to the project's files never change what saved labels and
     features mean."""
-    path = project.root / "case.py"
+    path = project.root / "pipeline.py"
+    pipelinefile.require(path)
     key = (str(project.root), path.stat().st_mtime_ns)
-    if key not in _CASES:
-        _CASES.clear()
-        _CASES[key] = casefile.load_case(project.snapshot, path)
-    return _CASES[key]
+    if key not in _PIPELINES:
+        _PIPELINES.clear()
+        _PIPELINES[key] = pipelinefile.load_pipeline(project.snapshot, path)
+    return _PIPELINES[key]
 
 
 def timed(fn: Callable[[Project], dict], name: str) -> Callable[[Project], dict]:
@@ -88,11 +89,11 @@ class Project:
         root = Path(root)
         if (root / "project.json").exists():
             raise FileExistsError(f"project exists: {root}")
-        c = casefile.load_case(cfg)
+        c = pipelinefile.load_pipeline(cfg)
         k = config.constants_for(cfg, c.unit_m)
         bad = sorted(set(k["ablation"]["holdout_cells"]) - set(c.cell_ids))
         if bad:
-            raise ValueError(f"holdout_cells not on the lattice of {len(c.cells)} cells: {bad[:5]}")
+            raise ValueError(f"holdout_cells not on the grid of {len(c.cells)} cells: {bad[:5]}")
         root.mkdir(parents=True, exist_ok=True)
         meta = {
             "name": cfg.name,
@@ -115,7 +116,7 @@ class Project:
         return p
 
     def _snapshot(self, cfg: config.Config) -> None:
-        shutil.copyfile(cfg.case_path, self.root / "case.py")
+        shutil.copyfile(cfg.pipeline_path, self.root / "pipeline.py")
         self.meta["config"] = json.loads(json.dumps(cfg.data, default=str))
         self.save()
 
@@ -128,15 +129,15 @@ class Project:
         return config.Config(self.project_dir, self.meta["config"])
 
     def drift(self, cfg: config.Config) -> list[str]:
-        """What the live `cfg` and case.py change about this run's case: every project
-        setting but the loop constants, and the case file itself."""
+        """What the live `cfg` and pipeline.py change about this run's pipeline: every project
+        setting but the loop constants, and the pipeline file itself."""
         saved, live = self.snapshot.project, cfg.project
         keys = sorted((set(saved) | set(live)) - set(RESUMABLE))
         out = [k for k in keys if saved.get(k) != live.get(k)]
         if config.ablation_for(self.snapshot) != config.ablation_for(cfg):
             out.append("ablation")
-        if cfg.case_path.read_bytes() != (self.root / "case.py").read_bytes():
-            out.append("case.py")
+        if cfg.pipeline_path.read_bytes() != (self.root / "pipeline.py").read_bytes():
+            out.append("pipeline.py")
         return out
 
     @property
@@ -144,8 +145,8 @@ class Project:
         return Path(self.meta["project_dir"])
 
     @property
-    def case(self) -> Case:
-        return load_case(self)
+    def pipeline(self) -> Pipeline:
+        return load_pipeline(self)
 
     @property
     def k(self) -> dict:
@@ -164,7 +165,7 @@ class Project:
     @property
     def train_cells(self) -> list[int]:
         held = self.holdout
-        return [c for c in self.case.cell_ids if c not in held]
+        return [c for c in self.pipeline.cell_ids if c not in held]
 
     def labeler_tools(self) -> tuple[str, ...]:
         """What this run's labelers may call: nothing when `tools` is off (each gets one fixed
@@ -208,7 +209,7 @@ class Project:
         if path.exists():
             self._features = np.load(path, mmap_mode="r")
             return self._features
-        X = self.case.encoder.encode_all()
+        X = self.pipeline.encoder.encode_all()
         if not isinstance(X, np.memmap):  # an encoder without its own cache: keep one in the run
             np.save(path, np.asarray(X, dtype=np.float32))
             X = np.load(path, mmap_mode="r")
@@ -316,8 +317,8 @@ class Project:
         return acp.pool_for(self, runners.get(self.k["runner"]))
 
     def warm(self) -> None:
-        """Start what the first wave's jobs would otherwise wait for: the pool's process and
-        first sessions, or the HTTP unit server the CLI jobs share, off the wave's critical
+        """Start what the first iteration's jobs would otherwise wait for: the pool's process and
+        first sessions, or the HTTP unit server the CLI jobs share, off the iteration's critical
         path."""
         from dira.agents import runners, unit_http
 

@@ -246,9 +246,9 @@ function stateAt(k) {
   for (const e of D.events) {
     if (e.it > k) continue;
     let s = st.get(e.id);
-    if (e.op === 'add') { s = {id: e.id, kind: e.kind, status: TASKS.has(e.kind) ? 'open' : '', by: null, path: e.path ?? '', fx: e.fx ?? null, fy: e.fy ?? null, it: e.it, wave: e.it}; st.set(e.id, s); }
+    if (e.op === 'add') { s = {id: e.id, kind: e.kind, status: TASKS.has(e.kind) ? 'open' : '', by: null, path: e.path ?? '', fx: e.fx ?? null, fy: e.fy ?? null, it: e.it /* first opened */, iteration: e.it /* labels it; moves on reopen */}; st.set(e.id, s); }
     if (!s) continue;
-    if (e.op === 'reopen') { s.kind = e.kind; s.status = 'open'; s.by = null; s.wave = e.it; }
+    if (e.op === 'reopen') { s.kind = e.kind; s.status = 'open'; s.by = null; s.iteration = e.it; }
     else if (e.op === 'claim') { s.status = 'claimed'; s.by = e.by; }
     else if (e.op === 'release') { s.status = 'open'; s.by = null; }
     else if (e.op === 'done') { s.status = 'done'; s.by = e.by; }
@@ -537,7 +537,7 @@ function tipHtml(s) {
   const facts = r.fields.filter(([k]) => !SITE.has(k)).map(([k, v]) => `${k} ${v}`);
   const line = TASKS.has(s.kind) ? [done, ...facts].filter(Boolean).join(' · ') : r.text;
   const where = s.where === 'region' ? ' · whole region' : ' · ' + esc(s.path);
-  return `<b>${esc(s.id)}</b> <span class="k">${esc(KIND[s.kind].act)}${s.status ? ' · ' + esc(s.status) : ''} · iteration ${s.wave}${where}</span><br>${esc(line.length > 140 ? line.slice(0, 140) + '…' : line)}`;
+  return `<b>${esc(s.id)}</b> <span class="k">${esc(KIND[s.kind].act)}${s.status ? ' · ' + esc(s.status) : ''} · iteration ${s.iteration}${where}</span><br>${esc(line.length > 140 ? line.slice(0, 140) + '…' : line)}`;
 }
 map.on('mousemove', e => {
   const m = nearest(e.containerPoint);
@@ -569,7 +569,7 @@ function open(id) {
   const s = st.get(id) || (FINAL ??= stateAt(LAST_IT)).get(id);
   if (hidden.has(s.kind)) { hidden.delete(s.kind); rebuild(); }
   selected = id; selectedJob = null;
-  const chips = [kindTag(s.kind), `<span class="tag">iteration ${s.wave}</span>`, `<span class="tag">${esc(s.where === 'region' ? 'whole region' : s.path)}</span>`, s.status ? `<span class="tag ${s.status === 'done' ? 'ok' : ''}">${esc(s.status)}${s.by ? ' by ' + esc(s.by) : ''}</span>` : ''].join('');
+  const chips = [kindTag(s.kind), `<span class="tag">iteration ${s.iteration}</span>`, `<span class="tag">${esc(s.where === 'region' ? 'whole region' : s.path)}</span>`, s.status ? `<span class="tag ${s.status === 'done' ? 'ok' : ''}">${esc(s.status)}${s.by ? ' by ' + esc(s.by) : ''}</span>` : ''].join('');
   const p = s.where === 'unit' ? spot(s) : center(s.path);  // where to pan: the unit, or the view (the region for a region-wide record)
   const where = s.where === 'unit' ? (GEO ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : `unit at ${(s.fx * 100).toFixed(1)}%, ${(s.fy * 100).toFixed(1)}% of the region`) : s.where === 'region' ? 'the whole region' : `view ${s.path}`;
   dh.innerHTML = header(chips, `${esc(id)} · ${esc(KIND[s.kind].act)}`, `by ${esc(r.creator)} · ${esc(where)}`);
@@ -617,7 +617,7 @@ function evCard(e) {
   else if (e.op === 'done') { const l = labelOf(e.text); body = l ? `<b>${sw(l)}${esc(l)}</b>${esc(e.text.slice(e.text.indexOf('.') + 1))}` : esc(e.text || ''); }
   else if (e.op === 'review') body = `<span class="tag ${e.decision === 'drop' ? 'warn' : 'ok'}">${esc(e.decision)}</span>${esc(e.reason || '')}${e.similar ? `<div class="small" style="margin-top:4px">then labeled the lookalike ${link(e.similar)}</div>` : ''}`;
   else if (e.op === 'locate') body = `${esc(m.where ? 'at the ' + m.where + ' of view ' + e.path : 'placed at ' + e.path)}${m.reason ? '<div>' + esc(m.reason) + '</div>' : ''}`;
-  else if (e.op === 'reopen') body = `came back as <b>${esc(KIND[e.kind].act)}</b> for wave ${e.it}${m.label ? `: labeled ${sw(m.label)}${esc(m.label)}, model says ${sw(m.model)}${esc(m.model)} (${Number(m.oof_confidence).toFixed(2)})` : ''}`;
+  else if (e.op === 'reopen') body = `came back as <b>${esc(KIND[e.kind].act)}</b> for iteration ${e.it}${m.label ? `: labeled ${sw(m.label)}${esc(m.label)}, model says ${sw(m.model)}${esc(m.model)} (${Number(m.oof_confidence).toFixed(2)})` : ''}`;
   else if (e.op === 'add') body = TASKS.has(e.kind) ? `posted as <b>${esc(KIND[e.kind].act)}</b>${e.path ? ' at ' + esc(e.path) : ''}` : `filed at ${esc(e.path || 'the whole region')}`;
   else if (e.op === 'release') body = 'released: the holder failed';
   const actor = e.job && D.jobs[e.job] ? `<button class="tag" data-job="${esc(e.job)}">${esc(who)}</button>` : esc(who);

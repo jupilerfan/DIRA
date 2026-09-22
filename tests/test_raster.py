@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""`RasterDataset` turns any GeoTIFF into the square lattice the loop expects."""
+"""`RasterDataset` turns any GeoTIFF into the square grid the loop expects."""
 
 import numpy as np
 import pytest
@@ -63,23 +63,23 @@ def test_lattice_geometry():
     assert [raster.cell_units_for(64, c) for c in (2, 12, 64, 500)] == [8, 12, 64, 64]
     assert raster.cell_units_from(None, 2.5) is None and raster.cell_units_from(100, 2.5) == 40
     assert raster.smallest_unit_px(100_000, 100_000, 1.0, 3000.0) == 52  # a big cell pads more
-    lat = raster.lattice_for(256, 256, 1, 40)  # a 100 m cell of 2.5 m pixels
-    assert (lat.side, lat.cells_side, lat.cell_units, lat.n_cells) == (280, 7, 40, 49)
-    lat = raster.lattice_for(4480, 4480, 14)  # the Easton NAIP stack
-    assert (lat.side, lat.cells_side, lat.cell_units, lat.n_cells) == (320, 10, 32, 100)
-    assert lat.h_units == lat.w_units == 320 and lat.n_units == 102_400
-    lat = raster.lattice_for(300, 200, 4)
-    assert (lat.h_units, lat.w_units, lat.side, lat.cells_side) == (50, 75, 80, 5)
+    grid = raster.grid_for(256, 256, 1, 40)  # a 100 m cell of 2.5 m pixels
+    assert (grid.side, grid.cells_side, grid.cell_units, grid.n_cells) == (280, 7, 40, 49)
+    grid = raster.grid_for(4480, 4480, 14)  # the Easton NAIP stack
+    assert (grid.side, grid.cells_side, grid.cell_units, grid.n_cells) == (320, 10, 32, 100)
+    assert grid.h_units == grid.w_units == 320 and grid.n_units == 102_400
+    grid = raster.grid_for(300, 200, 4)
+    assert (grid.h_units, grid.w_units, grid.side, grid.cells_side) == (50, 75, 80, 5)
     with pytest.raises(ValueError, match="lower unit_m"):
-        raster.lattice_for(40, 40, 4)
+        raster.grid_for(40, 40, 4)
     with pytest.raises(ValueError, match="raise unit_m"):
-        raster.lattice_for(100_000, 100_000, 4)
+        raster.grid_for(100_000, 100_000, 4)
 
 
 def test_non_square_raster_pads_to_a_square_with_invalid_units(tmp_path):
     ds = raster.RasterDataset(rasters.multiband(tmp_path / "mb.tif"), 10.0, cache_dir=tmp_path)
-    lat = ds.lat
-    assert ds.side == 80 and lat.h_units == 50 and lat.w_units == 75 and ds.n_units == 6400
+    grid = ds.grid
+    assert ds.side == 80 and grid.h_units == 50 and grid.w_units == 75 and ds.n_units == 6400
     assert ds.valid is not None
     valid = ds.valid.reshape(80, 80)
     assert not valid[50:].any() and not valid[:, 75:].any()  # padding

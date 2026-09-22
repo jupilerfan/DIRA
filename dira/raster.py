@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""One GeoTIFF as a square lattice of units: the dataset the default case reads, the tiled and
+"""One GeoTIFF as a square grid of units: the dataset the default pipeline reads, the tiled and
 overviewed copy it reads from, and the facts `inspect` reports before a run.
 
 The GeoTIFF is static (one plane per band) or a time-major stack: T time steps x B bands, plane
@@ -31,7 +31,7 @@ from rasterio.windows import Window
 from dira import config
 from dira.core import part_path
 from dira.dataset import read_clipped
-from dira.lattice import LatticeDataset
+from dira.grid import GridDataset
 
 COG = {
     "driver": "COG",
@@ -55,7 +55,7 @@ DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) /
 
 
 @dataclass(frozen=True)
-class Lattice:
+class Grid:
     unit_px: int
     side: int
     cells_side: int
@@ -200,12 +200,12 @@ def units_side(width: int, height: int, unit_px: int) -> int:
 
 
 def side_for(side0: int, cell_units: int) -> int:
-    """Units per side of the lattice: `side0` padded to whole cells."""
+    """Units per side of the grid: `side0` padded to whole cells."""
     return math.ceil(side0 / cell_units) * cell_units
 
 
 def smallest_unit_px(width: int, height: int, res: float = 1.0, cell_m: float | None = None) -> int:
-    """The finest unit whose lattice fits MAX_UNITS."""
+    """The finest unit whose grid fits MAX_UNITS."""
 
     def fits(px: int) -> bool:
         side0 = units_side(width, height, px)
@@ -215,7 +215,7 @@ def smallest_unit_px(width: int, height: int, res: float = 1.0, cell_m: float | 
     return next((px for px in range(1, UNIT_PX_MAX + 1) if fits(px)), UNIT_PX_MAX)
 
 
-def lattice_for(width: int, height: int, unit_px: int, cell_units: int | None = None) -> Lattice:
+def grid_for(width: int, height: int, unit_px: int, cell_units: int | None = None) -> Grid:
     h_units, w_units = math.ceil(height / unit_px), math.ceil(width / unit_px)
     side0 = max(h_units, w_units)
     if side0 < MIN_SIDE:
@@ -227,35 +227,35 @@ def lattice_for(width: int, height: int, unit_px: int, cell_units: int | None = 
     side = side_for(side0, cell_units)
     if side * side > MAX_UNITS:
         raise ValueError(f"{side * side:,} units is too many: raise unit_m")
-    return Lattice(unit_px, side, side // cell_units, cell_units, h_units, w_units)
+    return Grid(unit_px, side, side // cell_units, cell_units, h_units, w_units)
 
 
-def tables(lat: Lattice, transform: Affine) -> tuple[np.ndarray, np.ndarray, list[dict]]:
-    """(cell id per unit, unit centres in CRS units, cells) of the lattice."""
-    rows, cols = np.divmod(np.arange(lat.n_units), lat.side)
-    cell_id = (rows // lat.cell_units) * lat.cells_side + cols // lat.cell_units
-    px_x, px_y = (cols + 0.5) * lat.unit_px, (rows + 0.5) * lat.unit_px
+def tables(grid: Grid, transform: Affine) -> tuple[np.ndarray, np.ndarray, list[dict]]:
+    """(cell id per unit, unit centres in CRS units, cells) of the grid."""
+    rows, cols = np.divmod(np.arange(grid.n_units), grid.side)
+    cell_id = (rows // grid.cell_units) * grid.cells_side + cols // grid.cell_units
+    px_x, px_y = (cols + 0.5) * grid.unit_px, (rows + 0.5) * grid.unit_px
     x = transform.c + transform.a * px_x + transform.b * px_y
     y = transform.f + transform.d * px_x + transform.e * px_y
     xy = np.stack([x, y], axis=1).astype(np.float32)
     cells = [
-        {"id": r * lat.cells_side + c, "row": r, "col": c}
-        for r in range(lat.cells_side)
-        for c in range(lat.cells_side)
+        {"id": r * grid.cells_side + c, "row": r, "col": c}
+        for r in range(grid.cells_side)
+        for c in range(grid.cells_side)
     ]
     return cell_id.astype(int), xy, cells
 
 
-def valid_mask(src, lat: Lattice, plane: int) -> np.ndarray | None:
+def valid_mask(src, grid: Grid, plane: int) -> np.ndarray | None:
     """Units with at least half their pixels imaged in `plane` (1-based); None when that is
     every unit. The share is over the unit's pixels inside the raster (a boundless mask read
     would come back as booleans, losing the share)."""
-    h, w = lat.h_units, lat.w_units
+    h, w = grid.h_units, grid.w_units
     m = src.read_masks(plane, out_shape=(h, w), resampling=Resampling.average)
     ok = m >= 255 * VALID_SHARE
-    if h == w == lat.side and bool(ok.all()):
+    if h == w == grid.side and bool(ok.all()):
         return None
-    valid = np.zeros((lat.side, lat.side), dtype=bool)
+    valid = np.zeros((grid.side, grid.side), dtype=bool)
     valid[:h, :w] = ok
     return valid.ravel()
 
@@ -403,7 +403,7 @@ def resolve_layout(
     return times, names, [str(d or "") for d in descs]
 
 
-class RasterDataset(LatticeDataset):
+class RasterDataset(GridDataset):
     name = "image"
 
     def __init__(
@@ -443,12 +443,12 @@ class RasterDataset(LatticeDataset):
             self.true_color = (rgb[0], rgb[1], rgb[2])
         self._step_share = np.asarray(self.step_shares(), dtype=np.float32)
         self._view_t = int(self.choose_view())
-        self.lat = lattice_for(
+        self.grid = grid_for(
             self.width, self.height, self.unit_px, cell_units_from(cell_m, self.unit_m)
         )
-        unit_cell, unit_xy, cells = tables(self.lat, self.transform)
-        valid = valid_mask(src, self.lat, self.plane_index(self._view_t, 0))
-        super().__init__(unit_cell, unit_xy, valid, cells, self.lat.side, self.lat.cells_side)
+        unit_cell, unit_xy, cells = tables(self.grid, self.transform)
+        valid = valid_mask(src, self.grid, self.plane_index(self._view_t, 0))
+        super().__init__(unit_cell, unit_xy, valid, cells, self.grid.side, self.grid.cells_side)
         if isinstance(stretch, str):
             self.stretch = auto_stretch(src, self.view_planes()[: 3 if self.true_color else 1])
         else:
@@ -555,12 +555,12 @@ class RasterDataset(LatticeDataset):
         return self.transform @ Affine.scale(self.unit_px)
 
     def grid_shape(self) -> tuple[int, int]:
-        return (self.lat.h_units, self.lat.w_units)
+        return (self.grid.h_units, self.grid.w_units)
 
 
 def inspect(image: Path | str, unit_m: float | None = None, cell_m: float | None = None) -> dict:
-    """Raster facts and a lattice suggestion for the head agent's questionnaire. Without
-    `unit_m` the unit is one pixel (`unit_source` "pixel"), or the finest unit whose lattice
+    """Raster facts and a grid suggestion for the head agent's questionnaire. Without
+    `unit_m` the unit is one pixel (`unit_source` "pixel"), or the finest unit whose grid
     fits MAX_UNITS ("capped"); with it, the unit it names ("given"). `cell_m` names the cell
     width ("given"); without it `cell_units_for` picks one ("auto")."""
     from rasterio.warp import transform_bounds
@@ -577,21 +577,21 @@ def inspect(image: Path | str, unit_m: float | None = None, cell_m: float | None
             unit_px, source = unit_px_for(res, unit_m), "given"
         unit = unit_px * res
         try:
-            lat = lattice_for(src.width, src.height, unit_px, cell_units_from(cell_m, unit))
+            grid = grid_for(src.width, src.height, unit_px, cell_units_from(cell_m, unit))
             suggest: dict = {
                 "unit_m": round(unit, 3),
                 "unit_px": unit_px,
                 "unit_source": source,
-                "side": lat.side,
-                "n_units": lat.n_units,
-                "cell_m": round(lat.cell_units * unit, 3),
-                "cell_units": lat.cell_units,
+                "side": grid.side,
+                "n_units": grid.n_units,
+                "cell_m": round(grid.cell_units * unit, 3),
+                "cell_units": grid.cell_units,
                 "cell_source": "auto" if cell_m is None else "given",
-                "n_cells": lat.n_cells,
-                "padded_share": round(1 - lat.h_units * lat.w_units / lat.n_units, 3),
+                "n_cells": grid.n_cells,
+                "padded_share": round(1 - grid.h_units * grid.w_units / grid.n_units, 3),
                 **SUGGEST,
             }
-            gb = lat.n_units * PIXEL_STATS * src.count * 4 / 1e9  # the pixel encoder's file
+            gb = grid.n_units * PIXEL_STATS * src.count * 4 / 1e9  # the pixel encoder's file
             suggest["feature_gb"] = round(gb, 4)
             if gb > FEATURE_GB_WARN:
                 suggest["warning"] = (

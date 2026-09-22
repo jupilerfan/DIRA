@@ -26,8 +26,8 @@ def test_depth_and_path_math():
 
 
 def test_center_unit_on_the_synthetic_lattice(synthetic_project):
-    case = synthetic_project.case
-    ds = case.dataset
+    pipeline = synthetic_project.pipeline
+    ds = pipeline.dataset
     assert center_unit(ds, "") == 32 * 64 + 32
     assert center_unit(ds, "1/1/1") == 4 * 64 + 4 == 260
     assert center_unit(ds, "4/4/4") == 60 * 64 + 60
@@ -35,7 +35,7 @@ def test_center_unit_on_the_synthetic_lattice(synthetic_project):
 
 
 def test_census_and_path_of_unit(synthetic_project):
-    ds = synthetic_project.case.dataset
+    ds = synthetic_project.pipeline.dataset
     assert (
         quadtree.path_of_unit(ds, 260, 3) == "1/1/1"
         and quadtree.path_of_unit(ds, 60 * 64 + 60, 2) == "4/4"
@@ -51,12 +51,12 @@ def _explorer(p, job="j0_00", text="find water"):
     m = Memory(p.root)
     gid = m.add("goal", "", "judge", p.iteration, text, meta={"view": None})
     m.pick([gid], job)
-    return gid, m, spatial.Explorer(p, p.case, m, job)
+    return gid, m, spatial.Explorer(p, p.pipeline, m, job)
 
 
 def test_view_renders_grid_mark_and_caption(synthetic_project):
     p = synthetic_project
-    ex = spatial.Explorer(p, p.case, Memory(p.root), "j0_00")
+    ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
     with pytest.raises(ToolError, match="claim a goal task"):
         ex.view()
     gid, m, ex = _explorer(p)
@@ -84,11 +84,11 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
 
 def test_view_with_a_map_and_the_pin(synthetic_project):
     p = synthetic_project
-    case = p.case
+    pipeline = p.pipeline
     rng = np.random.default_rng(0)
     it = p.it_dir(0)
-    np.save(it / "map_class.npy", rng.integers(0, 4, case.n_units).astype(np.int16))
-    np.save(it / "uncertainty.npy", rng.random(case.n_units).astype(np.float32))
+    np.save(it / "map_class.npy", rng.integers(0, 4, pipeline.n_units).astype(np.int16))
+    np.save(it / "uncertainty.npy", rng.random(pipeline.n_units).astype(np.float32))
     p.meta["iteration"] = 1
     gid, m, ex = _explorer(p, "j1_00", "water")
     cap, img = ex.view()
@@ -103,14 +103,14 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
         ex.locate(rec, 50.0, None)
     with pytest.raises(ToolError, match="both x and y"):
         ex.locate(rec, 120.0, 50.0)
-    g = quadtree.unit_grid(case.dataset, "")
+    g = quadtree.unit_grid(pipeline.dataset, "")
     spot = int(g[int(0.25 * g.shape[0]), int(0.75 * g.shape[1])])
     located = ex.locate(rec, 75.0, 25.0)  # zoom 0: a spot by percentages resolves to one unit
     assert (
         located.unit == spot and located.meta["x"] == 75.0 and located.meta["found_by"] == "j1_00"
     )
-    assert located.meta["predicted"] in case.classes and 0 <= located.meta["uncertainty"] <= 1
-    assert located.path == quadtree.path_of_unit(case.dataset, spot, 3)
+    assert located.meta["predicted"] in pipeline.classes and 0 <= located.meta["uncertainty"] <= 1
+    assert located.path == quadtree.path_of_unit(pipeline.dataset, spot, 3)
     gid2, _, ex2 = _explorer(p, "j1_01")
     ex2.view()  # the whole region again: that spot is taken now
     with pytest.raises(ToolError, match="already has task"):
@@ -119,7 +119,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
         ex.locate(m.state()[gid], 10.0, 10.0)
     ex2.view("1/1")
     inner = ex2.locate(m.state()[gid2], 50.0, 50.0)
-    assert inner.unit in quadtree.unit_grid(case.dataset, "1/1")
+    assert inner.unit in quadtree.unit_grid(pipeline.dataset, "1/1")
     assert m.state()[gid2].unit == inner.unit
 
 
@@ -137,7 +137,7 @@ def test_map_window_aligns_with_the_unit_and_read_shows_it(synthetic_project):
     from dira import read
 
     p = synthetic_project
-    ds = p.case.dataset
+    ds = p.pipeline.dataset
     side = ds.side
     m = (np.arange(side * side) % 4).astype(np.int16)  # class = column mod 4
     unit = 10 * side + 20
@@ -145,17 +145,17 @@ def test_map_window_aligns_with_the_unit_and_read_shows_it(synthetic_project):
     assert cls.shape == (448, 448) and cls[224, 224] == m[unit]
     assert cls[224, 0] == m[unit - 3] and cls[224, 447] == m[unit + 3]  # 3 units either side
     edge = spatial.map_window(ds, m, 0, 7 * ds.unit_m, 448)
-    assert (edge[:190, :] == -1).all() and edge[224, 224] == m[0]  # beyond the lattice
+    assert (edge[:190, :] == -1).all() and edge[224, 224] == m[0]  # beyond the grid
     pal = np.zeros((4, 3), np.uint8)
     pal[:, 0] = 255
     ex = SimpleNamespace(
         beside=lambda u, w: (cls, list("abcd"), pal), view=None, doc=lambda **_: ""
     )
-    tool = read.tools(p.case.datasets, unit, ex)["read"]
+    tool = read.tools(p.pipeline.datasets, unit, ex)["read"]
     cap, img = tool(buffer=3 * ds.unit_m)
     a = png_array(img.data)
     assert a.shape[1] > 900 and "map of the same window" in cap  # imagery beside the map
-    plain = read.tools(p.case.datasets, unit)["read"](buffer=3 * ds.unit_m)[1]
+    plain = read.tools(p.pipeline.datasets, unit)["read"](buffer=3 * ds.unit_m)[1]
     assert png_array(plain.data).shape[1] == 448
 
 
@@ -165,12 +165,12 @@ def test_read_has_no_path_without_a_view(synthetic_project):
     from dira import read
 
     p = synthetic_project
-    plain = read.tools(p.case.datasets, 2000)["read"]
+    plain = read.tools(p.pipeline.datasets, 2000)["read"]
     assert "path" not in inspect.signature(plain).parameters and "path:" not in str(plain.__doc__)
     seen = []
     ex = SimpleNamespace(
         beside=None, view=lambda *a: seen.append(a) or ["cap"], doc=lambda **_: "path: x"
     )
-    with_view = read.tools(p.case.datasets, 2000, ex)["read"]
+    with_view = read.tools(p.pipeline.datasets, 2000, ex)["read"]
     assert "path" in inspect.signature(with_view).parameters and "path: x" in str(with_view.__doc__)
     assert with_view(path="2", bands=["r"]) == ["cap"] and seen == [("2", ["r"], None, None)]

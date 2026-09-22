@@ -48,14 +48,14 @@ class PixelStatsEncoder:
         )
 
     def compute(self) -> np.ndarray:
-        ds, lat = self.ds, self.ds.lat
-        px, h, w = lat.unit_px, lat.h_units, lat.w_units
+        ds, grid = self.ds, self.ds.grid
+        px, h, w = grid.unit_px, grid.h_units, grid.w_units
         src = ds.src
         nb = src.count
-        out = self._alloc(lat.n_units, PIXEL_STATS * nb)
-        grid = out.reshape(lat.side, lat.side, PIXEL_STATS * nb)  # (row, col, feature)
-        grid[h:] = np.nan  # padding rows and columns hold no imagery
-        grid[:h, w:] = np.nan
+        out = self._alloc(grid.n_units, PIXEL_STATS * nb)
+        cube = out.reshape(grid.side, grid.side, PIXEL_STATS * nb)  # (row, col, feature)
+        cube[h:] = np.nan  # padding rows and columns hold no imagery
+        cube[:h, w:] = np.nan
         blocks = [(r0, min(r0 + self.block_units, h)) for r0 in range(0, h, self.block_units)]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
@@ -67,11 +67,11 @@ class PixelStatsEncoder:
                 full = np.full((nb, (r1 - r0) * px, w * px), np.nan, dtype=np.float32)
                 full[:, : block.shape[1], : block.shape[2]] = block
                 v = full.reshape(nb, r1 - r0, px, w, px)
-                grid[r0:r1, :w, :nb] = np.nanmean(v, axis=(2, 4)).transpose(1, 2, 0)
-                grid[r0:r1, :w, nb : 2 * nb] = np.nanstd(v, axis=(2, 4)).transpose(1, 2, 0)
+                cube[r0:r1, :w, :nb] = np.nanmean(v, axis=(2, 4)).transpose(1, 2, 0)
+                cube[r0:r1, :w, nb : 2 * nb] = np.nanstd(v, axis=(2, 4)).transpose(1, 2, 0)
             for r0, r1 in blocks:  # the 3 x 3 mean of unit means, from the rows just written
                 lo, hi = max(r0 - 1, 0), min(r1 + 1, h)
-                m = np.asarray(grid[lo:hi, :w, :nb])
+                m = np.asarray(cube[lo:hi, :w, :nb])
                 m = np.pad(m, ((lo - r0 + 1, r1 + 1 - hi), (1, 1), (0, 0)), constant_values=np.nan)
                 total = np.zeros((r1 - r0, w, nb), dtype=np.float32)
                 count = np.zeros_like(total)
@@ -81,10 +81,10 @@ class PixelStatsEncoder:
                         ok = ~np.isnan(s)
                         total += np.where(ok, s, 0.0)
                         count += ok
-                grid[r0:r1, :w, 2 * nb :] = np.where(count > 0, total / count, np.nan)
+                cube[r0:r1, :w, 2 * nb :] = np.where(count > 0, total / count, np.nan)
         if not isinstance(out, np.memmap) or self.path is None:
             return out
         out.flush()
-        del grid, out
+        del cube, out
         os.replace(part_path(self.path), self.path)
         return np.load(self.path, mmap_mode="r")

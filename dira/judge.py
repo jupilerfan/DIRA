@@ -33,10 +33,10 @@ def pick_panels(project: Project, t: int) -> list[str]:
     """`n_panels` view paths at distinct zooms (2 to the leaf) in distinct cells, each imaged at
     least PANEL_COVER and centred outside the held-out cells when possible; a zoom with nothing
     that fits falls back to its best-covered view."""
-    k, case = project.k, project.case
+    k, pipeline = project.k, project.pipeline
     rng = project.rng(5, t)
     n = int(k["n_panels"])
-    ds = case.dataset
+    ds = pipeline.dataset
     depth = quadtree.depth(int(ds.side))
     zooms = list(range(min(2, depth), depth + 1))
     out: list[str] = []
@@ -65,11 +65,11 @@ def pick_panels(project: Project, t: int) -> list[str]:
 
 
 def panel_meta(project: Project, path: str) -> dict:
-    case = project.case
-    ds = case.dataset
+    pipeline = project.pipeline
+    ds = pipeline.dataset
     unit = quadtree.center_unit(ds, path)
     depth = quadtree.depth(int(ds.side))
-    cell = int(case.unit_cell[unit])
+    cell = int(pipeline.unit_cell[unit])
     zoom = len(quadtree.parse(path))
     return {"path": path, "zoom": zoom, "depth": depth, "cell": cell, "unit": unit}
 
@@ -77,8 +77,8 @@ def panel_meta(project: Project, path: str) -> dict:
 def render_panels(
     project: Project, panels: list[str], metas: list[dict], out_dir: Path, t: int
 ) -> list[Path]:
-    case = project.case
-    ds = case.dataset
+    pipeline = project.pipeline
+    ds = pipeline.dataset
     map_class = np.load(project.it_dir(t) / "map_class.npy")
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -86,7 +86,7 @@ def render_panels(
         title = f'panel {i + 1} · path "{path}" · zoom {m["zoom"]} of {m["depth"]}'
         rows = read.default_rows(ds, m["unit"])
         exprs = read.default_exprs(ds)
-        img = spatial.view_image(case, path, rows, exprs, map_class, None, title=title)
+        img = spatial.view_image(pipeline, path, rows, exprs, map_class, None, title=title)
         paths.append(out_dir / f"panel_{i + 1}.png")
         img.save(paths[-1])
     return paths
@@ -128,8 +128,8 @@ def judge(project: Project, t: int | None = None) -> dict:
     metas = [panel_meta(project, p) for p in panels]
     paths = render_panels(project, panels, metas, out_dir, t)
     sheet = sheet_panels(paths, out_dir / "panels.png")
-    ds = project.case.dataset
-    prompt = prompts.judge(project.case, panels, [quadtree.units_across(ds, p) for p in panels])
+    ds = project.pipeline.dataset
+    prompt = prompts.judge(project.pipeline, panels, [quadtree.units_across(ds, p) for p in panels])
     job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, "judge", sheet)
     res = project.run(job, model=project.k.get("judge_model"))
     data = res.data or {}

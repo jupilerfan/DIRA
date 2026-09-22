@@ -70,11 +70,11 @@ def inspect(image: str, unit_m: float | None, cell_m: float | None) -> None:
 @click.option("--brief", type=click.Choice(config.BRIEFS))
 @click.option("--brief-text", help="Brief text to save in dira/BRIEF.md.")
 @click.option("--remember", is_flag=True, help="Save the runner and models as machine defaults.")
-@click.option("--force-case", is_flag=True, help="Overwrite an existing dira/case.py.")
+@click.option("--force-pipeline", is_flag=True, help="Overwrite an existing dira/pipeline.py.")
 @click.option("--home")
-def setup(home: str | None, force_case: bool, classes: str, colors: str | None, **kw) -> None:
-    """Save settings, create dira/case.py if needed, and prepare the image."""
-    from dira import casefile, mcp_server
+def setup(home: str | None, force_pipeline: bool, classes: str, colors: str | None, **kw) -> None:
+    """Save settings, create dira/pipeline.py if needed, and prepare the image."""
+    from dira import mcp_server, pipelinefile
 
     os.environ["DIRA_HOME"] = str(_home(home))  # what `home()` reads
     out = mcp_server.setup(
@@ -82,15 +82,15 @@ def setup(home: str | None, force_case: bool, classes: str, colors: str | None, 
         colors=[c.strip() for c in colors.split(",")] if colors else None,
         **kw,
     )
-    if force_case:
-        out["case_written"] = casefile.write_template(config.load(_home(home)), force=True)
+    if force_pipeline:
+        out["pipeline_written"] = pipelinefile.write_template(config.load(_home(home)), force=True)
     _echo(out)
 
 
 @main.command()
 @click.option("--home")
 def check(home: str | None) -> None:
-    """Validate dira/case.py and measure read, encoding, and training times."""
+    """Validate dira/pipeline.py and measure read, encoding, and training times."""
     from dira import check as _check
 
     out = _check.check(config.load(_home(home)))
@@ -185,7 +185,7 @@ def demo(out: str, size: int) -> None:
     root.mkdir(parents=True, exist_ok=True)
     image = _demo.make_world(root / "demo.tif", size=size)
     cfg = _demo.write_project(root / "dira", image)
-    click.echo(f"wrote {image} and {cfg.project_dir}/{{config.toml, case.py}}")
+    click.echo(f"wrote {image} and {cfg.project_dir}/{{config.toml, pipeline.py}}")
     click.echo(f"next: cd {root} && dira check && dira run --detach && dira status --wait")
 
 

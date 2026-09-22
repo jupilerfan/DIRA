@@ -99,8 +99,8 @@ class Config:
         return self.project_dir / "cache"
 
     @property
-    def case_path(self) -> Path:
-        return self.project_dir / "case.py"
+    def pipeline_path(self) -> Path:
+        return self.project_dir / "pipeline.py"
 
     @property
     def brief_path(self) -> Path:

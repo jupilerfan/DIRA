@@ -1,13 +1,13 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The lattice shared by the raster families: `side` x `side` units of `unit_px` pixels each,
+"""The grid shared by the raster families: `side` x `side` units of `unit_px` pixels each,
 square cells, the whole box in one raster per time step.
 
-A family subclasses `LatticeDataset`, sets `unit_px` (14 for 1 m NAIP, 28 for 0.5 m pairs) and
+A family subclasses `GridDataset`, sets `unit_px` (14 for 1 m NAIP, 28 for 0.5 m pairs) and
 `fill`, and implements `src_for(t)` (the rasterio handle of time step `t`) and `planes(arr)`
 (a raw read to float32 bands in `bands` order, NaN where there is no data). Everything the
-harness needs from a lattice (unit ids, cells, windows, region reads through overviews, cell
+harness needs from a grid (unit ids, cells, windows, region reads through overviews, cell
 views, the unit grid, WGS84 centers, the `valid` mask) lives here once.
 """
 
@@ -20,7 +20,7 @@ import numpy as np
 from dira.dataset import Dataset, read_clipped
 
 
-class LatticeDataset(Dataset):
+class GridDataset(Dataset):
     unit_px: int
     fill: int = 0
     side: int
@@ -79,7 +79,7 @@ class LatticeDataset(Dataset):
         from rasterio.enums import Resampling
         from rasterio.windows import Window
 
-        n = self.side * self.unit_px  # the lattice covers the whole raster; overviews serve it
+        n = self.side * self.unit_px  # the grid covers the whole raster; overviews serve it
         r0, r1 = int(round(fy0 * n)), int(round(fy1 * n))
         c0, c1 = int(round(fx0 * n)), int(round(fx1 * n))
         out = []

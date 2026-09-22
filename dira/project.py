@@ -48,7 +48,8 @@ _PIPELINES: dict[tuple, Pipeline] = {}
 atexit.register(_PIPELINES.clear)
 
 
-RESUMABLE = ("labelers", "max_iters", "iters_per_epoch", "budget_usd", "brief", "name")
+# project keys a resume may change (loop bounds and text), plus `seed_from`, consumed at create
+RESUMABLE = ("labelers", "max_iters", "iters_per_epoch", "budget_usd", "brief", "name", "seed_from")
 
 
 def load_pipeline(project: Project) -> Pipeline:

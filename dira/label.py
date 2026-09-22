@@ -18,7 +18,7 @@ from dira import memory, meta, read
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.memory import Memory, Record
-from dira.project import Project, timed
+from dira.project import LABEL_COLUMNS, Project, timed
 from dira.samplers import seed as seed_sampler
 
 
@@ -30,6 +30,58 @@ def _seed(project: Project) -> dict:
 
 
 seed = timed(_seed, "seed")
+
+
+def import_seed(project: Project, donor: Path) -> dict:
+    """Start from another run's first batch: the donor's iteration-0 labels become this run's,
+    posted as seed tasks and marked done by the donor's jobs, so iteration 0 goes straight to
+    training. The donor must be the same case, seed and batch: this run draws the same sites and
+    checks the donor labeled them. Only labels move; the donor's notes and later drops stay."""
+    donor = Path(donor)
+    if not (donor / "project.json").exists() or not (donor / "labels.parquet").exists():
+        raise ValueError(f"seed_from {donor}: not a run with labels")
+    d = Project(donor)
+    for key in ("n_units", "side", "classes"):
+        if project.meta[key] != d.meta[key]:
+            raise ValueError(f"seed_from {donor}: {key} differs from this run's")
+    for key in ("seed", "batch_size", "new_cells_per_iter"):
+        if project.k[key] != d.k[key]:
+            raise ValueError(f"seed_from {donor}: {key} {d.k[key]} differs from {project.k[key]}")
+    if project.k["ablation"]["holdout_cells"] != d.k["ablation"]["holdout_cells"]:
+        raise ValueError(f"seed_from {donor}: held-out cells differ from this run's")
+    labels = d.labels()
+    rows = labels[labels["iteration"] == 0]
+    if rows.empty:
+        raise ValueError(f"seed_from {donor}: no iteration-0 labels")
+    k = len(project.meta["classes"])
+    if rows["unit"].duplicated().any() or not rows["label"].between(-1, k - 1).all():
+        raise ValueError(f"seed_from {donor}: iteration-0 labels are not one valid label per unit")
+    cells, units = seed_sampler.pick(project)
+    extra = set(rows["unit"].astype(int)) - set(units)
+    if extra:
+        raise ValueError(
+            f"seed_from {donor}: labels at units this run does not draw: {sorted(extra)[:5]}"
+        )
+    mem = project.memory()
+    ids = dict(zip(units, meta.post_tasks(project, mem, units, "seed")))
+    classes = project.meta["classes"]
+    jobs = []
+    for r in rows.itertuples(index=False):
+        job = f"{donor.name}:{r.job}"
+        tid = ids[int(r.unit)]
+        mem.pick([tid], job)
+        name = classes[int(r.label)] if int(r.label) >= 0 else "unknown"
+        mem.done(tid, job, f"label: {name} ({r.confidence}). {r.reason}")
+        jobs.append(job)
+    out = rows.assign(iteration=0, dropped=False, job=jobs)
+    project.write_labels(out[LABEL_COLUMNS].reset_index(drop=True))
+    return {
+        "donor": str(donor),
+        "cells": cells,
+        "n": int(len(rows)),
+        "abstained": int((rows["label"] < 0).sum()),
+        "open": int(len(units) - len(rows)),
+    }
 
 
 def patch_job(project: Project, mem: Memory, rec: Record, job: str, run_dir: Path) -> runner.Job:

@@ -34,6 +34,9 @@ def create(root: Path, cfg: Config) -> dict:
         desc = str(cfg.project.get("description", "")).strip()
         text = f"{desc}\n\nClasses: {'; '.join(p.meta['classes'])}.".strip()
     Memory(p.root).add("brief", "", "system", 0, text)
+    donor = cfg.project.get("seed_from")  # another run's first batch instead of labeling one
+    if donor:
+        _label.import_seed(p, Path(str(donor)).expanduser())
     return status(p)
 
 

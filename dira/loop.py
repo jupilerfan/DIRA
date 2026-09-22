@@ -23,6 +23,10 @@ judge = timed(_judge.judge, "judge")
 next = timed(_next.next, "next")  # noqa: A001
 seed = _label.seed  # label runs it itself on a project without tasks; here for tests and tools
 STAGES = (("label", label), ("train", train), ("judge", judge), ("next", next))
+# The Copilot process keeps every session it served in memory (gigabytes per iteration), while
+# every new process asks GitHub's API for its MCP policy (an hourly quota shared by the account).
+# Replacing the process every few iterations bounds the memory without burning the quota.
+RECYCLE_EVERY = 3
 
 
 def create(root: Path, cfg: Config) -> dict:
@@ -55,7 +59,8 @@ def iterate(project: Project) -> dict:
         out[name] = fn(project)
     project.progress(iteration=t, stage="export")
     out["export"] = _export.export(project, t)
-    project.recycle()  # one Copilot process per iteration: its memory holds every session served
+    if (t + 1) % RECYCLE_EVERY == 0:  # a fresh Copilot process now and then: see RECYCLE_EVERY
+        project.recycle()
     return out
 
 

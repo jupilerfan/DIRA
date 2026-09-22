@@ -206,6 +206,12 @@ def label(project: Project) -> dict:
             mem.done(
                 rec.id, job, f"label: {data.get('label')} ({data.get('confidence')}). {reason}"
             )
+    blind = [j for j, r in results.items() if not r.ok and "no call reached" in str(r.note)]
+    if results and len(blind) == len(results) and len(results) >= int(project.k["batch_size"]):
+        raise RuntimeError(  # the CLI lost its MCP tools (an expired token): stop, do not retry
+            f"iteration {t}: none of the {len(results)} labelers reached the unit server; "
+            "check the CLI's login and resume"
+        )
     old = project.labels()
     st = mem.state()
     reviews = [  # this iteration's verdicts, from the log: a task reopened later keeps them

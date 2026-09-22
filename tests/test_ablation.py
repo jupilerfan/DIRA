@@ -238,3 +238,17 @@ def test_price_table_covers_the_experiment_models():
     assert runner.price(tokens, "sonnet") == runner.price(tokens, "claude-sonnet-5") == 2.0
     assert runner.price(tokens, "Opus") == 5.0 and runner.price(tokens, "gpt-x") is None
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", runner.PRICE_DATE)
+
+
+def test_a_wave_that_never_reaches_the_unit_server_stops_the_run(tmp_path, world, monkeypatch):
+    """Labelers that answer without a tool call (the CLI lost its MCP tools) fail; a whole
+    wave of them raises instead of leaving the run to retry a growing wave every iteration."""
+    from dira import loop
+    from tests.fixtures.fake_cli import install
+    from tests.fixtures.synthetic_project import project
+
+    p = project(tmp_path, world)
+    install(tmp_path, monkeypatch.setenv, FAKE_MODE="blind")
+    with pytest.raises(RuntimeError, match="reached the unit server"):
+        loop.iterate(p)
+    assert len(p.labels()) == 0 and p.iteration == 0

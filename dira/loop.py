@@ -55,6 +55,7 @@ def iterate(project: Project) -> dict:
         out[name] = fn(project)
     project.progress(iteration=t, stage="export")
     out["export"] = _export.export(project, t)
+    project.recycle()  # one Copilot process per iteration: its memory holds every session served
     return out
 
 

@@ -372,6 +372,19 @@ class Pool:
                         pass
         return code, "killed" if self.killed() else err
 
+    def recycle(self) -> None:
+        """Drop the run's Copilot process at the end of an iteration. The CLI keeps every session
+        it has served in memory, so one process that serves a whole run grows by gigabytes per
+        iteration; one process per iteration stays small. The spare sessions go with it; the next
+        iteration's first job starts a fresh process and `take` refills the spares."""
+        with self._cv:
+            if self._closed or self.killed():
+                return
+            proc, self._proc = self._proc, None
+            self._ready.clear()
+        if proc is not None:
+            proc.close()
+
     def close(self) -> None:
         with self._cv:
             self._closed = True

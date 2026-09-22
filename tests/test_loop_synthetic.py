@@ -71,6 +71,11 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert (mc == truth).mean() > 0.6
     ledger = read_jsonl((p.root / "ledger.jsonl"))
     assert {e["stage"] for e in ledger} == {"label", "judge"}
+    pool = p.pool()  # the run's Copilot process is replaced after every wave (`recycle`)
+    assert pool is not None
+    pid = pool.process().pid
+    pool.recycle()
+    assert pool.process().pid != pid and not pool.killed()
     n_calls = calls(tmp_path)
     (p.root / "iterations" / "001" / "runs" / "judge" / "result.json").unlink()
     before = p.labels()

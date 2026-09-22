@@ -319,6 +319,16 @@ class Project:
 
         return acp.pool_for(self, runners.get(self.k["runner"]))
 
+    def recycle(self) -> None:
+        """Drop this iteration's Copilot process; the next one starts fresh (`acp.Pool.recycle`)."""
+        if not self._acp():
+            return
+        from dira.agents import acp
+
+        pool = acp.pool_of(self)
+        if pool is not None:
+            pool.recycle()
+
     def warm(self) -> None:
         """Start what the first iteration's jobs would otherwise wait for: the pool's process and
         first sessions, or the HTTP unit server the CLI jobs share, off the iteration's critical

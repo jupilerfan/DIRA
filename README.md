@@ -165,6 +165,11 @@ Use the `[advanced]` section of `dira/config.toml` to override loop constants su
 `timeout_s`, `effort`, `new_cells_per_iter`, `min_sep_m`, `similarity_uncertainty_split`, and
 `early_stop` (`false` runs to the iteration cap instead of stopping on a plateau).
 
+For controlled comparisons, `[project] seed_from = "<run directory>"` starts a run from another
+finished run's first batch: the donor must map the same image with the same seed, and its
+iteration-0 labels are imported as done seed tasks, so this run trains on them instead of labeling
+its own first sites. Only the labels move; notes and later drops stay with the donor.
+
 The `[ablation]` section exists for controlled experiments. Every key defaults to DIRA as
 shipped; a run freezes the section it was created with.
 

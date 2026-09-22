@@ -93,12 +93,12 @@ def nan_reduce(fn, a, axis=-1):
 
 def fmt_value(name: str, val: float, stat: str | None = None) -> str:
     """'-' for NaN; peak/trough steps as integers; else places by magnitude (0 at 100 and above,
-    1 from 10, 2 below), so reflectance prints whole and dB with one decimal."""
+    1 from 10, 2 from 1, 3 below), so dB prints with one decimal and reflectance with three."""
     if not np.isfinite(val):
         return "-"
     if stat in ("peak", "trough"):
         return f"{val:.0f}"
-    d = 0 if abs(val) >= 100 else 1 if abs(val) >= 10 else 2
+    d = 0 if abs(val) >= 100 else 1 if abs(val) >= 10 else 2 if abs(val) >= 1 else 3
     return f"{val:.{d}f}"
 
 

@@ -54,10 +54,6 @@ class Pipeline:
         return self.dataset.unit_cell
 
     @property
-    def cells(self) -> list[dict]:
-        return self.dataset.cells
-
-    @property
     def unit_xy(self) -> np.ndarray | None:
         return self.dataset.unit_xy
 
@@ -71,7 +67,7 @@ class Pipeline:
 
     @property
     def cell_ids(self) -> list[int]:
-        return [int(c["id"]) for c in self.cells]
+        return list(range(self.dataset.n_cells))
 
     def units_in(self, cells) -> np.ndarray:
         return self.dataset.units_in(cells)

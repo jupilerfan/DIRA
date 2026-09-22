@@ -36,7 +36,7 @@ def corners(ds) -> list[list[float]] | None:
     bottom-right), or None when the data has no geography."""
     from rasterio.warp import transform as warp
 
-    T = ds.unit_transform()
+    T = ds.unit_transform
     if T is None or ds.crs is None:
         return None
     n = int(ds.side)

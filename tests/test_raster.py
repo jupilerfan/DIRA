@@ -84,7 +84,7 @@ def test_non_square_raster_pads_to_a_square_with_invalid_units(tmp_path):
     valid = ds.valid.reshape(80, 80)
     assert not valid[50:].any() and not valid[:, 75:].any()  # padding
     assert not valid[:5, :5].any() and valid[20:50, 20:75].all()  # the nodata block, the rest
-    assert ds.valid[ds.units_in(list(range(len(ds.cells))))].all()
+    assert ds.valid[ds.valid_units].all()
     reg = ds.region(0, 0, 1, 1, 80, [0])
     assert reg.shape == (1, 4, 80, 80)
     assert np.isnan(reg[0, :, 60:, :]).all() and np.isnan(reg[0, :, :, 76:]).all()
@@ -129,7 +129,7 @@ def test_lonlat_and_unit_transform(world, tmp_path):
     lon, lat = ll
     w, s, e, n = info["bounds_wgs84"]
     assert w <= lon <= e and s <= lat <= n
-    t = ds.unit_transform()
+    t = ds.unit_transform
     assert (t.a, t.e) == (10.0, -10.0) and (t.c, t.f) == (400000.0, 4300000.0)
     units = ds.unit_xy
     assert units is not None
@@ -141,7 +141,8 @@ def test_description_bands_and_stretch(world, tmp_path):
     ds = raster.RasterDataset(world, 10.0, description="A test world.", cache_dir=tmp_path)
     assert ds.description.startswith("A test world. 3 bands (r, g, b), 2.5 m pixels")
     assert "10 x 10 m square" in ds.description and ds.true_color == ("r", "g", "b")
-    lo, hi = ds.stretch  # auto: percentiles of the true-color planes
+    assert isinstance(ds.stretch, tuple)
+    lo, hi = (np.asarray(v) for v in ds.stretch)  # auto: percentiles of the true-color planes
     assert lo.shape == (3,) and (hi > lo).all() and hi.max() <= 255
     fixed = raster.RasterDataset(world, 10.0, stretch=(0, 255), cache_dir=tmp_path)
     assert fixed.stretch == (0, 255)
@@ -173,7 +174,7 @@ def test_inspect_reports_facts_and_a_suggestion(world, tmp_path):
     assert (s["cell_m"], s["cell_units"], s["n_cells"]) == (200.0, 20, 16)
     assert s["cell_source"] == "given" and s["side"] == 80  # padded to whole cells
     ds = raster.RasterDataset(world, 10.0, cell_m=200.0, cache_dir=tmp_path)
-    assert ds.cell_m == 200.0 and len(ds.cells) == 16 and ds.px == 80
+    assert ds.cell_m == 200.0 and ds.n_cells == 16 and ds.cell_units == 20
     geo = raster.inspect(rasters.geographic(tmp_path / "geo.tif"))
     assert geo["geographic"] and geo["needs_prepare"] and 2.0 < geo["res_m"] < 4.0
     assert raster.inspect(tmp_path / "missing.tif") == {

@@ -20,6 +20,7 @@ import warnings
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -30,8 +31,7 @@ from rasterio.windows import Window
 
 from dira import config
 from dira.core import part_path
-from dira.dataset import read_clipped
-from dira.grid import GridDataset
+from dira.dataset import Dataset
 
 COG = {
     "driver": "COG",
@@ -230,20 +230,20 @@ def grid_for(width: int, height: int, unit_px: int, cell_units: int | None = Non
     return Grid(unit_px, side, side // cell_units, cell_units, h_units, w_units)
 
 
-def tables(grid: Grid, transform: Affine) -> tuple[np.ndarray, np.ndarray, list[dict]]:
-    """(cell id per unit, unit centres in CRS units, cells) of the grid."""
-    rows, cols = np.divmod(np.arange(grid.n_units), grid.side)
-    cell_id = (rows // grid.cell_units) * grid.cells_side + cols // grid.cell_units
-    px_x, px_y = (cols + 0.5) * grid.unit_px, (rows + 0.5) * grid.unit_px
-    x = transform.c + transform.a * px_x + transform.b * px_y
-    y = transform.f + transform.d * px_x + transform.e * px_y
-    xy = np.stack([x, y], axis=1).astype(np.float32)
-    cells = [
-        {"id": r * grid.cells_side + c, "row": r, "col": c}
-        for r in range(grid.cells_side)
-        for c in range(grid.cells_side)
-    ]
-    return cell_id.astype(int), xy, cells
+def read_clipped(
+    src, row0: int, col0: int, size: int, indexes: Sequence[int] | None = None, fill=0
+) -> np.ndarray:
+    """(bands, size, size) of `indexes` (default: all) from the top-left (row0, col0), `fill`
+    outside the raster. A clipped plain window read is about ten times faster than rasterio's
+    boundless read on big sparse files."""
+    n = len(indexes) if indexes is not None else src.count
+    r0, c0 = max(row0, 0), max(col0, 0)
+    r1, c1 = min(row0 + size, src.height), min(col0 + size, src.width)
+    out = np.full((n, size, size), fill, dtype=src.dtypes[0])
+    if r1 > r0 and c1 > c0:
+        win = Window.from_slices((r0, r1), (c0, c1))
+        out[:, r0 - row0 : r1 - row0, c0 - col0 : c1 - col0] = src.read(indexes, window=win)
+    return out
 
 
 def valid_mask(src, grid: Grid, plane: int) -> np.ndarray | None:
@@ -268,7 +268,11 @@ def thumb_shape(src, n: int) -> tuple[int, int, int]:
 def auto_stretch(src, indexes: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
     shape = thumb_shape(src, len(indexes))
     arr = src.read(list(indexes), out_shape=shape, resampling=Resampling.nearest, masked=True)
-    vals = _nan_where_masked(arr)
+    return percentile_stretch(_nan_where_masked(arr))
+
+
+def percentile_stretch(vals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(lo, hi) per plane of (C, H, W) values with NaN: the 2nd and 98th percentiles."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         lo = np.nanpercentile(vals, 2, axis=(1, 2))
@@ -297,6 +301,43 @@ def band_names(src) -> list[str]:
     return slugs(src.descriptions)
 
 
+def canonical(
+    names: list[str], descs: list[str], cls: type[RasterDataset], given: bool
+) -> list[str]:
+    """`names` as keys of `cls.all_bands`. A plain RasterDataset keeps them. A source class maps
+    each through `cls.aliases`; a file without descriptions and exactly the declared bands takes
+    the declared order; anything else names the strangers and the accepted names."""
+    if cls.all_bands is None:
+        return names
+    known = list(cls.all_bands)
+    if not given and not any(descs):
+        if len(names) == len(known):
+            return known
+        raise ValueError(
+            f"{cls.__name__}: {len(names)} planes and no band descriptions; pass bands=[...] "
+            f"from {known}"
+        )
+    out = [cls.aliases.get(n, n) for n in names]
+    strange = [n for n, c in zip(names, out) if c not in known]
+    if strange:
+        raise ValueError(
+            f"{cls.__name__} does not know bands {strange}; it knows {known} and aliases "
+            f"{sorted(cls.aliases)}"
+        )
+    if len(set(out)) != len(out):
+        raise ValueError(f"{cls.__name__}: two planes map to one band in {out}")
+    return out
+
+
+def per_band(value, names: list[str], default: float) -> np.ndarray:
+    """(B,) float32 of a scalar or a name -> value mapping, `default` for names it lacks."""
+    if isinstance(value, dict):
+        vals = [float(value.get(n, default)) for n in names]
+    else:
+        vals = [float(value)] * len(names)
+    return np.asarray(vals, dtype=np.float32)
+
+
 def user_tags(src) -> dict[str, str]:
     """The dataset-level tags a writer set, without GDAL's own TIFFTAG_* entries."""
     return {k: str(v) for k, v in src.tags().items() if not str(k).startswith("TIFFTAG_")}
@@ -307,7 +348,8 @@ def stack_layout(
 ) -> tuple[list[str], list[str]] | None:
     """`(times, bands)` of a time-major stack, or None for a static image. JSON tags `times` (or
     `biweeks`) and `bands` decide when they multiply to the plane count; else the descriptions
-    must read "{time}_{band}" with the same B band suffixes repeating for each of T >= 2 times."""
+    must read "{time}_{band}": for some B dividing the count into T >= 2 blocks, each block of B
+    shares a time prefix and the band parts left over repeat block after block."""
     n = len(descriptions)
     for key in ("times", "biweeks"):
         try:
@@ -318,20 +360,41 @@ def stack_layout(
         ok = isinstance(times, list) and isinstance(bands, list) and len(times) >= 2
         if ok and len(times) * len(bands) == n and len(set(map(str, bands))) == len(bands):
             return [str(t) for t in times], [str(b) for b in bands]
-    parts = [str(d or "").rpartition("_") for d in descriptions]
-    if n < 2 or any(not (pre and sep and suf) for pre, sep, suf in parts):
+    parts = [str(d or "").split("_") for d in descriptions]
+    if n < 2 or any(not all(p) for p in parts):
         return None
-    suffixes = [suf for _, _, suf in parts]
-    b = len(dict.fromkeys(suffixes))
-    if b == n or n % b or suffixes != suffixes[:b] * (n // b):
-        return None
-    times = []
-    for t in range(n // b):
-        block = {pre for pre, _, _ in parts[t * b : (t + 1) * b]}
-        if len(block) != 1:
+    for b in range(1, n // 2 + 1):
+        if n % b == 0 and (layout := _split_layout(parts, b)):
+            return layout
+    return None
+
+
+def _common_prefix(parts: list[list[str]]) -> int:
+    k = 0
+    while all(len(p) > k + 1 and p[k] == parts[0][k] for p in parts):
+        k += 1
+    return k
+
+
+def _split_layout(parts: list[list[str]], b: int) -> tuple[list[str], list[str]] | None:
+    """`parts` as T blocks of B names: the time is each block's common prefix (for B = 1, what
+    is left after the suffix all names share) and the bands must repeat in every block."""
+    if b == 1:
+        k = _common_prefix([p[::-1] for p in parts])
+        return (["_".join(p[:-k]) for p in parts], ["_".join(parts[0][-k:])]) if k else None
+    times, bands = [], None
+    for row in range(len(parts) // b):
+        block = parts[row * b : (row + 1) * b]
+        k = _common_prefix(block)
+        if k == 0:
             return None
-        times.append(block.pop())
-    return times, suffixes[:b]
+        times.append("_".join(block[0][:k]))
+        cols = ["_".join(p[k:]) for p in block]
+        if bands is None:
+            bands = cols
+        elif cols != bands:
+            return None
+    return (times, bands) if bands and len(set(bands)) == b else None
 
 
 def valid_shares(src, indexes: Sequence[int]) -> np.ndarray:
@@ -403,8 +466,21 @@ def resolve_layout(
     return times, names, [str(d or "") for d in descs]
 
 
-class RasterDataset(GridDataset):
+class RasterDataset(Dataset):
+    """One GeoTIFF as the dataset. A source class (`dira.Sentinel2`, say) subclasses this and
+    declares what its bands mean; the constructor's keyword arguments override the declaration."""
+
     name = "image"
+    all_bands: dict[str, str] | None = None  # canonical band -> one-line description
+    aliases: dict[str, str] = {}  # slug of a file's band description -> canonical band
+    true_color: tuple[str, str, str] | None = None  # default image; None: the first three bands
+    stretch: tuple | str = "auto"  # (lo, hi) in `planes()` units, or "auto": percentiles
+    scale: float | dict[str, float] = 1.0  # planes() = raw * scale + offset, per band or all
+    offset: float | dict[str, float] = 0.0
+    nodata: float | None = None  # None: the file's own
+    blurb: str = ""  # the first sentence of the description when the user gives none
+    unit_px: int  # pixels per unit side
+    fill: int  # raw value read outside the raster
 
     def __init__(
         self,
@@ -416,7 +492,7 @@ class RasterDataset(GridDataset):
         times: Sequence[str] | None = None,
         true_color: Sequence[str] | None = None,
         description: str = "",
-        stretch="auto",
+        stretch=None,
         cache_dir: Path | None = None,
         nodata: float | None = None,
     ):
@@ -429,12 +505,21 @@ class RasterDataset(GridDataset):
         res = res_m(src)
         self.unit_px = unit_px_for(res, unit_m)
         self.unit_m = float(self.unit_px * res)
+        nodata = type(self).nodata if nodata is None else nodata
         self.nodata = src.nodata if nodata is None else nodata
         self.fill = 0 if self.nodata is None or not np.isfinite(self.nodata) else int(self.nodata)
         self.times, names, descs = resolve_layout(src, times, bands)
+        names = canonical(names, descs, type(self), bands is not None)
         self.n_bands = len(names)
-        self.bands = {n: (d or n) for n, d in zip(names, descs)}
-        rgb = [str(b) for b in true_color] if true_color else names[:3]
+        known = self.all_bands or {}
+        self.bands = {n: known.get(n) or d or n for n, d in zip(names, descs)}
+        self._scale = per_band(self.scale, names, 1.0)
+        self._offset = per_band(self.offset, names, 0.0)
+        self._scaled = bool((self._scale != 1).any() or (self._offset != 0).any())
+        if true_color:
+            rgb = [str(b) for b in true_color]
+        else:
+            rgb = list(type(self).true_color or (names[:3] if self.all_bands is None else ()))
         if len(rgb) != 3 or not set(rgb) <= set(names):
             if true_color:
                 raise ValueError(f"true_color must name three of {names}")
@@ -446,15 +531,22 @@ class RasterDataset(GridDataset):
         self.grid = grid_for(
             self.width, self.height, self.unit_px, cell_units_from(cell_m, self.unit_m)
         )
-        unit_cell, unit_xy, cells = tables(self.grid, self.transform)
-        valid = valid_mask(src, self.grid, self.plane_index(self._view_t, 0))
-        super().__init__(unit_cell, unit_xy, valid, cells, self.grid.side, self.grid.cells_side)
+        self.side, self.cells_side = self.grid.side, self.grid.cells_side
+        self.valid = valid_mask(src, self.grid, self.plane_index(self._view_t, 0))
+        self.unit_transform = self.transform @ Affine.scale(self.unit_px)
+        stretch = type(self).stretch if stretch is None else stretch
         if isinstance(stretch, str):
-            self.stretch = auto_stretch(src, self.view_planes()[: 3 if self.true_color else 1])
+            self.stretch = self.stretch_for()
         else:
             self.stretch = (np.float32(stretch[0]), np.float32(stretch[1]))
         self.description = describe(
-            src, self.unit_m, self.unit_px, names, self.true_color, description, self.times
+            src,
+            self.unit_m,
+            self.unit_px,
+            names,
+            self.true_color,
+            description or self.blurb,
+            self.times,
         )
 
     # ---- the time axis
@@ -472,11 +564,40 @@ class RasterDataset(GridDataset):
         order = first + [b for b in range(self.n_bands) if b not in first]
         return [self.plane_index(self._view_t, b) for b in order]
 
+    @cached_property
+    def qc(self) -> dict:
+        """Per-step quality a stack builder wrote as the JSON tag `qc`: {time: {"valid_frac":
+        share of the box imaged, "n_scenes": scenes in the composite, ...}}."""
+        try:
+            out = json.loads(user_tags(self.src).get("qc", "{}"))
+        except ValueError:
+            return {}
+        return out if isinstance(out, dict) else {}
+
+    def _qc(self, key: str) -> list | None:
+        vals = [self.qc.get(t, {}).get(key) for t in self.times or []]
+        return None if not vals or any(v is None for v in vals) else vals
+
     def step_shares(self) -> Sequence[float]:
-        """How much of the image each time step holds, 0 to 1: the imaged share of its first
-        band. Subclasses with a quality tag return that instead."""
+        """How much of the image each time step holds, 0 to 1: the `qc` tag's `valid_frac`,
+        else the imaged share of the step's first band."""
+        tagged = self._qc("valid_frac")
+        if tagged is not None:
+            return [float(v) for v in tagged]
         planes = [self.plane_index(t, 0) for t in self._rows(None)]
         return valid_shares(self.src, planes).tolist()
+
+    def stretch_for(self) -> tuple[np.ndarray, np.ndarray]:
+        """(lo, hi) of the true-color bands (or the first band) in `planes()` units: the 2nd
+        and 98th percentiles of a decimated read of the view step."""
+        src, idx = self.src, self._indexes(self._view_t)
+        shape = thumb_shape(src, len(idx))
+        vals = self.planes_masked(
+            src.read(idx, out_shape=shape, resampling=Resampling.nearest, masked=True)
+        )
+        names = list(self.bands)
+        pos = [names.index(b) for b in self.true_color] if self.true_color else [0]
+        return percentile_stretch(vals[pos])
 
     def choose_view(self) -> int:
         """The step images default to: the step a `view` dataset tag names, else the one with
@@ -490,8 +611,20 @@ class RasterDataset(GridDataset):
     def view_time(self) -> int:
         return self._view_t
 
+    def default_times(self, unit: int) -> list[int]:
+        return [self._view_t] if self.times else []
+
+    def _rows(self, times: Sequence[int] | None) -> list[int]:
+        if times is not None:
+            return [int(t) for t in times]
+        return list(range(len(self.times))) if self.times else [0]
+
     def quality(self, unit: int) -> dict[str, list] | None:
-        return {"valid": [round(float(v), 2) for v in self._step_share]} if self.times else None
+        if not self.times:
+            return None
+        cols = {"valid": [round(float(v), 2) for v in self._step_share]}
+        scenes = self._qc("n_scenes")
+        return ({"scenes": [int(v) for v in scenes]} | cols) if scenes else cols
 
     @property
     def src(self):
@@ -499,21 +632,43 @@ class RasterDataset(GridDataset):
             self._src = rasterio.open(self.path)
         return self._src
 
-    def src_for(self, t: int):
-        return self.src
-
     def close(self) -> None:
         if self._src is not None:
             self._src.close()
             self._src = None
 
     def planes(self, arr: np.ndarray) -> np.ndarray:
+        """Raw planes (a multiple of B, time-major) to float32 in physical units: nodata to NaN,
+        then `scale` and `offset` per band."""
         out = arr.astype(np.float32)
         if self.nodata is not None and np.isfinite(self.nodata):
             out[arr == self.nodata] = np.nan
+        if self._scaled:
+            k, rem = divmod(arr.shape[0], self.n_bands)
+            if rem:
+                raise ValueError(f"{arr.shape[0]} planes are not a multiple of {self.n_bands}")
+            shape = (1, self.n_bands) + (1,) * (arr.ndim - 1)
+            view = out.reshape((k, self.n_bands) + arr.shape[1:])
+            view *= self._scale.reshape(shape)
+            view += self._offset.reshape(shape)
         return out
 
-    def window_planes(self, row0: int, col0: int, size: int, steps: Sequence[int]) -> np.ndarray:
+    def planes_masked(self, arr: np.ma.MaskedArray) -> np.ndarray:
+        """`planes` of a masked read, NaN where the mask is set."""
+        out = self.planes(np.ma.getdata(arr))
+        out[np.ma.getmaskarray(arr)] = np.nan
+        return out
+
+    def window(self, unit: int, width_m: float, times: Sequence[int] | None) -> np.ndarray:
+        size = int(round(width_m * self.unit_px / self.unit_m))
+        row, col = divmod(int(unit), self.side)
+        off = (size - self.unit_px) // 2
+        return self.window_planes(row * self.unit_px - off, col * self.unit_px - off, size, times)
+
+    def window_planes(
+        self, row0: int, col0: int, size: int, times: Sequence[int] | None
+    ) -> np.ndarray:
+        steps = self._rows(times)
         idx = [i for t in steps for i in self._indexes(t)]
         raw = read_clipped(self.src, row0, col0, size, idx, fill=self.fill)
         out = self.planes(raw).reshape(len(steps), self.n_bands, size, size)
@@ -543,16 +698,8 @@ class RasterDataset(GridDataset):
                 resampling=Resampling.average,
                 masked=True,
             )
-            vals = self.planes(np.ma.getdata(arr))
-            vals[np.ma.getmaskarray(arr)] = np.nan
-            canvas[:, oy0 : oy0 + h, ox0 : ox0 + w] = vals
+            canvas[:, oy0 : oy0 + h, ox0 : ox0 + w] = self.planes_masked(arr)
         return canvas.reshape(-1, self.n_bands, out_px, out_px)
-
-    def lonlat(self, unit: int) -> tuple[float, float] | None:
-        return None if self.crs is None else super().lonlat(unit)
-
-    def unit_transform(self) -> Affine:
-        return self.transform @ Affine.scale(self.unit_px)
 
     def grid_shape(self) -> tuple[int, int]:
         return (self.grid.h_units, self.grid.w_units)
@@ -602,6 +749,12 @@ def inspect(image: Path | str, unit_m: float | None = None, cell_m: float | None
             suggest = {"error": str(exc), "unit_px": unit_px, **SUGGEST}
         times, names, _ = resolve_layout(src, None, None)
         stack_info = {"times": times, "bands": names, "n_times": len(times)} if times else None
+        from dira import datasets
+
+        found = datasets.detect(names, user_tags(src))
+        suggest["dataset"] = found[0] if found else None
+        if len(found) > 1:
+            suggest["dataset_candidates"] = found
         crs = src.crs
         wgs84 = None
         if crs is not None:

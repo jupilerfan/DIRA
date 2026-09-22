@@ -21,19 +21,19 @@ Edit this file to customize the project, then run `dira check` to validate it.
 `cfg` contains the settings from dira/config.toml as a dira.config.Config object.
 """
 
-from dira import Pipeline, RandomForestTrainer, RasterDataset, UncertaintySampler, {encoder_cls}
+from dira import Pipeline, RandomForestTrainer, UncertaintySampler, {dataset_cls}, {encoder_cls}
 
 
 def build(cfg) -> Pipeline:
     p = cfg["project"]
-    data = RasterDataset(
+    data = {dataset_cls}(
         cfg.image,
         unit_m=p.get("unit_m"),  # None: one pixel per unit
         cell_m=p.get("cell_m"),  # None: automatic
         times=p.get("times"),  # None: detect a "{{time}}_{{band}}" stack, else static
         bands=p.get("bands"),  # None: band names from the descriptions
-        description=p.get("description", ""),
-        stretch=p.get("stretch", "auto"),
+        description=p.get("description", ""),  # "": the dataset's own
+        stretch=p.get("stretch"),  # None: the dataset's own, or 2..98 percentiles
         cache_dir=cfg.cache_dir,
     )
     return Pipeline(
@@ -49,12 +49,24 @@ def build(cfg) -> Pipeline:
 ENCODERS = {
     "pixels": ("PixelStatsEncoder", "PixelStatsEncoder(data, cache_dir=cfg.cache_dir)"),
     "dinov2": ("DinoV2Encoder", "DinoV2Encoder(data, cache_dir=cfg.cache_dir)"),
-}
+}  # `render` raises KeyError for another `[project] encoder`
+
+
+def dataset_class(name: str | None) -> str:
+    """The class `[project] dataset` names: a built-in source, or `RasterDataset` for none."""
+    if not name:
+        return "RasterDataset"
+    from dira import datasets
+
+    if name not in datasets.REGISTRY:
+        raise ValueError(f"dataset must be one of {list(datasets.REGISTRY)}, not {name!r}")
+    return datasets.REGISTRY[name].__name__
 
 
 def render(cfg: Config) -> str:
     cls, expr = ENCODERS[str(cfg.project.get("encoder", "pixels"))]
-    return TEMPLATE.format(encoder_cls=cls, encoder=expr)
+    data = dataset_class(cfg.project.get("dataset"))
+    return TEMPLATE.format(dataset_cls=data, encoder_cls=cls, encoder=expr)
 
 
 def require(path: Path) -> None:

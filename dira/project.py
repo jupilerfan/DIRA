@@ -93,7 +93,9 @@ class Project:
         k = config.constants_for(cfg, c.unit_m)
         bad = sorted(set(k["ablation"]["holdout_cells"]) - set(c.cell_ids))
         if bad:
-            raise ValueError(f"holdout_cells not on the grid of {len(c.cells)} cells: {bad[:5]}")
+            raise ValueError(
+                f"holdout_cells not on the grid of {c.dataset.n_cells} cells: {bad[:5]}"
+            )
         root.mkdir(parents=True, exist_ok=True)
         meta = {
             "name": cfg.name,
@@ -105,7 +107,7 @@ class Project:
             "iteration": 0,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "n_units": c.n_units,
-            "n_cells": len(c.cells),
+            "n_cells": c.dataset.n_cells,
             "side": int(c.dataset.side),
             "unit_m": float(c.unit_m),
             "classes": c.classes,

@@ -119,7 +119,9 @@ def build(cfg) -> Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` defines the image bands, mapping unit size, and square grid. It provides `window`, `region`, and `lonlat`. For raster data, subclass `dira.GridDataset`. For other data, subclass `dira.Dataset`.
+A `Dataset` declares its bands, the unit size, the square grid (`side`, `cells_side`), and where it sits (`crs`, `unit_transform`), then implements `window` and `region`. Cell ids, unit centers, and coordinates derive from the declaration. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
+
+Built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`, `Landsat5`, `Landsat4`) subclass `RasterDataset` and declare only what their bands mean: names, physical units, true color, and stretch. `inspect` suggests one from the band descriptions and `setup(dataset=...)` builds it. See [docs/datasets.md](docs/datasets.md) to use or add one.
 
 ### Encoder: turn imagery into features
 

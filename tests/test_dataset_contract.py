@@ -5,6 +5,7 @@
 the input raster looks like: the demo world, an awkward multiband image, or a time stack."""
 
 import inspect
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,11 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from dira import chips, read
+from dira import check, chips, read
 from dira.core import Pipeline
 from dira.dataset import Dataset
 from dira.demo import CLASSES, COLORS
 from dira.encoders.pixels import PixelStatsEncoder
+from dira.mcp_server import CONTRACTS
 from dira.raster import RasterDataset
 from dira.trainers import RandomForestTrainer
 from tests.fixtures import is_red, png_array, rasters
@@ -35,7 +37,7 @@ def pipeline(request, world, tmp_path_factory):
 
 
 def _unit(ds: Dataset) -> int:
-    return int(ds.units_in([c["id"] for c in ds.cells])[0])
+    return int(ds.valid_units[0])
 
 
 def _steps(ds: Dataset) -> int:
@@ -46,13 +48,13 @@ def test_declaration(pipeline):
     ds = pipeline.dataset
     assert isinstance(ds, Dataset) and ds.description and ds.bands and ds.unit_m > 0
     assert ds.n_units == len(ds.unit_cell) == pipeline.n_units == ds.side * ds.side
-    assert {c["id"] for c in ds.cells} == set(range(len(ds.cells)))
+    assert int(ds.unit_cell.max()) == ds.n_cells - 1
     assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
     doc = read.describe(pipeline.datasets, _unit(ds))
     assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
     assert ds.region(0, 0, 1, 1, 32, [0]).shape == (1, len(ds.bands), 32, 32)
     h, w = ds.grid_shape()
-    assert h <= ds.side and w <= ds.side and ds.unit_transform() is not None
+    assert h <= ds.side and w <= ds.side and ds.unit_transform is not None
 
 
 def test_window_shapes(pipeline):
@@ -151,3 +153,43 @@ def test_sheet_grid_is_near_square():
         arr = png_array(chips.sheet([(f"Step {i}", tile) for i in range(n)], out_px=8, gap=2))
         h = rows * (8 + chips.HEADER_PX) + (rows - 1) * 2
         assert arr.shape[:2] == (h, cols * 8 + (cols - 1) * 2)
+
+
+def documented_example() -> type[Dataset]:
+    """The `Noise` class from the dira://contracts resource, so the doc stays runnable."""
+    fence = "`" * 3
+    pattern = rf"{fence}python\n(import numpy as np\n.*?class Noise\(Dataset\).*?){fence}"
+    block = re.search(pattern, CONTRACTS, re.S)
+    assert block, "the contracts resource lost its Dataset example"
+    ns: dict = {}
+    exec(block.group(1), ns)  # noqa: S102 - the project's own documentation
+    return ns["Noise"]
+
+
+Noise = documented_example()
+
+
+# a secondary dataset with true color but no fixed stretch; a subclass keeps its parent's name
+# unless it sets one
+Basemap = type("Basemap", (Noise,), {"name": "basemap", "stretch": None})
+
+
+def test_minimal_custom_dataset_passes_check():
+    ds, base = Noise(), Basemap()
+    assert (ds.name, base.name) == ("noise", "basemap")
+    assert ds.n_units == 4096 and ds.n_cells == 16 and ds.cell_m == 160.0
+    xy, ll = ds.unit_xy, ds.lonlat(0)
+    assert ds.unit_cell[0] == 0 and ds.unit_cell[-1] == 15 and xy is not None and ll is not None
+    assert xy.shape == (4096, 2) and xy[0].tolist() == [400005.0, 4299995.0]
+    assert -77 < ll[0] < -75 and 38 < ll[1] < 39
+    encoder = type(
+        "Means", (), {"encode_all": lambda self: np.zeros((ds.n_units, 1), np.float32)}
+    )()
+    pipeline = Pipeline("t", CLASSES, [ds, base], encoder, RandomForestTrainer(), COLORS)
+    out = {"timings": {}}
+    u = check._dataset(pipeline, out)
+    assert out["dataset"]["n_cells"] == 16 and out["dataset"]["crs"] == "EPSG:32618"
+    read_ = read.tools(pipeline.datasets, u)["read"]
+    img = read_(type="basemap", buffer=4 * ds.unit_m)
+    assert len(img) == 2 and "true color" in img[0]
+    assert len(read_().splitlines()) == 2

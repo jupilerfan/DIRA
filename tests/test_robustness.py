@@ -78,7 +78,7 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
 def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
     path = rasters.stack(tmp_path / "st.tif", n_times=8, tags={"view": "d4"})
     ds = RasterDataset(path, cache_dir=tmp_path / "cache")
-    u = int(ds.units_in([c["id"] for c in ds.cells])[50])
+    u = int(ds.valid_units[50])
     assert read.patch_rows(ds, u) == [0, 2, 4, 7]  # four steps over the series, the view kept
     caption, png = read.patch(ds, u, 4 * ds.unit_m)
     assert "steps left to right" in caption and "Step 5 (d4)" in caption

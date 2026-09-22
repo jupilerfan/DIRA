@@ -26,8 +26,7 @@ def stack(tmp_path_factory):
 
 
 def _unit(ds) -> int:
-    units = ds.units_in([c["id"] for c in ds.cells])
-    return int(units[len(units) // 2])
+    return int(ds.valid_units[len(ds.valid_units) // 2])
 
 
 def test_layout_detection():

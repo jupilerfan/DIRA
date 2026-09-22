@@ -69,7 +69,8 @@ def test_collapse_stats():
 def test_fmt_value_and_series_table():
     assert ex.fmt_value("B08", 1234.6) == "1235"
     assert ex.fmt_value("VH", -15.26) == "-15.3"
-    assert ex.fmt_value("ndvi", 0.4567) == "0.46" and ex.fmt_value("B08", np.nan) == "-"
+    assert ex.fmt_value("ndvi", 0.4567) == "0.457" and ex.fmt_value("B08", np.nan) == "-"
+    assert ex.fmt_value("b04", 0.0342) == "0.034" and ex.fmt_value("x", 1.234) == "1.23"
     assert ex.fmt_value("x", 12.345) == "12.3" and ex.fmt_value("x", 1234.5) == "1234"
     assert ex.fmt_value("ndvi", 7.0, stat="peak") == "7"
     values = {"B08": np.array([1000.0, np.nan]), "VH": np.array([-15.26, -14.0])}

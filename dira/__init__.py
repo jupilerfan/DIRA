@@ -3,9 +3,10 @@
 
 """DIRA: Distributed Imagery Reasoning Agents. Map one GeoTIFF from zero labels.
 
-The public API a `dira/pipeline.py` composes: `Pipeline`, the `Dataset` contract and its raster
-implementations, the encoders and the trainer. Heavy imports (scikit-learn, rasterio) load on
-first use so the per-job unit server starts fast.
+The public API a `dira/pipeline.py` composes: `Pipeline`, the `Dataset` contract, `RasterDataset`
+and the built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, ...), the encoders and the
+trainer. Heavy imports (scikit-learn, rasterio) load on first use so the per-job unit server
+starts fast.
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ from dira.core import Encoder, Model, Pipeline, Trainer
 from dira.dataset import IO_LOCK, Dataset
 
 if TYPE_CHECKING:
+    from dira.datasets.landsat import Landsat4, Landsat5, Landsat7, Landsat8, Landsat9  # noqa: F401
+    from dira.datasets.sentinel import Sentinel1, Sentinel2  # noqa: F401
     from dira.encoders.dinov2 import DinoV2Encoder  # noqa: F401
     from dira.encoders.external import SubprocessEncoder  # noqa: F401
     from dira.encoders.pixels import PixelStatsEncoder  # noqa: F401
-    from dira.grid import GridDataset  # noqa: F401
     from dira.raster import RasterDataset  # noqa: F401
     from dira.samplers import SampleContext, Sampler, UncertaintySampler  # noqa: F401
     from dira.samplers.diversity import DiversitySampler  # noqa: F401
@@ -28,8 +30,14 @@ if TYPE_CHECKING:
 
 __version__ = "0.1.0"
 _LAZY = {
-    "GridDataset": "dira.grid",
     "RasterDataset": "dira.raster",
+    "Sentinel2": "dira.datasets.sentinel",
+    "Sentinel1": "dira.datasets.sentinel",
+    "Landsat8": "dira.datasets.landsat",
+    "Landsat9": "dira.datasets.landsat",
+    "Landsat7": "dira.datasets.landsat",
+    "Landsat5": "dira.datasets.landsat",
+    "Landsat4": "dira.datasets.landsat",
     "PixelStatsEncoder": "dira.encoders.pixels",
     "SubprocessEncoder": "dira.encoders.external",
     "DinoV2Encoder": "dira.encoders.dinov2",

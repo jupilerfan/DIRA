@@ -52,7 +52,7 @@ def _grid(project: Project, arr: np.ndarray) -> np.ndarray:
 def write_map(project: Project, t: int, out: Path) -> Path:
     pipeline, it = project.pipeline, project.it_dir(t)
     ds = pipeline.dataset
-    transform = ds.unit_transform()
+    transform = ds.unit_transform
     if ds.crs is None or transform is None:
         raise ValueError(f"{type(ds).__name__} is not georeferenced: no crs or unit_transform")
     mc = _grid(project, np.load(it / "map_class.npy"))
@@ -157,7 +157,7 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         "",
         f"- Image: `{project.meta['image']}`",
         f"- Classes: {', '.join(pipeline.classes)}",
-        f"- Unit: {ds.unit_m:g} m; grid {ds.side} x {ds.side} units, {len(pipeline.cells)} cells",
+        f"- Unit: {ds.unit_m:g} m; grid {ds.side} x {ds.side} units, {ds.n_cells} cells",
         f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}",
         f"- Runner: {k.get('runner')} (labelers {k.get('model')}, judge {k.get('judge_model')})",
         f"- Iterations done: {len(rows)}; labels: {int(len(project.active_labels()))}; "

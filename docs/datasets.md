@@ -1,0 +1,61 @@
+# Datasets
+
+DIRA reads one GeoTIFF: a static multiband image, or a time-major stack of period composites
+(T time steps x B bands, plane `t * B + b + 1`) whose band descriptions read `"{time}_{band}"`
+or whose JSON tags `times` and `bands` list the axes. A JSON tag `qc` of the form
+`{"2024_06": {"valid_frac": 0.97, "n_scenes": 4}, ...}` ranks the steps and adds a `scenes`
+column to the labelers' table.
+
+## Use a built-in source
+
+`inspect` reads the band descriptions and returns `suggest.dataset` when they match a source.
+Pass it to `setup(dataset=...)`, or `dira setup --dataset sentinel2`, and `dira/pipeline.py`
+builds that class instead of the plain `RasterDataset`. The agent then sees canonical band
+names, physical units, the right true color and a fixed stretch, with no code.
+
+| `dataset` | Class | Bands | Units | True color | Stretch |
+|---|---|---|---|---|---|
+| `sentinel2` | `Sentinel2` | `b01`..`b12`, `b8a`, `scl` | reflectance 0..1 (DN / 10000) | b04, b03, b02 | 0 to 0.3 |
+| `sentinel1` | `Sentinel1` | `vv`, `vh`, `hh`, `hv` | backscatter in dB | grayscale vv | -25 to 0 |
+| `landsat8`, `landsat9` | `Landsat8`, `Landsat9` | `coastal`, `blue`, `green`, `red`, `nir`, `swir1`, `swir2`, `thermal`, `qa_pixel` | reflectance 0..1, kelvin | red, green, blue | 0 to 0.3 |
+| `landsat7`, `landsat5`, `landsat4` | `Landsat7`, ... | same names, TM/ETM+ numbering | same | same | same |
+
+The file's band descriptions may use the sensor's own names (`B04`, `SR_B4`, `VV`) or common
+aliases (`red`, `nir`); a file with fewer bands than the sensor has is fine. Landsat gets
+sensor-neutral names, so `(nir - red) / (nir + red)` works on every Landsat.
+
+Two assumptions to know about: `Sentinel2` expects the stack builder to have removed the
+processing-baseline 04.00 offset, and `Sentinel1` expects linear gamma0. If your stack still
+carries the offset, one line fixes it:
+
+```python
+class S2Offset(Sentinel2):
+    offset = -0.1
+```
+
+## Add your own source
+
+A source class declares what the bands mean and inherits everything else from `RasterDataset`:
+
+```python
+from dira import RasterDataset
+
+
+class PlanetScope(RasterDataset):
+    name = "planetscope"
+    all_bands = {"blue": "blue 490 nm", "green": "green 565 nm", "red": "red 665 nm", "nir": "NIR 865 nm"}
+    aliases = {"b1": "blue", "b2": "green", "b3": "red", "b4": "nir"}
+    true_color = ("red", "green", "blue")
+    stretch = (0.0, 0.3)
+    scale = 1e-4  # planes() = raw * scale + offset; a float for all bands or a dict per band
+    nodata = 0
+    blurb = "PlanetScope surface reflectance (0 to 1), 3 m."
+```
+
+Put it in `dira/pipeline.py` and build it there. Override `planes(arr)` only for a non-linear
+encoding; `docs/examples/pipeline_s2_stack.py` does that for uint8-quantized Sentinel-2 stacks
+in five lines. Sentinel-1 shows the false-colour option: set `true_color = ("vv", "vh", "vv")`.
+
+For data that is not one GeoTIFF, subclass `dira.Dataset` directly: declare `description`,
+`bands`, `unit_m`, `side`, `cells_side`, `crs` and `unit_transform`, and implement `window`
+and `region`. The `dira://contracts` resource has a complete 25-line example.

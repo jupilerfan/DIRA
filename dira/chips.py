@@ -41,11 +41,11 @@ def stretch_percentile(x: np.ndarray, lo: float = 2.0, hi: float = 98.0) -> np.n
     return to_uint8(np.clip((np.nan_to_num(x, nan=a) - a) / (b - a), 0, 1))
 
 
-def to_rgb(planes: np.ndarray, *, fixed: bool, lo, hi) -> np.ndarray:
-    """One or three (H, W) planes to an (H, W, 3) uint8 image; `fixed` uses the dataset's
-    true-color stretch, otherwise the planes' own 2..98 percentiles. Grayscale is replicated."""
+def to_rgb(planes: np.ndarray, stretch: tuple | None = None) -> np.ndarray:
+    """One or three (H, W) planes to an (H, W, 3) uint8 image by a fixed `(lo, hi)` stretch, or
+    the planes' own 2..98 percentiles without one. Grayscale is replicated."""
     planes = np.asarray(planes, dtype=np.float32)
-    px = stretch_fixed(planes, lo, hi) if fixed else stretch_percentile(planes)
+    px = stretch_percentile(planes) if stretch is None else stretch_fixed(planes, *stretch)
     if px.shape[2] == 1:
         px = np.repeat(px, 3, axis=2)
     return np.ascontiguousarray(px)

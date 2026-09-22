@@ -28,32 +28,49 @@ def _median(fn, n: int = 3) -> float:
     return float(np.median(ts))
 
 
+def _declared(ds: Dataset, u: int, widths: tuple[float, ...]) -> None:
+    """What every dataset the `read` tool serves must declare and read."""
+    if not isinstance(ds, Dataset):
+        raise TypeError(f"{type(ds).__name__} is not a dira.Dataset")
+    if ds.true_color is not None and not (
+        len(ds.true_color) == 3 and set(ds.true_color) <= set(ds.bands)
+    ):
+        raise ValueError(
+            f"{ds.name}: true_color {ds.true_color} must name three of {list(ds.bands)}"
+        )
+    if ds.stretch is not None and len(ds.stretch) != 2:
+        raise ValueError(f"{ds.name}: stretch {ds.stretch} is not (lo, hi)")
+    b = len(ds.bands)
+    for w in widths:
+        arr = ds.window(u, w, None)
+        if arr.ndim != 4 or arr.shape[1] != b or arr.dtype != np.float32:
+            raise ValueError(
+                f"{ds.name}.window({u}, {w}) -> {arr.shape} {arr.dtype}, "
+                f"expected (T, {b}, H, W) float32"
+            )
+        if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
+            raise ValueError(f"{ds.name}.window({u}, {w}) is not a square: {arr.shape}")
+
+
 def _dataset(pipeline: Pipeline, out: dict) -> int:
     ds = pipeline.dataset
     if not isinstance(ds, Dataset):
         raise TypeError(f"datasets[0] is {type(ds).__name__}, not a dira.Dataset")
     side, n = int(ds.side), int(ds.n_units)
-    if n != side * side:
-        raise ValueError(f"n_units {n} != side^2 {side * side}")
-    if ds.unit_xy is not None and len(ds.unit_xy) != n:
-        raise ValueError("unit_xy length differs from n_units")
-    for c in ds.cells:
-        for key in ("id", "row", "col"):
-            if key not in c:
-                raise ValueError(f"cell {c} lacks {key!r}")
-    units = ds.units_in([int(c["id"]) for c in ds.cells])
+    if side % int(ds.cells_side):
+        raise ValueError(f"side {side} is not a multiple of cells_side {ds.cells_side}")
+    if ds.crs is None or ds.unit_transform is None:
+        raise ValueError("datasets[0] must be georeferenced: set crs and unit_transform")
+    if ds.valid is not None and ds.valid.shape != (n,):
+        raise ValueError(f"valid has shape {ds.valid.shape}, expected ({n},)")
+    units = ds.valid_units
     if len(units) == 0:
         raise ValueError("no valid unit")
     u = int(units[len(units) // 2])
     b = len(ds.bands)
-    for w in (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m):
-        arr = ds.window(u, w, None)
-        if arr.ndim != 4 or arr.shape[1] != b or arr.dtype != np.float32:
-            raise ValueError(
-                f"window({u}, {w}) -> {arr.shape} {arr.dtype}, expected (T, {b}, H, W) float32"
-            )
-        if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
-            raise ValueError(f"window({u}, {w}) is not a square: {arr.shape}")
+    _declared(ds, u, (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m))
+    for d in pipeline.datasets[1:]:
+        _declared(d, u, (7 * d.unit_m,))
     reg = ds.region(0.0, 0.0, 1.0, 1.0, 64, [0])
     if reg.shape != (1, b, 64, 64):
         raise ValueError(f"region(0,0,1,1,64) -> {reg.shape}, expected (1, {b}, 64, 64)")
@@ -69,7 +86,7 @@ def _dataset(pipeline: Pipeline, out: dict) -> int:
         "side": side,
         "unit_m": float(ds.unit_m),
         "n_units": n,
-        "n_cells": len(ds.cells),
+        "n_cells": ds.n_cells,
         "valid_share": 1.0 if valid is None else round(float(valid.mean()), 3),
         "bands": list(ds.bands),
         "times": len(ds.times) if ds.times else 0,

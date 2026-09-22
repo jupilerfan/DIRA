@@ -56,6 +56,7 @@ def inspect(image: str, unit_m: float | None, cell_m: float | None) -> None:
 @click.option("--description")
 @click.option("--unit-m", type=float)
 @click.option("--cell-m", type=float, help="Cell width in meters; default automatic.")
+@click.option("--dataset", help="Built-in source: sentinel2, sentinel1, landsat8, landsat9, ...")
 @click.option("--labelers", type=int)
 @click.option("--max-iters", type=int)
 @click.option("--iters-per-epoch", type=int, help="Judge every N iterations; 0 never.")

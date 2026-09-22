@@ -28,6 +28,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "advanced": {},
     "ablation": {},
 }
+# `[project] dataset` has no default: absent, pipeline.py builds `RasterDataset`; a key of
+# `dira.datasets.REGISTRY` (sentinel2, sentinel1, landsat8, ...) builds that source class.
 # [ablation]: switches for controlled experiments; the defaults are DIRA as shipped. `tools`
 # false gives every labeler one fixed image of its site and no tools; `zoom`, `bands` and
 # `timeseries` prune the `read` tool's options; `notes` and `history` prune the shared memory;

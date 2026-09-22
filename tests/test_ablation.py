@@ -80,7 +80,7 @@ def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
     assert "true color only" in (mono.__doc__ or "") and "expression:" not in (mono.__doc__ or "")
     assert len(mono().splitlines()[0].split()) >= 3  # the true-color columns
     st = RasterDataset(rasters.stack(tmp_path / "st.tif"), cache_dir=tmp_path / "cache")
-    u = int(st.units_in([c["id"] for c in st.cells])[100])
+    u = int(st.valid_units[100])
     series = read.tools([st], u)["read"]
     assert {"period", "stat"} <= set(inspect.signature(series).parameters)
     step = read.tools([st], u, timeseries=False)["read"]

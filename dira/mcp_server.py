@@ -32,8 +32,9 @@ Encoder, Trainer, and Sampler interfaces, with a pipeline.py example and the bri
 Follow these steps in order:
 
 1. Call inspect(image). The result includes image details and these fields: `suggest` for the
-   recommended unit size, cell size, grid, labelers, and iterations; `stack` when the GeoTIFF
-   is a multi-date stack (its dates and bands); `user_defaults` for the machine's settings;
+   recommended unit size, cell size, grid, labelers, iterations, and `suggest.dataset` when
+   the bands match a built-in source (sentinel2, sentinel1, landsat8, ...); `stack` when the
+   GeoTIFF is a multi-date stack (its dates and bands); `user_defaults` for the machine's settings;
    `effective` for defaults combined with machine and project settings; `runners` for installed
    CLIs; and `missing` for settings you must ask about.
 2. Ask ONE question and get ONE confirmation. Ask for class names and how to brief the labelers.
@@ -53,15 +54,19 @@ Follow these steps in order:
    the value comes from dira/config.toml. When `stack` is set, say the image has
    `stack.n_times` dates x B bands, name the first and last date, and say labelers read a
    per-date table and can compute indices with `expression`; pass `times` and `bands` to setup
-   only to override a wrong detection. When `suggest.warning` is set, the pixel encoder's
+   only to override a wrong detection. When `suggest.dataset` is set, say which source the
+   bands match and that its class names the bands, converts values to physical units
+   (reflectance 0 to 1, backscatter in dB, temperature in kelvin) and picks the true color;
+   pass `dataset=` to setup unless the user objects. With `suggest.dataset_candidates`, ask
+   which platform it is. When `suggest.warning` is set, the pixel encoder's
    feature file would be very large: propose the coarser unit. Change the other defaults only
    if the user objects. Offer `remember` if the runner or models differ from the machine
    defaults.
 3. Call setup(...) with the confirmed values. It saves dira/config.toml and creates
-   dira/pipeline.py, keeping that file if it already exists. Passing brief_text also writes
-   dira/BRIEF.md. When needed, setup prepares a tiled GeoTIFF with lower-resolution previews
-   (overviews) in dira/cache. With brief=research, write dira/BRIEF.md before continuing. Use
-   the format in dira://contracts.
+   dira/pipeline.py from the dataset class, keeping that file if it already exists. Passing
+   brief_text also writes dira/BRIEF.md. When needed, setup prepares a tiled GeoTIFF with
+   lower-resolution previews (overviews) in dira/cache. With brief=research, write
+   dira/BRIEF.md before continuing. Use the format in dira://contracts.
 4. Call check(). Fix dira/pipeline.py until ok is true, and report the timings. Put custom datasets,
    encoders, trainers, and samplers in pipeline.py. Built-in components are in `dira`; their
    interface requirements are in dira://contracts. Call check() again after every edit.
@@ -110,45 +115,75 @@ def build(cfg) -> Pipeline:
 
 ## Dataset (`dira.Dataset`, abstract)
 
-A dataset describes the imagery and provides methods to read it. Mapping units form a square
-grid, with `side` rows and `side` columns. Each unit is `unit_m` meters across. Its
-ID is `row * side + col`, with row 0 at the top.
+A dataset declares the imagery and reads from it. Mapping units form a square grid, `side` rows
+by `side` columns of `unit_m` meters, grouped in `cells_side` x `cells_side` square cells. A
+unit's id is `row * side + col`, with row 0 at the top.
 
-Define these attributes:
+Declare these attributes:
 
-- `name`: the dataset name.
 - `description`: the first sentence agents read about the imagery.
-- `bands: dict[str, str]`: band names and their descriptions.
-- `times: list[str] | None`: labels of the time axis, one per step, or `None` for static data.
-  When set, the `read` tool gains `period` and `stat`, tables show one row per step, and
-  images default to the steps `default_times` returns.
+- `bands: dict[str, str]`: band names and their descriptions, in the order `window` returns them.
 - `unit_m: float`: the width of a mapping unit in meters.
-- `true_color: tuple[str, str, str] | None`: the bands used for the default color image.
-- `stretch`: the `(lo, hi)` display range for true color.
-- `unit_cell`: an integer array of shape `(n_units,)` that assigns each unit to a cell.
-- `cells`: a list of dictionaries with `id`, `row`, and `col` for each cell.
-- `unit_xy`: unit centers in meters, as a `float32` array of shape `(n_units, 2)`, or `None`.
-- `side: int`: the number of units along each side of the grid.
-- `valid`: a Boolean array of shape `(n_units,)`, or `None` when all units are valid. The loop
-  only samples, maps, and scores units that have imagery.
-- `crs`: the coordinate reference system used to write the map.
+- `side: int`, `cells_side: int`: units per side of the grid and cells per side; `side` is a
+  multiple of `cells_side`.
+- `crs` and `unit_transform`: the coordinate reference system and the affine transform of the
+  unit grid (one pixel per unit), used to write the map and locate units. The pipeline's own
+  imagery sets both; secondary datasets leave them `None`.
 
-Provide these methods:
+Optional, with defaults: `name` (the `type` a read call names; the lower-case class name),
+`times: list[str] | None` (labels of the time axis; when set, the `read` tool gains `period`
+and `stat`, tables show one row per step, and images default to `default_times`),
+`true_color: tuple[str, str, str] | None` (bands of the default image; `None` shows the first
+band in grayscale), `stretch: (lo, hi) | None` (the fixed display range of true color; `None`
+stretches each image to its 2..98 percentiles), and `valid` (a Boolean array of shape
+`(n_units,)`; the loop only samples, maps, and scores units that have imagery).
 
-- `window(unit, width_m, times) -> (T, B, H, W) float32`: read a square window centered on the
-  unit and `width_m` meters across. Return bands in `bands` order and NaN where data is
-  missing. `times` holds 0-based indices into `times`, or `None` for every step; `T` is the
-  number of steps read, 1 for static data.
-- `region(fx0, fy0, fx1, fy1, out_px, times) -> (T, B, out_px, out_px) float32`: read a box
-  defined as fractions of the grid. The x direction runs right and y runs down. Resize the
-  result to `out_px` pixels per side, using overviews.
-- `lonlat(unit) -> (lon, lat) | None`: return the unit's longitude and latitude, if known.
-- `unit_transform()`: return the transform for writing a raster with one pixel per unit.
-- `grid_shape()`: return the `(rows, cols)` of the grid that contain data.
-- `default_times(unit) -> list[int]`: the steps an image shows when the agent gives no
-  `period`; the judge and the region views use them too. Static data returns `[]`.
-- `quality(unit) -> dict[str, Sequence] | None`: extra per-step table columns, each of length
-  `T`, such as scene counts or cloud-free shares; `None` for none.
+Implement these methods:
+
+- `window(unit, width_m, times) -> (T, B, H, W) float32`: a square window centered on the
+  unit, `width_m` meters across, bands in `bands` order, NaN where data is missing. `times`
+  holds 0-based indices into `times`, or `None` for every step; static data returns `T = 1`.
+- `region(fx0, fy0, fx1, fy1, out_px, times) -> (T, B, out_px, out_px) float32`: a box given
+  as fractions of the grid (x right, y down), resized to `out_px` pixels per side through
+  overviews. Only the pipeline's own imagery needs it.
+
+Override when the data has more to say: `grid_shape() -> (rows, cols)` of units that carry
+data (the rest is padding), `default_times(unit) -> list[int]` (the steps an image shows
+without `period`; the judge and region views use them too), and `quality(unit) -> dict[str,
+Sequence] | None` (extra per-step table columns of length `T`, such as scene counts).
+
+Everything else derives from the declaration: `n_units`, `n_cells`, `cell_m`, `unit_cell`
+(cell id per unit), `unit_xy` (unit centers), `lonlat(unit)`, and `units_in(cells)`.
+
+```python
+import numpy as np
+from rasterio.transform import from_origin
+from dira import Dataset
+
+
+class Noise(Dataset):
+    description = "Synthetic three-band noise, 10 m units, UTM zone 18N."
+    bands = {"r": "red", "g": "green", "b": "blue"}
+    unit_m, side, cells_side = 10.0, 64, 4
+    true_color = ("r", "g", "b")
+    crs = "EPSG:32618"
+    unit_transform = from_origin(400000.0, 4300000.0, 10.0, 10.0)
+
+    def __init__(self):
+        self.img = np.random.default_rng(0).random((3, self.side, self.side), dtype=np.float32)
+
+    def window(self, unit, width_m, times):
+        row, col = divmod(int(unit), self.side)
+        half = int(round(width_m / self.unit_m)) // 2
+        pad = np.pad(self.img, ((0, 0), (half, half), (half, half)), constant_values=np.nan)
+        return pad[None, :, row : row + 2 * half + 1, col : col + 2 * half + 1]
+
+    def region(self, fx0, fy0, fx1, fy1, out_px, times):
+        f = (np.arange(out_px) + 0.5) / out_px
+        r = np.clip((fy0 + (fy1 - fy0) * f) * self.side, 0, self.side - 1).astype(int)
+        c = np.clip((fx0 + (fx1 - fx0) * f) * self.side, 0, self.side - 1).astype(int)
+        return self.img[None][:, :, r][:, :, :, c]
+```
 
 The built-in `dira.RasterDataset` reads one GeoTIFF, static or a time-major stack: T time
 steps x B bands, plane `t * B + b + 1`. It detects a stack from the JSON tags `times` (or
@@ -158,14 +193,18 @@ picks the most imaged step as the default view, reports each step's imaged share
 `valid` column, and reads the view step's true color for the judge. Override `plane_index(t, b)`
 for another plane order, `step_shares()` to rank the steps from a quality tag instead of the
 mask, `planes(arr)` to scale raw values, and `quality(unit)` for other columns;
-`docs/examples/pipeline_s2_stack.py` does the last three for Sentinel-2 stacks.
-`PixelStatsEncoder` uses every plane, so a stack's features hold the whole series.
-`DinoV2Encoder` sees the view step only.
+`docs/examples/pipeline_s2_stack.py` overrides `planes` for uint8-quantized Sentinel-2 stacks.
+A JSON tag `qc` of the form `{time: {"valid_frac": share, "n_scenes": count}}` ranks the steps
+and adds a `scenes` column. `PixelStatsEncoder` uses every plane, so a stack's features hold
+the whole series. `DinoV2Encoder` sees the view step only.
 
-For other raster layouts, subclass `dira.GridDataset`. Set `unit_px` (the unit width in
-pixels) and `fill`, implement `src_for(t)` to return a rasterio handle, and implement
-`planes(arr)`. Call `super().__init__(unit_cell, unit_xy, valid, cells, side, cells_side)` to
-initialize it.
+The built-in sources `dira.Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`,
+`Landsat5` and `Landsat4` subclass `RasterDataset` and only declare class attributes:
+`all_bands` (canonical band -> description), `aliases` (a file's band description -> canonical
+band), `true_color`, `stretch`, `scale` and `offset` (per band or for all; `planes()` returns
+`raw * scale + offset`), `nodata` and `blurb`. `[project] dataset` selects one; `inspect`
+suggests it from the band descriptions. Declare your own the same way in pipeline.py, and
+override `planes(arr)` only for a non-linear encoding.
 
 If you read rasters without these helpers, hold `dira.IO_LOCK` during each read. MCP tool calls
 run on threads, and GDAL handles are not thread-safe.
@@ -245,8 +284,9 @@ def inspect(image: str) -> dict:
     """Read GeoTIFF details: size, bands, coordinate system, resolution, and tiling.
 
     Suggest a unit size (one input pixel unless the grid would exceed the unit limit), cell
-    size, grid, labeler count, and iteration count. Also return settings saved
-    in dira/config.toml, machine defaults, and installed coding CLIs. Always call this first.
+    size, grid, labeler count, iteration count, and the built-in dataset the bands match. Also
+    return settings saved in dira/config.toml, machine defaults, and installed coding CLIs.
+    Always call this first.
     """
     cfg = config.load(home())
     path = Path(image).expanduser()
@@ -276,6 +316,7 @@ def setup(
     cell_m: float | None = None,  # None: automatic
     times: list[str] | None = None,  # None: detect a multi-date stack from the GeoTIFF
     bands: list[str] | None = None,  # None: band names from the GeoTIFF
+    dataset: str | None = None,  # None: RasterDataset; else a built-in source from inspect
     labelers: int | None = None,
     max_iters: int | None = None,
     iters_per_epoch: int | None = None,
@@ -296,7 +337,10 @@ def setup(
     Create dira/pipeline.py from built-in components, but keep it if it already exists. If the
     image lacks tiles or overviews, prepare a GeoTIFF with both in dira/cache. `unit_m` is the
     map pixel and `cell_m` the labeling block, both in meters. `times` and `bands` name the
-    dates and bands of a multi-date stack when detection gets them wrong. `iters_per_epoch`
+    dates and bands of a multi-date stack when detection gets them wrong. `dataset` names a
+    built-in source from inspect's `suggest.dataset` (sentinel2, sentinel1, landsat8, landsat9,
+    landsat7, landsat5, landsat4): pipeline.py then builds that class, with named bands,
+    physical units and true color. `iters_per_epoch`
     is how often the judge reviews the map (default min(max_iters, 3); 0 never). Set `brief` to
     infer, provided, or research. Pass `brief_text` to write dira/BRIEF.md. Set `remember` to
     save the runner and models as machine-wide defaults. Return the grid details, loop
@@ -321,6 +365,7 @@ def setup(
         "cell_m": cell_m,
         "times": times,
         "bands": bands,
+        "dataset": dataset,
         "labelers": labelers,
         "max_iters": max_iters,
         "iters_per_epoch": iters_per_epoch,
@@ -333,6 +378,10 @@ def setup(
     run = {"name": runner, "labeler_model": labeler_model, "judge_model": judge_model}
     saved = {k: v for k, v in project.items() if v is not None}
     will = config.Config(h, config.merge(config.load(h).data, {"project": saved}))
+    try:
+        pipelinefile.render(will)  # every template input is valid before anything is saved
+    except (KeyError, ValueError) as exc:
+        raise ToolError(f"cannot build pipeline.py: {exc}") from exc
     if runctl.locked(will.run_root):
         raise ToolError(f"run '{will.name}' is live: stop() before changing its setup")
     config.save(h, project=project, runner=run)
@@ -354,7 +403,7 @@ def setup(
             "unit_m": float(ds.unit_m),
             "n_units": int(ds.n_units),
             "cell_m": float(ds.cell_m),
-            "n_cells": len(ds.cells),
+            "n_cells": ds.n_cells,
             "valid_share": 1.0 if ds.valid is None else round(float(ds.valid.mean()), 3),
         }
     except Exception as exc:

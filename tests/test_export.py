@@ -21,7 +21,7 @@ def test_export_writes_map_labels_and_report(synthetic_project):
     ds = p.pipeline.dataset
     with rasterio.open(res["map"]) as src:
         assert src.count == 2 and src.nodata == 255 and src.crs == ds.crs
-        assert src.width == src.height == 64 and src.transform == ds.unit_transform()
+        assert src.width == src.height == 64 and src.transform == ds.unit_transform
         code, conf = src.read(1), src.read(2)
         assert src.colormap(1)[0][:3] and "class code" in src.descriptions[0]
         assert json.loads(src.tags()["classes"]) == p.pipeline.classes

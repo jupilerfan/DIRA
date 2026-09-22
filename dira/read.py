@@ -286,14 +286,13 @@ def how(ds: Dataset, exprs: Sequence[str], stretch: bool = True) -> str:
 def tiles_of(
     ds: Dataset, arr: np.ndarray, rows: Sequence[int], exprs: Sequence[str]
 ) -> list[tuple[str, np.ndarray]]:
-    fixed = tuple(exprs) == tuple(ds.true_color or ())
-    lo, hi = ds.stretch
+    fixed = ds.stretch if tuple(exprs) == tuple(ds.true_color or ()) else None
     tiles = []
     for k, t in enumerate(rows):
         bands = {name: arr[k, i] for i, name in enumerate(ds.bands)}
         planes = np.stack([ex.evaluate(e, bands) for e in exprs])
         lab = f"Step {t + 1} ({ds.times[t]})" if ds.times else ""
-        tiles.append((lab, chips.to_rgb(planes, fixed=fixed, lo=lo, hi=hi)))
+        tiles.append((lab, chips.to_rgb(planes, fixed)))
     return tiles
 
 

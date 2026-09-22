@@ -8,7 +8,7 @@ import pandas as pd
 
 from dira import loop
 from dira.memory import Memory
-from dira.oracles import seed
+from dira.samplers import seed
 from dira.stop import stop_check
 from dira.train import cross_validate, despeckle_3x3, mistakes
 from dira.trainers import RandomForestTrainer
@@ -114,7 +114,7 @@ def test_stop_rule(synthetic_project):
 
 
 def test_ranked_orders_lookalikes_by_standardized_distance():
-    from dira.oracles.similarity import distances, ranked
+    from dira.samplers.similarity import distances, ranked
 
     F = np.arange(12, dtype=np.float32)[:, None] * np.ones((1, 4), np.float32)
     cand, ref = np.arange(2, 11), np.arange(12)
@@ -130,7 +130,7 @@ def test_ranked_orders_lookalikes_by_standardized_distance():
 
 
 def test_top_n_per_class_splits_the_budget_and_refills():
-    from dira.oracles.uncertainty import top_n_per_class
+    from dira.samplers.uncertainty import top_n_per_class
 
     units = np.arange(10)
     scores = np.array([0.9, 0.1, 0.8, 0.2, 0.7, 0.3, 0.6, 0.4, 0.5, 0.0])
@@ -144,7 +144,7 @@ def test_top_n_per_class_splits_the_budget_and_refills():
 
 
 def test_top_n_per_class_weights_tilt_the_split_toward_weak_classes():
-    from dira.oracles.uncertainty import shares, top_n_per_class
+    from dira.samplers.uncertainty import shares, top_n_per_class
 
     assert shares(np.array([0, 1, 2]), 9, None) == [3, 3, 3]
     assert shares(np.array([0, 1, 2]), 8, None) == [3, 3, 2]  # remainder to the first
@@ -176,7 +176,7 @@ def test_confidence_factor_and_weighted_fit():
 
 
 def test_top_n_min_sep_skips_neighbors_and_spans_calls():
-    from dira.oracles.uncertainty import top_n, top_n_per_class
+    from dira.samplers.uncertainty import top_n, top_n_per_class
 
     units = np.arange(10)
     scores = np.array([0.9, 0.85, 0.8, 0.2, 0.7, 0.3, 0.6, 0.4, 0.5, 0.0])

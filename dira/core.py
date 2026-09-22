@@ -15,7 +15,7 @@ from typing import Protocol
 import numpy as np
 
 from dira.dataset import Dataset
-from dira.oracles import Oracle, UncertaintyOracle
+from dira.samplers import Sampler, UncertaintySampler
 
 
 class Encoder(Protocol):
@@ -42,7 +42,7 @@ class Case:
     encoder: Encoder
     trainer: Trainer
     colors: list[str] = field(default_factory=list)
-    oracle: Oracle = field(default_factory=UncertaintyOracle)  # picks the batch fill
+    sampler: Sampler = field(default_factory=UncertaintySampler)  # picks the batch fill
 
     @property
     def dataset(self) -> Dataset:

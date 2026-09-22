@@ -1,10 +1,10 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Diversity oracle: k-means over a random sample of the candidates in standardized feature
+"""Diversity sampler: k-means over a random sample of the candidates in standardized feature
 space, `k` chosen by silhouette between the batch size and `k_max`, and the unit nearest each
 cluster's centre labeled, so a batch spans the imagery's kinds rather than its most uncertain
-pixels. Off by default: set `oracle=DiversityOracle()` in `dira/case.py`."""
+pixels. Off by default: set `sampler=DiversitySampler()` in `dira/case.py`."""
 
 from __future__ import annotations
 
@@ -14,17 +14,17 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from dira.oracles.similarity import moments, standardize
-from dira.oracles.uncertainty import top_n_per_class
+from dira.samplers.similarity import moments, standardize
+from dira.samplers.uncertainty import top_n_per_class
 
 if TYPE_CHECKING:
-    from dira.oracles import Where
+    from dira.samplers import Where
 
 K_SELECT = 1024  # rows the silhouette sweep runs on; the final fit uses the whole sample
 
 
 @dataclass
-class DiversityOracle:
+class DiversitySampler:
     sample: int = 4096  # candidates drawn at random and clustered
     k_max: int = 24  # largest k tried; the smallest is the batch size
 

@@ -163,7 +163,7 @@ def despeckle_3x3(map_class: np.ndarray, side: int) -> np.ndarray:
 
 def empty_map(project: Project) -> dict:
     """An iteration whose labelers all abstained or failed: no student, no map (-1 everywhere),
-    so the judge scores an empty map and the oracle draws from an unmapped box."""
+    so the judge scores an empty map and the sampler draws from an unmapped box."""
     case = project.case
     it = project.it_dir()
     df = project.active_labels().iloc[0:0]

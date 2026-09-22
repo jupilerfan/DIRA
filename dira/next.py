@@ -6,7 +6,7 @@
 When the loop continues, out-of-fold disagreements become `mistake` tasks for the next wave's
 labelers (the model's most confident ones first, up to `similarity_uncertainty_split` of the
 batch; none when `[ablation] mistakes` is off), the judge's goals already hold their slots, and
-the case's oracle fills the batch (the most uncertain unlabeled units of every predicted class
+the case's sampler fills the batch (the most uncertain unlabeled units of every predicted class
 by default). `next.json` records it all and the iteration advances."""
 
 from __future__ import annotations
@@ -17,8 +17,8 @@ import numpy as np
 import pandas as pd
 
 from dira import meta
-from dira.oracles.batch import next_batch
 from dira.project import Project
+from dira.samplers.batch import next_batch
 from dira.stop import stop_check
 from dira.train import mistakes
 
@@ -61,7 +61,7 @@ def next(project: Project) -> dict:  # noqa: A001
     mistake_units = [int(u) for u in mist["unit"]]
     mistake_ids = meta.post_tasks(project, mem, mistake_units, "mistake", extra)
     nb = next_batch(project, labels, queued | set(mistake_units), n_goals + len(mistake_ids))
-    kind = str(getattr(case.oracle, "kind", "uncertain"))  # what the fill's task records say
+    kind = str(getattr(case.sampler, "kind", "uncertain"))  # what the fill's task records say
     tasks = {
         "mistake": mistake_ids,
         "uncertain": meta.post_tasks(project, mem, nb.uncertain, kind),

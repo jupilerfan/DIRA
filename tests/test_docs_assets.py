@@ -65,7 +65,7 @@ def test_workflow_primitives_and_readme_order():
     svg = ET.fromstring(source)
     ns = {"svg": "http://www.w3.org/2000/svg"}
     names = {e.text for e in svg.findall("svg:text[@class='name']", ns)}
-    assert names == {"Dataset", "Oracle", "VLM", "Encoder", "Trainer", "Judge"}
+    assert names == {"Dataset", "Sampler", "VLM", "Encoder", "Trainer", "Judge"}
     assert svg.find("svg:title", ns) is not None
     assert svg.find("svg:desc", ns) is not None
     colors = [ImageColor.getrgb(f"#{c}") for c in re.findall(r"#([0-9a-f]{3,6})\b", source)]

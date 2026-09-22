@@ -19,7 +19,7 @@ from functools import cached_property
 
 import numpy as np
 
-from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintyOracle
+from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
 
 QUANT_STEPS = 254
 REFLECTANCE_SPAN = 10000.0
@@ -74,5 +74,5 @@ def build(cfg) -> Case:
         datasets=[data],
         encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
         trainer=RandomForestTrainer(),
-        oracle=UncertaintyOracle(),
+        sampler=UncertaintySampler(),
     )

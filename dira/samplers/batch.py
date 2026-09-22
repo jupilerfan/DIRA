@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The next batch's fill: the oracle's picks among the valid unlabeled units, after the slots
+"""The next batch's fill: the sampler's picks among the valid unlabeled units, after the slots
 the judge's goals and the mistake tasks already hold.
 
 `min_sep_m` keeps every two picks of a batch at least that far apart (200 m by default: the
@@ -15,8 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from dira.oracles import Where, sanitize, seed
 from dira.project import Project
+from dira.samplers import Where, sanitize, seed
 
 
 @dataclass
@@ -56,5 +56,5 @@ def next_batch(project: Project, labels: pd.DataFrame, queued, n_reserved: int) 
             min_sep_m=sep,
             rng=project.rng(salt=4),
         )
-        picks = sanitize(case.oracle.pick(where, cand, remaining), cand, remaining)
+        picks = sanitize(case.sampler.pick(where, cand, remaining), cand, remaining)
     return Batch(new_cells, picks, sep, map_class)

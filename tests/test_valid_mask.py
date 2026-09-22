@@ -12,8 +12,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira import export, judge, loop, meta, quadtree, read, spatial, train
 from dira.memory import Memory
 from dira.next import next as next_step
-from dira.oracles import seed
 from dira.project import LABEL_COLUMNS
+from dira.samplers import seed
 from tests.fixtures.fake_cli import install
 from tests.fixtures.synthetic_project import fabricate, project
 

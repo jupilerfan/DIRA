@@ -16,8 +16,8 @@ import pandas as pd
 from dira import config, loop
 from dira.agents.runner import Result
 from dira.memory import Memory
-from dira.oracles import seed
 from dira.project import Project
+from dira.samplers import seed
 from tests.conftest import make_project_dir
 
 

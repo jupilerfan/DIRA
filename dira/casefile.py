@@ -21,7 +21,7 @@ Edit this file to customize the project, then run `dira check` to validate it.
 `cfg` contains the settings from dira/config.toml as a dira.config.Config object.
 """
 
-from dira import Case, RandomForestTrainer, RasterDataset, UncertaintyOracle, {encoder_cls}
+from dira import Case, RandomForestTrainer, RasterDataset, UncertaintySampler, {encoder_cls}
 
 
 def build(cfg) -> Case:
@@ -43,7 +43,7 @@ def build(cfg) -> Case:
         datasets=[data],
         encoder={encoder},
         trainer=RandomForestTrainer(),
-        oracle=UncertaintyOracle(),  # Fills each batch; `dira.DiversityOracle()` clusters instead.
+        sampler=UncertaintySampler(),  # Fills each batch; `dira.DiversitySampler()` clusters.
     )
 '''
 ENCODERS = {

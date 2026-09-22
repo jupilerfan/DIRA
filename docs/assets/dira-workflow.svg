@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1160" height="432" viewBox="0 0 1160 432" role="img" aria-labelledby="title desc">
   <title id="title">DIRA's building blocks and feedback loop</title>
-  <desc id="desc">The Dataset supplies imagery to the VLMs and Encoder. The Oracle selects useful sites, and the Encoder extracts features. The blue arrows highlight the repeating loop: VLMs label sites, the Trainer learns a map, and the Judge reviews it at epoch boundaries and returns targeted goals for the next labels.</desc>
+  <desc id="desc">The Dataset supplies imagery to the VLMs and Encoder. The Sampler selects useful sites, and the Encoder extracts features. The blue arrows highlight the repeating loop: VLMs label sites, the Trainer learns a map, and the Judge reviews it at epoch boundaries and returns targeted goals for the next labels.</desc>
   <defs>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
       <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity=".05"/>
@@ -19,7 +19,7 @@
       <path d="M4 3 V21 M12 3 V21 M20 3 V21"/>
       <path d="M1 8 H7 M9 16 H15 M17 10 H23" stroke-width="3"/>
     </g>
-    <g id="oracle-icon" class="icon">
+    <g id="sampler-icon" class="icon">
       <circle cx="12" cy="12" r="8"/>
       <path d="M12 1 V5 M12 19 V23 M1 12 H5 M19 12 H23"/>
       <circle cx="12" cy="12" r="2"/>
@@ -68,8 +68,8 @@
   <text x="761" y="175" class="label">features</text>
 
   <rect x="32" y="204" width="236" height="110" rx="12" class="node"/>
-  <use href="#oracle-icon" x="54" y="226"/>
-  <text x="90" y="248" class="name">Oracle</text>
+  <use href="#sampler-icon" x="54" y="226"/>
+  <text x="90" y="248" class="name">Sampler</text>
   <text x="54" y="284" class="detail">Choose useful sites</text>
   <path d="M268 260 H318" class="edge"/>
   <text x="293" y="244" class="label">sites</text>

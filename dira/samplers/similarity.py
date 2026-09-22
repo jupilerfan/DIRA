@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Similarity oracle: the unlabeled units nearest to a defended label in feature space, among
+"""Similarity sampler: the unlabeled units nearest to a defended label in feature space, among
 those the map gives the model's wrong class. A label there corrects the model where it errs."""
 
 from __future__ import annotations

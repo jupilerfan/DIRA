@@ -18,13 +18,13 @@ from dira import memory, meta, read
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.memory import Memory, Record
-from dira.oracles import seed as seed_oracle
 from dira.project import Project, timed
+from dira.samplers import seed as seed_sampler
 
 
 def _seed(project: Project) -> dict:
     """Open the first cells and post `batch_size` uniform seed sites for this wave."""
-    cells, units = seed_oracle.pick(project)
+    cells, units = seed_sampler.pick(project)
     tasks = meta.post_tasks(project, project.memory(), units, "seed")
     return {"iteration": project.iteration, "cells": cells, "sites": units, "tasks": tasks}
 

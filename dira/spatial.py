@@ -29,7 +29,6 @@ from dira import chips, read, render
 from dira.core import Case
 from dira.dataset import IO_LOCK, Dataset
 from dira.memory import Memory, Record, path_of
-from dira.oracles import similarity
 from dira.quadtree import (
     QUADRANTS,
     box,
@@ -43,6 +42,7 @@ from dira.quadtree import (
     unit_grid,
 )
 from dira.read import OUT_PX
+from dira.samplers import similarity
 
 if TYPE_CHECKING:
     from dira.project import Project

@@ -132,9 +132,9 @@ def _trainer(case: Case, X: np.ndarray, out: dict, n_fake: int) -> None:
     }
 
 
-def _oracle(case: Case, X: np.ndarray, out: dict, cfg: Config) -> None:
+def _sampler(case: Case, X: np.ndarray, out: dict, cfg: Config) -> None:
     from dira.config import constants_for
-    from dira.oracles import Where, sanitize
+    from dira.samplers import Where, sanitize
 
     ds = case.dataset
     cand = case.units_in(case.cell_ids[:4])  # a few cells: enough to exercise the contract
@@ -149,11 +149,11 @@ def _oracle(case: Case, X: np.ndarray, out: dict, cfg: Config) -> None:
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
-    picks = sanitize(case.oracle.pick(where, cand, n), cand, n)
-    out["timings"]["oracle_s"] = round(time.perf_counter() - t0, 3)
+    picks = sanitize(case.sampler.pick(where, cand, n), cand, n)
+    out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
     if n and not picks:
         raise ValueError("pick() returned no unit")
-    out["oracle"] = {"name": type(case.oracle).__name__, "picked": len(picks), "asked": n}
+    out["sampler"] = {"name": type(case.sampler).__name__, "picked": len(picks), "asked": n}
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:
@@ -178,8 +178,8 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         X = _encoder(case, out)
         step = "trainer"
         _trainer(case, X, out, n_fake)
-        step = "oracle"
-        _oracle(case, X, out, cfg)
+        step = "sampler"
+        _sampler(case, X, out, cfg)
     except Exception as exc:  # the report is the point; every failure is named
         tb = traceback.format_exc(limit=-3)
         out["errors"].append(f"{step}: {type(exc).__name__}: {exc}\n{tb}")

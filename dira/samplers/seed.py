@@ -1,14 +1,14 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Seed oracle: open new cells and spread a batch evenly over them, before any map exists."""
+"""Seed sampler: open new cells and spread a batch evenly over them, before any map exists."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from dira.oracles.uncertainty import shares
 from dira.project import Project
+from dira.samplers.uncertainty import shares
 
 
 def open_cells(project: Project, k: int, rng: np.random.Generator) -> list[int]:

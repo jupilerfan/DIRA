@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Uncertainty oracle: the least confident units (1 - pmax) of every predicted class, spaced."""
+"""Uncertainty sampler: the least confident units (1 - pmax) of every predicted class, spaced."""
 
 from __future__ import annotations
 

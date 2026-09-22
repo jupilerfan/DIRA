@@ -5,7 +5,7 @@
 
 DIRA (Distributed Imagery Reasoning Agents) turns remote sensing imagery into a map by using Vision-language models to create and improve on its own labels. It connects to your coding assistant through the Model Context Protocol (MCP).
 
-DIRA can be used in Copilot CLI, Claude Code, or Codex. It uses `Oracles` to know where to label, it then assigns those locations in parallel to VLMs for labeling, and fits a `Trainer` model on the labels to create a map that is used for generate feedback and prepare the next iteration of labeling. This process does not require ground-truth data and instead relies on the VLM's reasoning capability and feature-label alignment to generate feedback.
+DIRA can be used in Copilot CLI, Claude Code, or Codex. It uses `Samplers` to know where to label, it then assigns those locations in parallel to VLMs for labeling, and fits a `Trainer` model on the labels to create a map that is used for generate feedback and prepare the next iteration of labeling. This process does not require ground-truth data and instead relies on the VLM's reasoning capability and feature-label alignment to generate feedback.
 
 At the end, you get a core set of labels, a map, and a diagnostic report.
 
@@ -29,7 +29,7 @@ For Coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 
 ## Use
 
-![DIRA workflow: the Dataset supplies imagery, the Oracle chooses sites, and the Encoder extracts features. Blue arrows highlight the loop: VLMs label sites, the Trainer learns a map, and the Judge returns targeted goals.](docs/assets/dira-workflow.svg)
+![DIRA workflow: the Dataset supplies imagery, the Sampler chooses sites, and the Encoder extracts features. Blue arrows highlight the loop: VLMs label sites, the Trainer learns a map, and the Judge returns targeted goals.](docs/assets/dira-workflow.svg)
 
 ### From imagery to a map
 
@@ -75,7 +75,7 @@ Each iteration updates these files in `dira/out/<name>/`:
 DIRA stores project state in the project's `dira/` folder:
 
 - `config.toml` stores settings.
-- `case.py` connects the dataset, encoder, trainer, and oracle.
+- `case.py` connects the dataset, encoder, trainer, and sampler.
 - `BRIEF.md` holds the labelers' brief, if you use one.
 - `cache/` holds prepared imagery and cached data.
 - `runs/<name>/` holds labels, agent memory, and every job's transcript.
@@ -100,7 +100,7 @@ the new run its own `name`.
 Edit `dira/case.py` to customize the four components below:
 
 ```python
-from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintyOracle
+from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
 
 
 def build(cfg) -> Case:
@@ -113,7 +113,7 @@ def build(cfg) -> Case:
         datasets=[data],
         encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
         trainer=RandomForestTrainer(),
-        oracle=UncertaintyOracle(),
+        sampler=UncertaintySampler(),
     )
 ```
 
@@ -129,14 +129,14 @@ Each row describes one unit using `d` features.
 The default `PixelStatsEncoder` calculates each band's mean and standard deviation within
 each unit. `DinoV2Encoder` requires the `dinov2` extra. Any encoder that uses PyTorch must run in a separate process through `dira.SubprocessEncoder`.
 
-### Oracle: choose where to label next
+### Sampler: choose where to label next
 
-An `Oracle` provides `pick(where, candidates, n) -> units`. The `where` object contains the
+An `Sampler` provides `pick(where, candidates, n) -> units`. The `where` object contains the
 current map, uncertainty, features, and spacing rule.
 
-The default `UncertaintyOracle` selects the least certain units in each predicted class.
-`DiversityOracle` clusters a sample of the candidates in feature space and selects the unit
-nearest each cluster centre; set `oracle=DiversityOracle()` in `case.py` to use it.
+The default `UncertaintySampler` selects the least certain units in each predicted class.
+`DiversitySampler` clusters a sample of the candidates in feature space and selects the unit
+nearest each cluster centre; set `sampler=DiversitySampler()` in `case.py` to use it.
 
 ### Trainer: learn from the labels
 

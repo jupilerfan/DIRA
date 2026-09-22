@@ -1,15 +1,15 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The Oracle contract: the default picks the least certain units, a custom one fills the
-batch, and an oracle that picks outside the candidates fails loudly."""
+"""The Sampler contract: the default picks the least certain units, a custom one fills the
+batch, and an sampler that picks outside the candidates fails loudly."""
 
 import numpy as np
 import pytest
 
 from dira.next import next as next_step
-from dira.oracles import UncertaintyOracle, Where, sanitize
-from dira.oracles.diversity import DiversityOracle
+from dira.samplers import UncertaintySampler, Where, sanitize
+from dira.samplers.diversity import DiversitySampler
 from tests.fixtures.synthetic_project import fabricate
 
 
@@ -24,8 +24,8 @@ def _where(n=20, k=2, features=None, seed=0):
     )
 
 
-def test_uncertainty_oracle_takes_the_least_certain_per_class():
-    picks = UncertaintyOracle().pick(_where(), np.arange(20), 4)
+def test_uncertainty_sampler_takes_the_least_certain_per_class():
+    picks = UncertaintySampler().pick(_where(), np.arange(20), 4)
     assert sorted(picks) == [16, 17, 18, 19]  # the two most uncertain of each class
 
 
@@ -48,16 +48,16 @@ class Stranger:
         return [-1]
 
 
-def test_a_custom_oracle_fills_the_batch_and_a_broken_one_fails(synthetic_project):
+def test_a_custom_sampler_fills_the_batch_and_a_broken_one_fails(synthetic_project):
     p = synthetic_project
-    p.case.oracle = Ranked()  # the cached case object the loop reads
+    p.case.sampler = Ranked()  # the cached case object the loop reads
     fabricate(p, n_mistakes=0)
     res = next_step(p)
     taken = set(p.labels()["unit"].tolist())
     cand = [u for u in p.case.units_in(p.case.cell_ids).tolist() if u not in taken]
     assert res["uncertain"] == cand[: p.k["batch_size"]]
     p.meta["iteration"] = 0
-    p.case.oracle = Stranger()
+    p.case.sampler = Stranger()
     with pytest.raises(ValueError, match="not a candidate"):
         next_step(p)
 
@@ -69,35 +69,35 @@ def _blobs(n_per=100, seed=0):
     return X, centres, np.repeat(np.arange(3), n_per)
 
 
-def test_diversity_oracle_covers_every_blob():
+def test_diversity_sampler_covers_every_blob():
     X, centres, blob = _blobs()
-    picks = DiversityOracle().pick(_where(len(X), features=X), np.arange(len(X)), 3)
+    picks = DiversitySampler().pick(_where(len(X), features=X), np.arange(len(X)), 3)
     assert len(picks) == 3 and set(blob[picks]) == {0, 1, 2}
     assert (np.linalg.norm(X[picks] - centres[blob[picks]], axis=1) < 1.5).all()
 
 
-def test_diversity_oracle_handles_nan_rows_and_tiny_pools():
+def test_diversity_sampler_handles_nan_rows_and_tiny_pools():
     X, _, _ = _blobs(n_per=10)
     X[::2] = np.nan  # valid units may still lack imagery
-    picks = DiversityOracle().pick(_where(len(X), features=X), np.arange(len(X)), 6)
+    picks = DiversitySampler().pick(_where(len(X), features=X), np.arange(len(X)), 6)
     assert len(picks) == 6 and len(set(picks)) == 6 and not (np.asarray(picks) % 2 == 0).any()
-    assert sorted(DiversityOracle().pick(_where(len(X), features=X), np.array([1, 3, 5]), 3)) == [
+    assert sorted(DiversitySampler().pick(_where(len(X), features=X), np.array([1, 3, 5]), 3)) == [
         1,
         3,
         5,
     ]
 
 
-def test_diversity_oracle_is_deterministic():
+def test_diversity_sampler_is_deterministic():
     X, _, _ = _blobs()
-    a = DiversityOracle().pick(_where(len(X), features=X, seed=7), np.arange(len(X)), 5)
-    b = DiversityOracle().pick(_where(len(X), features=X, seed=7), np.arange(len(X)), 5)
+    a = DiversitySampler().pick(_where(len(X), features=X, seed=7), np.arange(len(X)), 5)
+    b = DiversitySampler().pick(_where(len(X), features=X, seed=7), np.arange(len(X)), 5)
     assert a == b and len(a) == 5
 
 
-def test_diversity_oracle_fills_a_spaced_batch(synthetic_project):
+def test_diversity_sampler_fills_a_spaced_batch(synthetic_project):
     p = synthetic_project
-    p.case.oracle = DiversityOracle()
+    p.case.sampler = DiversitySampler()
     fabricate(p, n_mistakes=0)
     picks = next_step(p)["uncertain"]
     taken = set(p.labels()["unit"].tolist())

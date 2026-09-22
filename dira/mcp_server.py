@@ -23,11 +23,11 @@ from dira.agents import runners
 INSTRUCTIONS = """\
 DIRA turns one GeoTIFF into a class map without a starting set of labels. Agents label
 locations through your coding CLI. A random forest learns from those labels, a judge reviews
-the map, and an oracle selects more locations to label.
+the map, and an sampler selects more locations to label.
 
 Project state is stored in ./dira: config.toml, case.py, BRIEF.md, cache/, runs/<name>/, and
 out/<name>/. The server provides six tools. The dira://contracts resource explains the Dataset,
-Encoder, Trainer, and Oracle interfaces, with a case.py example and the brief format.
+Encoder, Trainer, and Sampler interfaces, with a case.py example and the brief format.
 
 Follow these steps in order:
 
@@ -63,7 +63,7 @@ Follow these steps in order:
    (overviews) in dira/cache. With brief=research, write dira/BRIEF.md before continuing. Use
    the format in dira://contracts.
 4. Call check(). Fix dira/case.py until ok is true, and report the timings. Put custom datasets,
-   encoders, trainers, and oracles in case.py. Built-in components are in `dira`; their
+   encoders, trainers, and samplers in case.py. Built-in components are in `dira`; their
    interface requirements are in dira://contracts. Call check() again after every edit.
 5. Call run(). It starts a detached process and returns immediately. Never label, train, or
    judge the map yourself.
@@ -94,7 +94,7 @@ Install any packages your case imports in the environment that runs `dira serve`
 unit server and the detached run use that same Python interpreter.
 
 ```python
-from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintyOracle
+from dira import Case, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
 
 
 def build(cfg) -> Case:
@@ -105,7 +105,7 @@ def build(cfg) -> Case:
                          cache_dir=cfg.cache_dir)
     return Case(name=cfg.name, classes=list(p["classes"]), colors=list(p.get("colors", [])),
                 datasets=[data], encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
-                trainer=RandomForestTrainer(), oracle=UncertaintyOracle())
+                trainer=RandomForestTrainer(), sampler=UncertaintySampler())
 ```
 
 ## Dataset (`dira.Dataset`, abstract)
@@ -193,7 +193,7 @@ labeler's confidence.
 The default is `dira.RandomForestTrainer()`. You can also wrap a scikit-learn classifier that
 accepts `sample_weight`.
 
-## Oracle
+## Sampler
 
 Provide `pick(where, candidates, n) -> list[int]`. Return up to `n` different unit IDs from
 `candidates`, which contains valid, unlabeled units that are not already queued.
@@ -202,12 +202,12 @@ The `where` argument is a `dira.Where` object with these fields: `map_class` (-1
 `uncertainty` (1 minus the highest class probability), `features`, `unit_xy`, `min_sep_m`,
 and `rng` (a random number generator seeded for each iteration).
 
-`dira.UncertaintyOracle` (the default) takes the least certain units of each predicted class;
-`dira.DiversityOracle` takes the unit nearest each cluster centre of the candidates' features.
+`dira.UncertaintySampler` (the default) takes the least certain units of each predicted class;
+`dira.DiversitySampler` takes the unit nearest each cluster centre of the candidates' features.
 
 The loop keeps only distinct units from the candidate list, up to `n`. Judge goals and reviews
 of possible labeling mistakes also contribute to each batch. Those mechanisms are fixed and
-cannot be replaced by a custom oracle; the `[ablation]` section of dira/config.toml, described
+cannot be replaced by a custom sampler; the `[ablation]` section of dira/config.toml, described
 in the README, can turn them off for controlled experiments.
 
 ## Brief (dira/BRIEF.md)

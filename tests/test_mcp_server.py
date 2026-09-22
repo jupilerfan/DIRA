@@ -81,7 +81,7 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
 
     out = asyncio.run(go())
     assert out["tools"] == TOOLS and out["prompts"] == ["map"]
-    assert out["resources"] == ["dira://contracts"] and "## Oracle" in out["contracts"]
+    assert out["resources"] == ["dira://contracts"] and "## Sampler" in out["contracts"]
     assert out["inspect"]["width"] == 256 and out["inspect"]["suggest"]["unit_px"] == 1
     assert out["inspect"]["missing"] == ["image", "classes", "brief"]
     assert out["setup_1px"]["lattice"]["unit_m"] == 2.5  # one pixel per unit, saved to config

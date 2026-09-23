@@ -43,6 +43,15 @@ class Pipeline:
     trainer: Trainer
     colors: list[str] = field(default_factory=list)
     sampler: Sampler = field(default_factory=UncertaintySampler)  # picks the batch fill
+    # answers a labeler may give instead of a class, stored as that class: {"other": ["water"]}
+    subclasses: dict[str, list[str]] = field(default_factory=dict)
+
+    def codes(self) -> dict[str, int]:
+        """Lower-cased class and subclass names to the class code an answer is stored as."""
+        out = {c.lower(): i for i, c in enumerate(self.classes)}
+        for parent, subs in self.subclasses.items():
+            out.update({s.lower(): self.classes.index(parent) for s in subs})
+        return out
 
     @property
     def dataset(self) -> Dataset:

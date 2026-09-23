@@ -31,8 +31,8 @@ if TYPE_CHECKING:
 # every tool a labeler's unit server may serve (`agents.unit_server`); a run's `[ablation]`
 # section can keep some back (`Project.labeler_tools`); the judge sees its panels only
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS)
-LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job"]
-LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object"]
+LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
+LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
 # constants that runs created before them lack
 LEGACY = {

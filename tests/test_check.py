@@ -90,3 +90,14 @@ def test_an_old_case_py_is_named_not_overwritten(project_dir):
         pipelinefile.write_template(cfg)
     assert not cfg.pipeline_path.exists()
     assert pipelinefile.write_template(cfg, force=True) and cfg.pipeline_path.exists()
+
+
+def test_subclasses_must_hang_off_a_class(tmp_path, world):
+    from tests.conftest import make_project_dir
+
+    cfg = make_project_dir(tmp_path / "a", world, subclasses={"meadow": ["hay"]})
+    out = check.check(cfg)
+    assert not out["ok"] and "subclasses of 'meadow': not a class" in out["errors"][0]
+    cfg = make_project_dir(tmp_path / "b", world, subclasses={"field": ["hay", "water"]})
+    out = check.check(cfg)
+    assert not out["ok"] and "subclass 'water' is already a class" in out["errors"][0]

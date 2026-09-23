@@ -40,6 +40,7 @@ def build(cfg) -> Pipeline:
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
+        subclasses=dict(p.get("subclasses", {{}})),  # answers stored as a class: {{other = [..]}}
         datasets=[data],
         encoder={encoder},
         trainer=RandomForestTrainer(),

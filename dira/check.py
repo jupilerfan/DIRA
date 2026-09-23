@@ -173,6 +173,18 @@ def _sampler(pipeline: Pipeline, X: np.ndarray, out: dict, cfg: Config) -> None:
     out["sampler"] = {"name": type(pipeline.sampler).__name__, "picked": len(picks), "asked": n}
 
 
+def _subclasses(pipeline) -> None:
+    names = [s for subs in pipeline.subclasses.values() for s in subs]
+    for parent in pipeline.subclasses:
+        if parent not in pipeline.classes:
+            raise ValueError(f"subclasses of {parent!r}: not a class")
+    for s in names:
+        if s in pipeline.classes:
+            raise ValueError(f"subclass {s!r} is already a class")
+    if len(set(names)) < len(names):
+        raise ValueError("a subclass is listed twice")
+
+
 def check(cfg: Config, n_fake: int = 40) -> dict:
     out: dict = {"ok": False, "errors": [], "warnings": [], "timings": {}}
     step = "pipeline"
@@ -182,9 +194,11 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             raise ValueError("a map needs at least two classes")
         if pipeline.colors and len(pipeline.colors) < len(pipeline.classes):
             out["warnings"].append("fewer colors than classes: the default palette fills in")
+        _subclasses(pipeline)
         out["pipeline"] = {
             "name": pipeline.name,
             "classes": pipeline.classes,
+            "subclasses": pipeline.subclasses,
             "encoder": type(pipeline.encoder).__name__,
             "trainer": type(pipeline.trainer).__name__,
             "path": str(cfg.pipeline_path),

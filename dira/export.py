@@ -98,6 +98,7 @@ def write_labels(project: Project, out: Path) -> Path:
         lon, lat = warp(crs, "EPSG:4326", xy[units, 0].tolist(), xy[units, 1].tolist())
         for (i, r), x, y in zip(df.iterrows(), lon, lat):
             code = int(r["label"])
+            answer = r.get("answer")
             feats.append(
                 {
                     "type": "Feature",
@@ -106,6 +107,7 @@ def write_labels(project: Project, out: Path) -> Path:
                         "unit": int(r["unit"]),
                         "class": pipeline.classes[code] if code >= 0 else "unknown",
                         "code": code,
+                        "answer": answer if isinstance(answer, str) else None,
                         "confidence": r.get("confidence"),
                         "reason": r.get("reason"),
                         "iteration": int(r["iteration"]),

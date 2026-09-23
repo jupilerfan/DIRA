@@ -42,3 +42,33 @@ def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_proje
 
     again = label.label(Project(p.root))
     assert again["n"] == 0 and len(p.labels()) == 1 and p.spent_usd() == 0.25
+
+
+def test_subclass_answers_are_stored_as_their_class(tmp_path, world):
+    from dira import export, loop
+    from dira.agents import prompts
+    from tests.conftest import make_project_dir
+
+    cfg = make_project_dir(tmp_path / "dira", world, subclasses={"field": ["pasture", "hay"]})
+    loop.create(cfg.run_root, cfg)
+    p = Project(cfg.run_root)
+    pipe = p.pipeline
+    assert pipe.codes()["hay"] == pipe.classes.index("field")
+    line = "Classes: water, forest, built; for anything else answer one of: pasture, hay, or"
+    assert line in prompts.labeler(pipe, "brief")
+    assert line in prompts.labeler_patch(pipe, "brief", "one image", {"unit": 0})
+    mem = Memory(p.root)
+    tid = mem.add("seed", "", "system", 0, unit=0)
+    mem.pick([tid], "j0_00")
+    job = p.it_dir() / "runs" / "label" / "j0_00"
+    job.mkdir(parents=True)
+    res = Result(True, {"label": "Pasture", "confidence": "high", "reason": "grazed"}, 0.1)
+    (job / "result.json").write_text(json.dumps(asdict(res)))
+    out = label.label(p)
+    labels = p.labels()
+    assert out["labeled"] == 1 and out["by_class"] == {"field": 1}
+    assert labels["label"].tolist() == [pipe.classes.index("field")]
+    assert labels["answer"].tolist() == ["Pasture"]
+    feature = json.loads(export.write_labels(p, tmp_path / "labels.geojson").read_text())
+    props = feature["features"][0]["properties"]
+    assert props["class"] == "field" and props["answer"] == "Pasture"

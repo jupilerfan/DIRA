@@ -101,6 +101,16 @@ NOTE_RULE = (
 )
 
 
+def class_line(pipeline: Pipeline) -> str:
+    """The answers a labeler may give: the classes, with any class that has subclasses replaced
+    by them (a subclass is stored as its class)."""
+    subs = [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
+    if not subs:
+        return f"Classes: {', '.join(pipeline.classes)}, or unknown."
+    main = ", ".join(c for c in pipeline.classes if c not in pipeline.subclasses)
+    return f"Classes: {main}; for anything else answer one of: {', '.join(subs)}, or unknown."
+
+
 def labeler(
     pipeline: Pipeline,
     briefing: str,
@@ -112,7 +122,6 @@ def labeler(
 ) -> str:
     """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
     turned off (mistake reviews, judge explore tasks, notes, task history)."""
-    classes = ", ".join(pipeline.classes)
     target = " (a judge score of 10 out of 10)" if judge else ""
     rules = CLAIM_RULE
     if history:
@@ -128,7 +137,7 @@ def labeler(
     return (
         f"Correctly label one location so that we build an excellent map of "
         f"{pipeline.name}{target}.\n\n"
-        f"Classes: {classes}, or unknown.\n\n"
+        f"{class_line(pipeline)}\n\n"
         f"{briefing}\n\n"
         "# Task\n" + rules
     )
@@ -136,14 +145,13 @@ def labeler(
 
 def labeler_patch(pipeline: Pipeline, brief: str, caption: str, site: dict) -> str:
     """The prompt of a labeler without tools: the brief, the site and its one attached image."""
-    classes = ", ".join(pipeline.classes)
     where = f"unit {site.get('unit')}"
     if site.get("lat") is not None and site.get("lon") is not None:
         where += f" at {site['lat']:.5f}, {site['lon']:.5f} (latitude, longitude)"
     return (
         f"Correctly label one location so that we build an excellent map of "
         f"{pipeline.name}.\n\n"
-        f"Classes: {classes}, or unknown.\n\n"
+        f"{class_line(pipeline)}\n\n"
         f"# Brief\n{brief.strip()}\n\n"
         f"# Location\n{where}.\n"
         f"Attached is one image: {caption}\n\n"

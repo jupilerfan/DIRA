@@ -170,6 +170,11 @@ finished run's first batch: the donor must map the same image with the same seed
 iteration-0 labels are imported as done seed tasks, so this run trains on them instead of labeling
 its own first sites. Only the labels move; notes and later drops stay with the donor.
 
+`[project.subclasses]` lets labelers answer a finer name that is stored as one of the classes,
+for a catch-all class whose members look nothing alike: `other = ["water", "roads", "trees"]`
+puts those names in the prompt instead of `other`, the label is stored as `other`, and
+`labels.geojson` keeps the answer.
+
 The `[ablation]` section exists for controlled experiments. Every key defaults to DIRA as
 shipped; a run freezes the section it was created with.
 

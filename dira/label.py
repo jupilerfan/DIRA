@@ -71,7 +71,8 @@ def import_seed(project: Project, donor: Path) -> dict:
         tid = ids[int(r.unit)]
         mem.pick([tid], job)
         name = classes[int(r.label)] if int(r.label) >= 0 else "unknown"
-        mem.done(tid, job, f"label: {name} ({r.confidence}). {r.reason}")
+        answer = r.answer if isinstance(r.answer, str) else name
+        mem.done(tid, job, f"label: {answer} ({r.confidence}). {r.reason}")
         jobs.append(job)
     out = rows.assign(iteration=0, dropped=False, job=jobs)
     project.write_labels(out[LABEL_COLUMNS].reset_index(drop=True))
@@ -157,7 +158,7 @@ def label(project: Project) -> dict:
     seeded = seed(project) if not mem.tasks() else None
     results = run_wave(project, mem, it / "runs" / "label")
     claims = mem.claims()
-    names = {c.lower(): i for i, c in enumerate(pipeline.classes)}
+    codes = pipeline.codes()
     rows, usd = [], 0.0
     n = dict.fromkeys(("failed", "unclaimed", "unlocated", "unreviewed"), 0)
     for job, res in results.items():
@@ -189,11 +190,12 @@ def label(project: Project) -> dict:
                 mem.done(rec.id, job, "no site proposed for this task")
             continue
         data = res.data or {}
-        code = names.get(str(data.get("label", "")).strip().lower(), -1)
+        answer = str(data.get("label", "")).strip()
         rows.append(
             {
                 "unit": int(rec.unit),
-                "label": code,
+                "label": codes.get(answer.lower(), -1),
+                "answer": answer,
                 "confidence": data.get("confidence"),
                 "reason": data.get("reason", res.note),
                 "iteration": t,

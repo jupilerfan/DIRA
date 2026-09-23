@@ -93,7 +93,8 @@ STAGES += (("judge", 21, 30), ("next", 30, 30.5))
 
 def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
     """Iteration 0's run files that `fabricate` leaves out: head timings, one labeler job with
-    its tool log, the judge job, and a memory with a labeled seed, a note, a verdict, a goal."""
+    its tool log, the judge job, and a memory with a labeled seed, a note, a verdict, an explore
+    task."""
     with (p.root / "timing.jsonl").open("a") as f:
         for name, a, b in STAGES:
             f.write(json.dumps({"name": name, "iteration": 0, "t0": t0 + a, "t1": t0 + b}) + "\n")
@@ -117,4 +118,4 @@ def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
     m.done(tid, "j0_00", "label: forest (high). green")
     m.add("note", "1/1", "j0_00", 0, "green is forest")
     m.add("judge", "", "judge", 0, "score 5/10. improve: x", meta={"score": 5})
-    m.add("goal", "2", "judge", 1, "find water", meta={"view": "2"})
+    m.add("explore", "2", "judge", 1, "find water", meta={"view": "2"})

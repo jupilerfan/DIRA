@@ -40,10 +40,10 @@ JUDGE_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "goal": {"type": "string"},
+                    "task": {"type": "string"},
                     "path": {"type": "string"},
                 },
-                "required": ["goal", "path"],
+                "required": ["task", "path"],
                 "additionalProperties": False,
             },
         },
@@ -69,7 +69,8 @@ MISTAKE_RULE = (
     "model's class: label that one. After drop, label the location yourself.\n"
 )
 EXPLORE_RULE = (
-    "A `goal` task names no location: if you claim it, explore the area and pick one yourself.\n"
+    "An `explore` task names no location: if you claim it, explore the area and pick one "
+    "yourself.\n"
     "`read` with a `path` shows a view: imagery beside the current map, cut into quadrants 1 "
     'top-left, 2 top-right, 3 bottom-left, 4 bottom-right; zoom by path ("2", then "2/4"), '
     "starting at the judge's view if any.\n"
@@ -110,9 +111,9 @@ def labeler(
     history: bool = True,
 ) -> str:
     """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
-    turned off (mistake reviews, judge goals, notes, task history)."""
+    turned off (mistake reviews, judge explore tasks, notes, task history)."""
     classes = ", ".join(pipeline.classes)
-    goal = " (a judge score of 10 out of 10)" if judge else ""
+    target = " (a judge score of 10 out of 10)" if judge else ""
     rules = CLAIM_RULE
     if history:
         rules += REOPEN_RULE
@@ -125,8 +126,8 @@ def labeler(
     if notes:
         rules += NOTE_RULE
     return (
-        f"Your goal is to correctly label one location so that we build an excellent map of "
-        f"{pipeline.name}{goal}.\n\n"
+        f"Correctly label one location so that we build an excellent map of "
+        f"{pipeline.name}{target}.\n\n"
         f"Classes: {classes}, or unknown.\n\n"
         f"{briefing}\n\n"
         "# Task\n" + rules
@@ -140,7 +141,7 @@ def labeler_patch(pipeline: Pipeline, brief: str, caption: str, site: dict) -> s
     if site.get("lat") is not None and site.get("lon") is not None:
         where += f" at {site['lat']:.5f}, {site['lon']:.5f} (latitude, longitude)"
     return (
-        f"Your goal is to correctly label one location so that we build an excellent map of "
+        f"Correctly label one location so that we build an excellent map of "
         f"{pipeline.name}.\n\n"
         f"Classes: {classes}, or unknown.\n\n"
         f"# Brief\n{brief.strip()}\n\n"
@@ -182,9 +183,9 @@ def judge(pipeline: Pipeline, paths: list[str], units: list[int]) -> str:
         "what a labeler should look for; labelers working in that view read it. "
         "`improve`: what it would take to reach 10, which classes are confused where, and what "
         "labels would fix it. "
-        "`tasks`, up to three: what a labeler should go and label to raise the score, each with "
-        "the `path` of the view where it lives (a view's path, or a quadrant of it such as "
-        '"2/4/3", or "" for anywhere). Name the class and what to look for, not a location. '
-        "Explorers claim these goals and read that view. Every labeler reads this before "
+        "`tasks`, up to three: in `task`, what a labeler should go and label to raise the score, "
+        "each with the `path` of the view where it lives (a view's path, or a quadrant of it such "
+        'as "2/4/3", or "" for anywhere). Name the class and what to look for, not a location. '
+        "Explorers claim these tasks and read that view. Every labeler reads this before "
         "choosing a site."
     )

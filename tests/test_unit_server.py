@@ -183,11 +183,12 @@ def test_review_moves_a_defender_to_a_lookalike_and_leaves_a_dropper_in_place(
     assert _tools(ra) == [review, "claim_task", review, review, review, "read"]
 
 
-def test_explorer_reads_views_and_pins_a_goal_over_stdio(synthetic_project, tmp_path):
+def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_project, tmp_path):
     p = synthetic_project
     m = Memory(p.root)
     g1, g2 = (
-        m.add("goal", "", "judge", 0, x, meta={"view": None}) for x in ("find water", "find roofs")
+        m.add("explore", "", "judge", 0, x, meta={"view": None})
+        for x in ("find water", "find roofs")
     )
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
@@ -216,18 +217,19 @@ def test_explorer_reads_views_and_pins_a_goal_over_stdio(synthetic_project, tmp_
         return out
 
     a = _call(env_a, fa)
-    assert a["locked"].is_error and "claim a goal task" in _text(a["locked"])
+    assert a["locked"].is_error and "claim an `explore` task" in _text(a["locked"])
     view = a["view"]
     assert not view.is_error and [c.type for c in view.content] == ["text", "image"]
     assert _text(view).startswith("zoom 0 of 3") and "`claim_task` with x and y" in _text(view)
     assert a["half"].is_error and "both x and y" in _text(a["half"])
     assert not a["note"].is_error and _text(a["note"]) == 'noted at "2/2/2"'
     memo = _text(a["memo"])
-    assert f"# You hold {g1} (goal); no location yet\ngoal: find water" in memo
+    assert f"# You hold {g1} (explore); no location yet\ntask: find water" in memo
     assert "`read` with a `path` shows a view" in memo
     assert "2/2/2 · j0_00 · iteration 0 · bright bare patch" in memo
     scoped = _text(a["scoped"])
-    assert scoped.startswith('# 4 records at "2/2", above and inside')  # brief, 2 goals, note
+    # brief, two explore tasks, note
+    assert scoped.startswith('# 4 records at "2/2", above and inside')
     assert scoped.rstrip().endswith("2/2/2 · j0_00 · iteration 0 · bright bare patch")
     assert "zoom 3 of 3" in _text(a["leaf"])
     pin = _text(a["pin"])

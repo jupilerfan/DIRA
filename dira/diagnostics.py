@@ -93,7 +93,7 @@ def record(mem: Memory, rec: Record) -> dict:
         "creator": rec.creator,
         "text": rec.text,
         "score": rec.meta.get("score"),  # the judge's verdict carries its score
-        "fields": [f for f in mem.fields(rec) if f[0] != "goal"],
+        "fields": [f for f in mem.fields(rec) if f[0] != "task"],
     }
 
 

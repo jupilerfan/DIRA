@@ -29,7 +29,7 @@ For Coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 
 ## Use
 
-![DIRA workflow: the Dataset supplies imagery, the Sampler chooses sites, and the Encoder extracts features. Blue arrows highlight the loop: VLMs label sites, the Trainer learns a map, and the Judge returns targeted goals.](docs/assets/dira-workflow.svg)
+![DIRA workflow: a Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery to the VLM labelers and, through the Encoder, features to the Trainer. Blue arrows show the loop: labelers work the Tasks in parallel, the Trainer learns a Map of classes and uncertainty, the Judge reviews the map and names what to find, the Sampler picks the least certain sites, and both post the next tasks.](docs/assets/dira-workflow.svg)
 
 ### From imagery to a map
 
@@ -40,12 +40,12 @@ the predicted land-cover map improves on the right. No starting labels are suppl
 
 ### Judge-guided navigation
 
-The judge turns map errors into short goals. Three parallel labelers zoom into the imagery
+The judge turns map errors into short tasks. Three parallel labelers zoom into the imagery
 and label useful sites. This separate NAIP run replays their recorded navigation and labels.
 
-![Three parallel labelers follow the judge's goals, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
+![Three parallel labelers follow the judge's tasks, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
 
-*Imagery: USDA NAIP. Goals are shortened for readability.
+*Imagery: USDA NAIP. Tasks are shortened for readability.
 [Animation sources and rebuild instructions](docs/animations/README.md).*
 
 ### Map your own image

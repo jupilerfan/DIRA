@@ -4,7 +4,7 @@
 """Views of the region and the tools that need imagery, the map or the features.
 
 `Explorer` is one job's spatial context. Its `view` renders any quadtree view (imagery beside
-the current map with the labels inside it) for the holder of a `goal` task; `read` serves it as
+the current map with the labels inside it) for the holder of an `explore` task; `read` serves it as
 its `path` mode. Its `locate` turns a spot in the latest view, as `x` and `y` percent, into that
 job's location; `claim_task` calls it. Its `review_mistake` tool records the verdict on a
 `mistake` task: `defend` moves the job to the nearest unlabeled lookalike the map gives the
@@ -167,9 +167,9 @@ def view_image(
 
 class Explorer:
     """One job's spatial context: the map it works against (read once, since train runs after
-    the iteration), the region views a `goal` holder reads through `read(path=...)`, the pin
+    the iteration), the region views an `explore` holder reads through `read(path=...)`, the pin
     (`claim_task` with `x` and `y`) that turns a spot in the latest view into the job's location,
-    the map beside a goal holder's `read` images, and the `review_mistake` tool."""
+    the map beside an explore holder's `read` images, and the `review_mistake` tool."""
 
     def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
         self.project, self.pipeline, self.mem, self.job = project, pipeline, mem, job
@@ -178,7 +178,7 @@ class Explorer:
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
         self._map: tuple | None = None
-        self._is_goal: bool | None = None  # settled by the first bound read: one task per job
+        self._is_explore: bool | None = None  # settled by the first bound read: one task per job
 
     def doc(self, *, zoom: bool = True, bands: bool = True, timeseries: bool = True) -> str:
         """What `read` says about its `path` mode; the flags are the run's `[ablation]`
@@ -200,7 +200,7 @@ class Explorer:
         notes = ", and the notes filed at this path or above" if self.mem.notes_on else ""
         lines = [
             f"path: a view of the mapped region ({km:.1f} km across) instead of your location, "
-            "for the holder of a goal task: imagery on the left, the current map on the right "
+            "for the holder of an explore task: imagery on the left, the current map on the right "
             f"with its legend, both cut into four quadrants, {QUADRANTS}, numbered on the image. "
             f'Quadrant digits from the whole region joined by "/": "" (whole), "2", "2/4/1"; at '
             f"most {self.n} digits, zoom {self.n} is a leaf about {leaf_m:.0f} m wide. {apply}"
@@ -221,20 +221,20 @@ class Explorer:
             self._map = latest_map(self.project)
         return self._map
 
-    def goal(self, st: dict[str, Record] | None = None) -> Record:
+    def held(self, st: dict[str, Record] | None = None) -> Record:
         rec = self.mem.held(self.job, st)
-        if rec is None or rec.kind != "goal":
-            raise ToolError("claim a goal task (kind goal) first; views are for its holder")
+        if rec is None or rec.kind != "explore":
+            raise ToolError("claim an `explore` task first; views are for its holder")
         return rec
 
     def beside(self, unit: int, width_m: float):
-        """The map window a goal holder's `read` image shows next to the imagery, else None."""
-        if self._is_goal is None:
+        """The map window an explore holder's `read` image shows next to the imagery, else None."""
+        if self._is_explore is None:
             rec = self.mem.held(self.job)
             if rec is None:
                 return None
-            self._is_goal = rec.kind == "goal"
-        map_class, _ = self.current_map() if self._is_goal else (None, None)
+            self._is_explore = rec.kind == "explore"
+        map_class, _ = self.current_map() if self._is_explore else (None, None)
         if map_class is None:
             return None
         cls = map_window(self.ds, map_class, unit, width_m, read.OUT_PX)
@@ -250,7 +250,7 @@ class Explorer:
     ) -> list:
         ds = self.ds
         st = self.mem.state()
-        self.goal(st)
+        self.held(st)
         q = path_of(path, self.n)
         if self.views >= SEARCH_VIEWS:
             raise ToolError(
@@ -284,11 +284,13 @@ class Explorer:
         return [cap, Image(data=chips.png(img), format="png")]
 
     def locate(self, rec: Record, x: float | None, y: float | None) -> Record:
-        """Pin the held goal `rec` at `x`, `y` percent of the latest view (the whole region before
-        any view was read); the located record, `read` still to be bound by the caller."""
+        """Pin the held explore task `rec` at `x`, `y` percent of the latest view (the whole region
+        before any view was read); the located record, `read` still to be bound by the caller."""
         ds = self.ds
-        if rec.kind != "goal":
-            raise ToolError(f"{rec.id} is a {rec.kind} task at unit {rec.unit}; x and y pin a goal")
+        if rec.kind != "explore":
+            raise ToolError(
+                f"{rec.id} is a {rec.kind} task at unit {rec.unit}; x and y pin an explore task"
+            )
         if rec.unit is not None:
             raise ToolError(f"{rec.id} already sits at unit {rec.unit}; label it with `read`")
         if x is None or y is None or not (0 <= x <= 100 and 0 <= y <= 100):

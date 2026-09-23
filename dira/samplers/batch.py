@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """The next batch's fill: the sampler's picks among the valid unlabeled units, after the slots
-the judge's goals and the mistake tasks already hold.
+the judge's explore tasks and the mistake tasks already hold.
 
 `min_sep_m` keeps every two picks of a batch at least that far apart (200 m by default: the
 replay of eight runs on 2026-09-14 showed it lifts the classes a batch covers with little loss

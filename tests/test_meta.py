@@ -34,8 +34,8 @@ def test_describe_fields_before_and_after_a_map(synthetic_project):
     again = meta.post_tasks(p, m, units[:1], "uncertain")
     assert again == ids[:1] and m.state()[ids[0]].kind == "uncertain"  # the same unit reopens
     assert [h["kind"] for h in m.state()[ids[0]].history] == ["mistake", "uncertain"]
-    gids = meta.post_goals(p, m, [{"goal": "find water", "path": "2/4"}, {"goal": "  "}])
+    gids = meta.post_explore(p, m, [{"task": "find water", "path": "2/4"}, {"task": "  "}])
     (g,) = (m.state()[i] for i in gids)
-    assert g.kind == "goal" and g.creator == "judge" and g.path == "2/4" and g.unit is None
+    assert g.kind == "explore" and g.creator == "judge" and g.path == "2/4" and g.unit is None
     assert g.text == "find water" and g.iteration == 1 and g.meta == {"view": "2/4"}
-    assert m.line(g) == f"{g.id} · goal · path: 2/4 · view: 2/4 · goal: find water"
+    assert m.line(g) == f"{g.id} · explore · path: 2/4 · view: 2/4 · task: find water"

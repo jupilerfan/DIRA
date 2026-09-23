@@ -27,7 +27,7 @@ JUDGE_SCHEMA = {
     "required": ["score", "improve"],
 }
 LABEL_PROMPT = (
-    "Your goal is to correctly label one location so that we build an excellent map of demo.\n\n"
+    "Correctly label one location so that we build an excellent map of demo.\n\n"
     "Classes: water, forest, field, built, or unknown.\n\n"
     "# Brief\nA stub.\n# Open tasks (1); claim with `claim_task`\n"
     "M0001 · seed · unit: 5 · cell: 0 · path: 1/1\n\n# Task\nClaim one task with `claim_task`."
@@ -123,7 +123,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         assert 'mcp_servers.unit.default_tools_approval_mode="auto"' in confs
         assert "mcp_servers.unit.required=true" in confs
         assert f'mcp_servers.unit.command="{sys.executable}"' in confs
-        assert argv[1].startswith("Your goal is to correctly label")  # prompt first, before -i
+        assert argv[1].startswith("Correctly label one location")  # prompt first, before -i
         assert res.tokens == {
             "input": 1000,
             "output": 500,

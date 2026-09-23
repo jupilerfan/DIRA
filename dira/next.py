@@ -5,9 +5,9 @@
 
 When the loop continues, out-of-fold disagreements become `mistake` tasks for the next iteration's
 labelers (the model's most confident ones first, up to `similarity_uncertainty_split` of the
-batch; none when `[ablation] mistakes` is off), the judge's goals already hold their slots, and
-the pipeline's sampler fills the batch (the most uncertain unlabeled units of every predicted class
-by default). `next.json` records it all and the iteration advances."""
+batch; none when `[ablation] mistakes` is off), the judge's explore tasks already hold their
+slots, and the pipeline's sampler fills the batch (the most uncertain unlabeled units of every
+predicted class by default). `next.json` records it all and the iteration advances."""
 
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ def next(project: Project) -> dict:  # noqa: A001
         cap = 0
     st = mem.state()
     queued = mem.live_units(st)
-    n_goals = sum(
-        x.kind == "goal" and x.iteration == t + 1 for x in mem.tasks("open", "claimed", st=st)
+    n_explore = sum(
+        x.kind == "explore" and x.iteration == t + 1 for x in mem.tasks("open", "claimed", st=st)
     )
     labels = project.labels()
     mist = mistakes(pd.read_parquet(it / "oof.parquet"))
@@ -60,7 +60,7 @@ def next(project: Project) -> dict:  # noqa: A001
         )
     mistake_units = [int(u) for u in mist["unit"]]
     mistake_ids = meta.post_tasks(project, mem, mistake_units, "mistake", extra)
-    nb = next_batch(project, labels, queued | set(mistake_units), n_goals + len(mistake_ids))
+    nb = next_batch(project, labels, queued | set(mistake_units), n_explore + len(mistake_ids))
     kind = str(getattr(pipeline.sampler, "kind", "uncertain"))  # what the fill's task records say
     tasks = {
         "mistake": mistake_ids,
@@ -71,7 +71,7 @@ def next(project: Project) -> dict:  # noqa: A001
         "n_mistakes": len(mistake_ids),
         "new_cells": nb.new_cells,
         "uncertain": nb.uncertain,
-        "goals": n_goals,  # judge goal tasks already open for the next iteration
+        "n_explore": n_explore,  # the judge's explore tasks already open for the next iteration
         "min_sep_m": nb.min_sep_m,
         "uncertain_by_class": {
             pipeline.classes[c]: int(n) for c, n in zip(*np.unique(picked, return_counts=True))

@@ -184,7 +184,7 @@ const KIND = {
   similar:   {act: 'Similar',   c: C.wrong,  g: '≈'},
   note:      {act: 'Note',      c: C.note,   g: '✎'},
   judge:     {act: 'Finding',   c: C.judge,  g: '★'},
-  goal:      {act: 'Goal',      c: C.judge,  g: '◎'},
+  explore:   {act: 'Explore',   c: C.judge,  g: '◎'},
   brief:     {act: 'Brief',     c: C.doc,    g: '☰'},
 };
 const SEEN = new Set();
@@ -194,7 +194,7 @@ const TASKS = new Set(D.task_kinds);
 const COLOR = Object.fromEntries(KINDS.map(k => [k, KIND[k].c]));
 const RGB = Object.fromEntries(KINDS.map(k => [k, [1, 3, 5].map(i => parseInt(COLOR[k].slice(i, i + 2), 16))]));
 const rgba = (k, a) => `rgba(${RGB[k][0]},${RGB[k][1]},${RGB[k][2]},${a})`;
-const BASE_R = {seed: 9.5, uncertain: 9.5, random: 9.5, goal: 11, mistake: 10, similar: 9.5};
+const BASE_R = {seed: 9.5, uncertain: 9.5, random: 9.5, explore: 11, mistake: 10, similar: 9.5};
 const STICKER = 26;  // px at the fitted zoom
 const REC = Object.fromEntries(D.records.map(r => [r.id, r]));
 const EV_OF = {};

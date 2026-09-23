@@ -7,7 +7,7 @@ The live judge draws `n_panels` fresh views of the spatial quadtree per iteratio
 distinct zooms in distinct cells, imagery beside map, the quadrant grid on both) and writes
 judge.json (what the stop rule reads). Its findings go to the spatial memory: one `judge` record
 per view at that view's path, one at the whole region with the score and what would reach 10,
-and the `goal` tasks it posts: location-free asks, each pointing at a view, for explorers to
+and the `explore` tasks it posts: location-free, each pointing at a view, for explorers to
 claim. The sheet keeps its native size.
 """
 
@@ -114,7 +114,7 @@ def due(project: Project, t: int | None = None) -> bool:
 
 
 def judge(project: Project, t: int | None = None) -> dict:
-    """Score iteration `t` (default: current) on fresh views, file the findings and the goal
+    """Score iteration `t` (default: current) on fresh views, file the findings and the explore
     tasks in the memory, and write judge.json (what the stop rule reads)."""
     t = project.iteration if t is None else t
     if not due(project, t):
@@ -135,7 +135,7 @@ def judge(project: Project, t: int | None = None) -> dict:
     data = res.data or {}
     usd = None if res.cost_usd is None else round(res.cost_usd, 4)
     project.ledger({"stage": "judge", "iteration": t, "n": 1, "usd": usd})
-    goals = [g for g in (data.get("tasks") or []) if isinstance(g, dict)]
+    tasks = [t for t in (data.get("tasks") or []) if isinstance(t, dict)]
     views = [v for v in (data.get("views") or []) if isinstance(v, dict) and v.get("note")]
     out = {
         "iteration": t,
@@ -144,7 +144,7 @@ def judge(project: Project, t: int | None = None) -> dict:
         "score": data.get("score"),
         "improve": data.get("improve", res.note),
         "views": views,
-        "tasks": goals,
+        "tasks": tasks,
         "panels": [str(p.relative_to(project.root)) for p in paths],
         "sheet": str(sheet.relative_to(project.root)),
         "usd": usd,
@@ -157,6 +157,6 @@ def judge(project: Project, t: int | None = None) -> dict:
         path = str(v.get("path") or "").strip()
         if path in known:
             mem.add("judge", path, "judge", t, " ".join(str(v["note"]).split()))
-    out["goals"] = meta.post_goals(project, mem, goals[: int(project.k["batch_size"])])
+    out["explore"] = meta.post_explore(project, mem, tasks[: int(project.k["batch_size"])])
     (it / "judge.json").write_text(json.dumps(out, indent=1))
     return out

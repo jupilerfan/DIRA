@@ -5,9 +5,9 @@
 
 Bound by `--project` (the run dir under dira/runs), `--run-dir` (tool log; its name is the job's
 id in the memory) and optionally `--unit`, which pre-binds `read` (tests, tools). Otherwise
-`read` is bound when the job claims a task, when `claim_task` pins a goal at x and y of a view,
-when `review_mistake` moves it to a lookalike, or at start when an earlier attempt of the same
-job already holds one. The judge has no tools and runs without this server.
+`read` is bound when the job claims a task, when `claim_task` pins an explore task at x and y of
+a view, when `review_mistake` moves it to a lookalike, or at start when an earlier attempt of the
+same job already holds one. The judge has no tools and runs without this server.
 """
 
 from __future__ import annotations
@@ -63,11 +63,11 @@ def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
     job = run_dir.name if run_dir else "tool"
     mem = project.memory()
     ex = spatial.Explorer(project, pipeline, mem, job)
-    goals = int(project.k["iters_per_epoch"]) > 0  # only a judge posts goals to explore
+    explore = int(project.k["iters_per_epoch"]) > 0  # only a judge posts explore tasks
     fns: dict = read.tools(
         pipeline.datasets,
         unit,
-        ex if goals else None,
+        ex if explore else None,
         zoom=a["zoom"],
         bands=a["bands"],
         timeseries=a["timeseries"],

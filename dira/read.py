@@ -11,7 +11,7 @@ argument. Parameters no dataset of the pipeline can serve (one dataset, no time 
 run's `[ablation]` withholds (`zoom`: one fixed image instead of `buffer`; `bands`: true color
 only; `timeseries`: the clearest step only), are left out of the tool's signature and its
 description. With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree
-view of the whole region beside the map, for the holder of a goal task. Datasets return arrays
+view of the whole region beside the map, for the holder of an explore task. Datasets return arrays
 through `window`; this module validates, renders, formats and writes the description. Building
 the tool does no I/O. `patch` renders the one image a labeler without tools receives.
 """
@@ -345,7 +345,7 @@ def tools(
 ) -> dict[str, Callable]:
     """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first), bound to
     `unit` now or later through `read.bind(unit)` (a claim). An `explorer` (`dira.spatial.Explorer`)
-    adds the goal holder's extras: `beside(unit, width_m)` may return `(class grid, classes,
+    adds the explore holder's extras: `beside(unit, width_m)` may return `(class grid, classes,
     palette)` so the image shows the map beside the imagery (single-step images only), and
     `view(path, bands, expression, period)` serves the `path` mode that `doc()` describes.
     Without one the tool has no `path`. The keyword flags are the `[ablation]` switches: a

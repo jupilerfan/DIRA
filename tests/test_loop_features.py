@@ -29,7 +29,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         recs = read_jsonl(d / "tools.jsonl")
         tools = [r["tool"] for r in recs]
         views = [r for r in recs if r["tool"] == "read" and r["args"].get("path") is not None]
-        if tools.count("claim_task") == 2:  # a goal claimed, then pinned at x and y
+        if tools.count("claim_task") == 2:  # an explore task claimed, then pinned at x and y
             explorers.append(d.name)
             assert tools[:3] == ["claim_task", "read_memory", "read"]  # briefed by the prompt
             assert len(views) == 4 and "write_memory" in tools
@@ -39,9 +39,9 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
             assert tools.index("review_mistake") > tools.index("read")
     assert len(explorers) == 1
     nx0 = json.loads((it / "next.json").read_text())
-    assert nx0["goals"] == 1  # the judge's goal counts against the batch
+    assert nx0["n_explore"] == 1  # the judge's explore task counts against the batch
     posted = sum(len(v) for v in nx0["tasks"].values())
-    assert nx0["goals"] + posted == k["batch_size"]
+    assert nx0["n_explore"] + posted == k["batch_size"]
     assert nx0["n_mistakes"] == len(nx0["tasks"]["mistake"]) == len(reviewers) >= 1
     assert log[1]["label"]["n"] == k["batch_size"]  # one job per task, one iteration
     s1 = log[1]["label"]
@@ -91,18 +91,18 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     at_views = [x for x in views if x.iteration == 0 and x.path]
     assert sorted(x.path for x in at_views) == sorted(m_["path"] for m_ in jd["panels_meta"])
     assert all(x.creator == "judge" and x.text.startswith("fake: speckle") for x in at_views)
-    goals = [x for x in m.tasks(st=st) if x.kind == "goal"]
-    assert len(goals) == 2 and goals[0].status == "done" and goals[0].creator == "judge"
-    assert goals[0].meta["found_by"] == goals[0].jobs[0] == goals[0].by == explorers[0]
-    assert goals[0].unit is not None and {"x", "y"} <= set(goals[0].meta)
-    assert goals[0].meta["predicted"] in p.pipeline.classes and "uncertainty" in goals[0].meta
-    assert goals[0].events[-1]["text"].startswith("label: ") and goals[0].path.count("/") == 2
-    assert goals[1].status == "open" and goals[1].iteration == 2  # posted by judge 1
-    assert jd["tasks"] == [{"goal": "fake: find water the map misses", "path": ""}]
-    assert jd["goals"] == [goals[0].id] and all("path" in m_ for m_ in jd["panels_meta"])
+    ex = [x for x in m.tasks(st=st) if x.kind == "explore"]
+    assert len(ex) == 2 and ex[0].status == "done" and ex[0].creator == "judge"
+    assert ex[0].meta["found_by"] == ex[0].jobs[0] == ex[0].by == explorers[0]
+    assert ex[0].unit is not None and {"x", "y"} <= set(ex[0].meta)
+    assert ex[0].meta["predicted"] in p.pipeline.classes and "uncertainty" in ex[0].meta
+    assert ex[0].events[-1]["text"].startswith("label: ") and ex[0].path.count("/") == 2
+    assert ex[1].status == "open" and ex[1].iteration == 2  # posted by judge 1
+    assert jd["tasks"] == [{"task": "fake: find water the map misses", "path": ""}]
+    assert jd["explore"] == [ex[0].id] and all("path" in m_ for m_ in jd["panels_meta"])
     nx1 = json.loads((it1 / "next.json").read_text())
-    assert goals[0].unit not in nx1["next_sites"]
-    assert nx0["goals"] == 1 and nx0["min_sep_m"] == 140.0 and nx0["stop"] is False
+    assert ex[0].unit not in nx1["next_sites"]
+    assert nx0["n_explore"] == 1 and nx0["min_sep_m"] == 140.0 and nx0["stop"] is False
     mistakes = [st[i] for i in nx0["tasks"]["mistake"]]
     verdicts = {}
     for x in mistakes:

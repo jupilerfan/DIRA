@@ -8,8 +8,8 @@ A labeler connects to the unit MCP server the flags name (Copilot `@mcp.json`, C
 `--mcp-config`, Codex `-c mcp_servers.unit.*`), reads the memory, claims an open task, reads the
 table and one image, and classifies the chip by the color inside the red outline. A labeler
 granted a `mistake` task reviews it; with FAKE_NOTE it leaves a note; with FAKE_EXPLORE it claims
-a judge goal, reads views of the region and pins a site at x and y of the last one. The judge
-returns a scripted score (Claude's first `Read`s the sheet). Answers travel the way each CLI
+a judge explore task, reads views of the region and pins a site at x and y of the last one. The
+judge returns a scripted score (Claude's first `Read`s the sheet). Answers travel the way each CLI
 delivers them: a fenced JSON block in the last message (Copilot), `structured_output` in the
 `result` event (Claude), the `-o` file (Codex).
 
@@ -342,12 +342,12 @@ def call(s, tool, args):
 
 TASK_ID = re.compile(r"^(M\d{4,}) · ", re.M)
 GRANTED = re.compile(r"^granted (M\d{4,})", re.M)
-GOAL_LINE = re.compile(r"^(M\d{4,}) · goal · ", re.M)
+EXPLORE_LINE = re.compile(r"^(M\d{4,}) · explore · ", re.M)
 SERVES = re.compile(r"`read` now serves unit (\d+)")
 
 def open_ids(text):  # only task lines start with an id; the prompt carries the open tasks
     section = text.split("# Open tasks", 1)[-1]
-    return TASK_ID.findall(section), GOAL_LINE.findall(section)
+    return TASK_ID.findall(section), EXPLORE_LINE.findall(section)
 
 def claim(s):
     ids, _ = open_ids(prompt)
@@ -360,14 +360,14 @@ def claim(s):
     return (m.group(1), text) if m else (None, "")
 
 def explore(s):
-    _, goals = open_ids(prompt)
-    if not goals:
+    _, ids = open_ids(prompt)
+    if not ids:
         return None, "", False
-    text, _, ok = call(s, "claim_task", {"tasks": [goals[0]]})
+    text, _, ok = call(s, "claim_task", {"tasks": [ids[0]]})
     m = GRANTED.search(text) if ok else None
     if m is None:
         return None, "", False
-    if m.group(1) not in goals:  # the goal was taken: a plain site was granted instead
+    if m.group(1) not in ids:  # the explore task was taken: a plain site was granted instead
         return m.group(1), text, False
     call(s, "read_memory", {})
     text, _, ok = call(s, "read", {"path": ""})
@@ -380,10 +380,10 @@ def explore(s):
             assert ok, text
         call(s, "write_memory", {"text": "fake note: bright bare patch here", "path": path})
         for x, y in ((50, 50), (25, 75), (75, 25)):
-            text, _, ok = call(s, "claim_task", {"tasks": [goals[0]], "x": x, "y": y})
+            text, _, ok = call(s, "claim_task", {"tasks": [ids[0]], "x": x, "y": y})
             if ok:
-                return goals[0], text, True
-    return goals[0], "", True
+                return ids[0], text, True
+    return ids[0], "", True
 
 def read_site(s, listed):
     imgs, texts = [], []
@@ -531,7 +531,7 @@ def role_flow():
         finish({"score": scores[idx],
                 "improve": f"fake: label where the map speckles; saw {n_img} panels",
                 "views": [{"path": p, "note": f"fake: speckle in view {p}"} for p in paths],
-                "tasks": [{"goal": "fake: find water the map misses", "path": ""}]
+                "tasks": [{"task": "fake: find water the map misses", "path": ""}]
                 if os.environ.get("FAKE_EXPLORE") else []})
 
     if ROLE != "labeler":

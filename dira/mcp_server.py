@@ -244,10 +244,10 @@ unmapped), `uncertainty` (1 minus the highest class probability), `features`, `u
 `dira.UncertaintySampler` (the default) takes the least certain units of each predicted class;
 `dira.DiversitySampler` takes the unit nearest each cluster centre of the candidates' features.
 
-The loop keeps only distinct units from the candidate list, up to `n`. Judge goals and reviews
-of possible labeling mistakes also contribute to each batch. Those mechanisms are fixed and
-cannot be replaced by a custom sampler; the `[ablation]` section of dira/config.toml, described
-in the README, can turn them off for controlled experiments.
+The loop keeps only distinct units from the candidate list, up to `n`. The judge's explore tasks
+and reviews of possible labeling mistakes also contribute to each batch. Those mechanisms are
+fixed and cannot be replaced by a custom sampler; the `[ablation]` section of dira/config.toml,
+described in the README, can turn them off for controlled experiments.
 
 ## Brief (dira/BRIEF.md)
 

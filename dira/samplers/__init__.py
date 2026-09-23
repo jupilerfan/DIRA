@@ -3,8 +3,8 @@
 
 """Where to label next. The batch fill asks one `Sampler` for `n` units out of the candidates
 (valid, unlabeled, not already queued); `UncertaintySampler` is the default, `DiversitySampler`
-the built-in alternative, and a pipeline may bring its own. The judge's goals and the mistake
-reviews are the other two mechanisms and are fixed."""
+the built-in alternative, and a pipeline may bring its own. The judge's explore tasks and the
+mistake reviews are the other two mechanisms and are fixed."""
 
 from __future__ import annotations
 

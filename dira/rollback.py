@@ -16,7 +16,7 @@ import shutil
 from pathlib import Path
 
 from dira.core import read_json, write_atomic
-from dira.memory import OPS, PATH, TASK_KINDS
+from dira.memory import OPS, PATH, TASK_KINDS, upgrade
 from dira.project import Project
 
 JOB = re.compile(r"^j(\d+)_")
@@ -25,7 +25,7 @@ JOB = re.compile(r"^j(\d+)_")
 def origin(rec: dict, claimed_at: dict[str, int]) -> int:
     """The iteration whose stage wrote a memory record: a job's iteration for its claims,
     verdicts, releases and notes; the previous iteration for the tasks its `next` posted (seeds
-    are posted by their own iteration); the judge's iteration for its reviews and goals."""
+    are posted by their own iteration); the judge's iteration for its reviews and explore tasks."""
     by = str(rec.get("by") or rec.get("creator") or "")
     m = JOB.match(by.split(":")[-1])
     if m:
@@ -35,7 +35,7 @@ def origin(rec: dict, claimed_at: dict[str, int]) -> int:
         return claimed_at.get(str(rec.get("id")), -1)
     if kind == "brief":
         return -1
-    if kind in ("judge", "goal"):
+    if kind in ("judge", "explore"):
         return it if kind == "judge" else it - 1
     if kind in TASK_KINDS:
         return it if kind == "seed" else it - 1
@@ -60,6 +60,7 @@ def rollback(root: Path, to: int) -> dict:
             continue
         if rec.get("op") not in OPS:
             continue
+        rec = upgrade(rec)
         if rec["op"] == "claim":
             m = JOB.match(str(rec.get("by", "")).split(":")[-1])
             claimed_at[str(rec["id"])] = int(m.group(1)) if m else -1

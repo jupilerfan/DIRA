@@ -64,8 +64,8 @@ def test_diagnostics_page(synthetic_project):
     ops = {e["op"]: e for e in ev[seed]}
     assert 0 < ops["add"]["fx"] < 1 and 0 < ops["add"]["fy"] < 1
     assert ops["claim"]["job"] == "j0_00" and ops["done"]["text"].startswith("label:")
-    goal = next(r["id"] for r in d["records"] if r["kind"] == "goal")
-    assert ev[goal][0]["it"] == 1 and ev[goal][0]["job"] == "judge0"
+    ex = next(r["id"] for r in d["records"] if r["kind"] == "explore")
+    assert ev[ex][0]["it"] == 1 and ev[ex][0]["job"] == "judge0"
     spans = d["profile"]["spans"]
     assert {s["name"] for s in spans if s["lane"] == "head"} == {n for n, _, _ in STAGES}
     lane = [s for s in spans if s["lane"] == "0/j0_00"]

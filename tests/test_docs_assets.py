@@ -42,7 +42,7 @@ def test_readme_animation(name, format, budget, size, frames, duration):
         assert image.convert("RGB").tobytes() != first
 
 
-def test_judge_keeps_large_red_goals_while_all_three_labelers_zoom():
+def test_judge_keeps_large_red_tasks_while_all_three_labelers_zoom():
     with Image.open(ASSETS / "dira-judge.webp") as image:
         panels = [(x, 110, x + 294, 404) for x in (20, 333, 646)]
         overview = [image.crop(box).tobytes() for box in panels]
@@ -65,12 +65,22 @@ def test_workflow_primitives_and_readme_order():
     svg = ET.fromstring(source)
     ns = {"svg": "http://www.w3.org/2000/svg"}
     names = {e.text for e in svg.findall("svg:text[@class='name']", ns)}
-    assert names == {"Dataset", "Sampler", "VLM", "Encoder", "Trainer", "Judge"}
+    assert names == {
+        "Seed",
+        "Dataset",
+        "Encoder",
+        "Tasks",
+        "VLM",
+        "Trainer",
+        "Map",
+        "Sampler",
+        "Judge",
+    }
     assert svg.find("svg:title", ns) is not None
     assert svg.find("svg:desc", ns) is not None
     colors = [ImageColor.getrgb(f"#{c}") for c in re.findall(r"#([0-9a-f]{3,6})\b", source)]
     assert all(color == (37, 99, 235) or len(set(color)) == 1 for color in colors)
-    assert len(svg.findall("svg:path[@class='loop']", ns)) == 3
+    assert len(svg.findall("svg:path[@class='loop']", ns)) == 7
     marker = svg.find("svg:defs/svg:marker[@id='loop-arrow']/svg:path", ns)
     assert marker is not None and marker.attrib["fill"] == "#2563eb"
     readme = (ROOT / "README.md").read_text()

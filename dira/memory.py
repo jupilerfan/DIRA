@@ -5,7 +5,7 @@
 
 Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path "",
 creator `system`), judge findings (one per view the judge saw, creator `judge`), notes agents
-leave for the agents after them, and tasks (`seed`, `uncertain`, `random`, `mistake`, `goal`,
+leave for the agents after them, and tasks (`seed`, `uncertain`, `random`, `mistake`, `explore`,
 `similar`) that go open, claimed, done; a task's `iteration` is the one that labels it. A record
 is its events: the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`,
 `locate`, `review` and `done`; kind, meta, status and holder are read off them. Every write
@@ -33,7 +33,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira.quadtree import CENSUS_ZOOM, census, depth, join, parse
 
 PATH = "memory.jsonl"
-TASK_KINDS = ("seed", "uncertain", "random", "mistake", "goal", "similar")
+TASK_KINDS = ("seed", "uncertain", "random", "mistake", "explore", "similar")
 KINDS = ("brief", "judge", "note", *TASK_KINDS)
 OPENINGS = ("add", "reopen")
 OPS = (*OPENINGS, "claim", "release", "locate", "review", "done")
@@ -51,7 +51,7 @@ FIELDS = (
     ("lon", "lon: {:.5f}"),
     ("view", "view: {}"),
     ("found_by", "found by: {}"),
-    ("goal", "goal: {}"),
+    ("task", "task: {}"),
     ("predicted", "predicted: {}"),
     ("uncertainty", "uncertainty: {:.2f}"),
     ("runner_up", "runner-up: {}"),
@@ -151,6 +151,13 @@ def _apply(st: dict[str, Record], r: dict, n: int) -> None:
     rec.events.append(ev)
 
 
+def upgrade(r: dict) -> dict:
+    """A log line in today's vocabulary: runs before Sep 2026 posted the judge's tasks as `goal`."""
+    if r.get("kind") == "goal":
+        r["kind"] = "explore"
+    return r
+
+
 def _replay(text: str) -> tuple[dict[str, Record], int]:
     st: dict[str, Record] = {}
     n = 0
@@ -161,7 +168,7 @@ def _replay(text: str) -> tuple[dict[str, Record], int]:
             continue  # a torn last line
         if isinstance(r, dict) and r.get("op") in OPS:
             n += 1
-            _apply(st, r, n)
+            _apply(st, upgrade(r), n)
     return st, n
 
 
@@ -317,10 +324,10 @@ class Memory:
 
     def order(self, job: str, st: dict[str, Record] | None = None) -> list[Record]:
         """The open tasks as one job sees them: shuffled by job id (concurrent jobs rank from
-        different orders, a rerun sees the same), goals last."""
+        different orders, a rerun sees the same), explore tasks last."""
         open_ = self.tasks("open", st=st)
         random.Random(job).shuffle(open_)  # nosec B311
-        return sorted(open_, key=lambda x: x.kind == "goal")
+        return sorted(open_, key=lambda x: x.kind == "explore")
 
     # ---- agent side
     def pick(self, tasks: list[str] | None, by: str) -> tuple[Record, str]:
@@ -412,8 +419,8 @@ class Memory:
     # ---- rendering
     def fields(self, rec: Record) -> list[tuple[str, str]]:
         meta = {"unit": rec.unit, "path": rec.path or "whole"} | rec.meta
-        if rec.kind == "goal":
-            meta["goal"] = rec.text
+        if rec.kind == "explore":
+            meta["task"] = rec.text
         if not self.history_on:
             for k in HISTORY_FIELDS:
                 meta.pop(k, None)
@@ -481,7 +488,7 @@ def tools(
     iteration: int,
     locate: Callable[[Record, float | None, float | None], Record],
 ) -> dict[str, Callable]:
-    """The memory tools of one job. `locate(record, x, y)` pins a held goal task at a spot of the
+    """The memory tools of one job. `locate(record, x, y)` pins a held explore task at a spot of the
     latest view the job read (`dira.spatial.Explorer.locate`). A memory with notes off gets no
     `write_memory` and serves no note; with history off, no finished task."""
     n = depth(int(ds.side))
@@ -506,8 +513,8 @@ def tools(
                 f"`read` serves unit {held.unit}" if held.unit is not None else "no location yet"
             )
             out.append(f"# You hold {held.id} ({held.kind}); {where}")
-            if held.kind == "goal":
-                out.append(f"goal: {held.text}")
+            if held.kind == "explore":
+                out.append(f"task: {held.text}")
                 if held.meta.get("view"):
                     out.append(f'The judge pointed at view "{held.meta["view"]}"; start there.')
                 if held.unit is None:
@@ -572,7 +579,7 @@ def tools(
     ) -> str:
         """Claim one task: up to five open task ids in order of preference. The first still open
         is yours; if all are taken, the first open task is. The reply names the granted task and
-        `read` now serves its location. A goal task has no location: `read` views with a `path`,
+        `read` now serves its location. An explore task has no location: `read` views with a `path`,
         then call again with `x` and `y`, percent from the left and top of the latest view, to
         pin it there; `read` then serves that unit."""
         rec, note = mem.pick(tasks, job)

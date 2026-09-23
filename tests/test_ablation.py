@@ -184,7 +184,7 @@ def test_holdout_cells_are_never_sampled_but_still_mapped(tmp_path, world):
     assert len(sites) == p.k["batch_size"] and not np.isin(cell[sites], held).any()
     m = p.memory()
     assert all(int(cell[x.unit]) not in held for x in m.tasks() if x.unit is not None)
-    gid = m.add("goal", "", "judge", 1, "find water", meta={"view": None})
+    gid = m.add("explore", "", "judge", 1, "find water", meta={"view": None})
     m.pick([gid], "j1_00")
     ex = spatial.Explorer(p, p.pipeline, m, "j1_00")
     with pytest.raises(ToolError, match="held out"):
@@ -217,11 +217,15 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
     assert set(job_tools(p, None, None)) == set(p.labeler_tools())
     assert "path" not in inspect.signature(job_tools(p, None, None)["read"]).parameters  # no judge
     text = prompts.labeler(p.pipeline, "B", mistakes=False, judge=False, notes=False, history=False)
-    for gone in ("review_mistake", "`goal` task", "write_memory", "reopened task", "10 out of 10"):
-        assert gone not in text, gone
     full = prompts.labeler(p.pipeline, "B")
-    for kept in ("review_mistake", "`goal` task", "write_memory", "reopened task", "10 out of 10"):
-        assert kept in full, kept
+    for rule in (
+        "review_mistake",
+        "`explore` task",
+        "write_memory",
+        "reopened task",
+        "10 out of 10",
+    ):
+        assert rule not in text and rule in full, rule
     patch = prompts.labeler_patch(p.pipeline, "brief", "cap", {"unit": 5, "lat": 1.0, "lon": 2.0})
     assert "label one location" in patch and "Attached is one image: cap" in patch
     assert "claim_task" not in patch and "1.00000, 2.00000" in patch

@@ -3,6 +3,7 @@
 
 """The spatial memory: replay, atomic claims, ranked picks, reopenings, reviews, queries, tools."""
 
+import json
 import multiprocessing as mp
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,7 @@ import numpy as np
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import memory
+from dira import memory, rollback
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 
@@ -129,10 +130,27 @@ def test_release_reopens_and_done_closes(tmp_path):
         m.pick([a], "j0_02")
 
 
-def test_order_is_per_job_and_repeatable_with_goals_last(tmp_path):
+def test_old_goal_records_read_as_explore(tmp_path):
+    m = Memory(tmp_path)
+    old = {
+        "op": "add",
+        "id": "M0001",
+        "kind": "goal",
+        "path": "2",
+        "creator": "judge",
+        "iteration": 1,
+    }
+    (tmp_path / memory.PATH).write_text(json.dumps(old | {"text": "find water"}) + "\n")
+    (rec,) = m.tasks()
+    assert rec.kind == "explore" and rec.task and m.order("j0_00") == [rec]
+    assert m.line(rec).startswith("M0001 · explore · ")
+    assert rollback.origin(memory.upgrade(dict(old)), {}) == 0  # posted by iteration 0's judge
+
+
+def test_order_is_per_job_and_repeatable_with_explore_last(tmp_path):
     m = Memory(tmp_path)
     ids = _tasks(m, 12)
-    gid = m.add("goal", "2/4", "judge", 1, "find water", meta={"view": "2/4"})
+    gid = m.add("explore", "2/4", "judge", 1, "find water", meta={"view": "2/4"})
     seen = {tuple(x.id for x in m.order(f"j0_{i:02d}")) for i in range(6)}
     assert len(seen) > 1 and all(o[-1] == gid and sorted(o[:-1]) == ids for o in seen)
     assert m.order("j0_00") == m.order("j0_00")
@@ -225,7 +243,7 @@ def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path)
         m.add("judge", "", "judge", t, f"score {t + 3}/10. improve: i{t}", meta={"score": t + 3})
         m.add("judge", "2/4", "judge", t, f"speckle in the field at iteration {t}")
     ids = _tasks(m, 6)
-    gid = m.add("goal", "3", "judge", 2, "find the pond", meta={"view": "3"})
+    gid = m.add("explore", "3", "judge", 2, "find the pond", meta={"view": "3"})
     for i in range(32):
         m.add("note", "1" if i % 2 else "", f"j0_{i:02d}", 0, f"note {i}")
     bound: list[int] = []
@@ -238,7 +256,7 @@ def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path)
     assert "# Labels by zoom-2 view" in text and "2/1: 2 labels (water 1, forest 1)" in text
     section = text.split("# Open tasks (7)", 1)[1].split("# Labels by zoom", 1)[0]
     assert sorted(re.findall(r"^(M\d{4}) · ", section, re.M)) == sorted([*ids, gid])
-    assert section.rstrip().endswith(f"{gid} · goal · path: 3 · view: 3 · goal: find the pond")
+    assert section.rstrip().endswith(f"{gid} · explore · path: 3 · view: 3 · task: find the pond")
     assert "# Notes (30, 2 older: `read_memory(path=...)` scopes them), shallowest first" in text
     shown = re.findall(r"· note (\d+)$", text, re.M)
     assert sorted(map(int, shown)) == list(range(2, 32))  # the 30 newest; 0 and 1 fell off
@@ -248,7 +266,7 @@ def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path)
     assert sorted(map(int, inside)) == list(range(32))  # filed at "" (above) or at "1"
     assert "M0001 · brief" in scoped and "M0003 · judge" not in scoped and ids[0] in scoped
     assert tools["read_memory"](kind="judge").count("\n") == 4
-    assert tools["read_memory"](kind="goal", creator="judge").count("\n") == 1
+    assert tools["read_memory"](kind="explore", creator="judge").count("\n") == 1
     assert tools["read_memory"](path="4", kind="seed").endswith("none here")
     with pytest.raises(ToolError, match="kind must be one of"):
         tools["read_memory"](kind="thread")

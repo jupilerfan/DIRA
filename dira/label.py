@@ -183,10 +183,10 @@ def label(project: Project) -> dict:
                 continue
             if verdict == "defend":  # defended, no lookalike was free: nothing more to label
                 continue
-        if rec.unit is None:  # a goal task whose explorer never pinned a site
+        if rec.unit is None:  # an explore task whose explorer never pinned a site
             n["unlocated"] += 1
             if rec.status != "done":
-                mem.done(rec.id, job, "no site proposed for this goal")
+                mem.done(rec.id, job, "no site proposed for this task")
             continue
         data = res.data or {}
         code = names.get(str(data.get("label", "")).strip().lower(), -1)

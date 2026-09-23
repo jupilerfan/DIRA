@@ -19,7 +19,7 @@ def test_judge_runs_on_epoch_ends_only(tmp_path, world, monkeypatch):
     assert [t for t, d in p.iterations() if (d / "judge.json").exists()] == [1]
     it0 = p.it_dir(0)  # the unjudged iteration still trained and picked the next batch
     assert (it0 / "oof.parquet").exists() and (it0 / "map_class.npy").exists()
-    assert log[0]["next"]["goals"] == 0 and len(log[0]["next"]["next_sites"]) == 3
+    assert log[0]["next"]["n_explore"] == 0 and len(log[0]["next"]["next_sites"]) == 3
     assert [r["score"] for r in stop.history(p)] == [None, 5]
     report = open(log[1]["export"]["report"]).read()
     assert "judge every 2 iterations" in report and "## Judge, iteration 1: 5/10" in report

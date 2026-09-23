@@ -49,7 +49,7 @@ def test_census_and_path_of_unit(synthetic_project):
 
 def _explorer(p, job="j0_00", text="find water"):
     m = Memory(p.root)
-    gid = m.add("goal", "", "judge", p.iteration, text, meta={"view": None})
+    gid = m.add("explore", "", "judge", p.iteration, text, meta={"view": None})
     m.pick([gid], job)
     return gid, m, spatial.Explorer(p, p.pipeline, m, job)
 
@@ -57,7 +57,7 @@ def _explorer(p, job="j0_00", text="find water"):
 def test_view_renders_grid_mark_and_caption(synthetic_project):
     p = synthetic_project
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
-    with pytest.raises(ToolError, match="claim a goal task"):
+    with pytest.raises(ToolError, match="claim an `explore` task"):
         ex.view()
     gid, m, ex = _explorer(p)
     cap, img = ex.view()
@@ -97,7 +97,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
     rec = m.state()[gid]
     sid = m.add("seed", "1/1/1", "system", 1, unit=5, meta={"cell": 0})
     seed = m.state()[sid]
-    with pytest.raises(ToolError, match="x and y pin a goal"):
+    with pytest.raises(ToolError, match="x and y pin an explore task"):
         ex.locate(seed, 50.0, 50.0)
     with pytest.raises(ToolError, match="both x and y"):
         ex.locate(rec, 50.0, None)

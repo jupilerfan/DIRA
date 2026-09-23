@@ -97,8 +97,8 @@ def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     pipeline = p.pipeline
     _mask(pipeline, lambda r, c: (r >= 32) | (c >= 32))
     m = Memory(p.root)
-    p.meta["iteration"] = -1  # goals are posted for the next iteration
-    (gid,) = meta.post_goals(p, m, [{"goal": "water", "path": ""}])
+    p.meta["iteration"] = -1  # explore tasks are posted for the next iteration
+    (gid,) = meta.post_explore(p, m, [{"task": "water", "path": ""}])
     p.meta["iteration"] = 0
     m.pick([gid], "j0_00")
     ex = spatial.Explorer(p, pipeline, m, "j0_00")

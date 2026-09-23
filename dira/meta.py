@@ -2,7 +2,8 @@
 # Licensed under the MIT License.
 
 """Task records for the spatial memory: what an agent needs to judge whether a site helps the
-judge, posted at the unit's leaf view by the harness (`system`) or, for goals, by the judge."""
+judge, posted at the unit's leaf view by the harness (`system`) or, for explore tasks, by the
+judge."""
 
 from __future__ import annotations
 
@@ -74,15 +75,15 @@ def post_tasks(
     return ids
 
 
-def post_goals(project: Project, mem: Memory, goals: list[dict]) -> list[str]:
-    """One open `goal` task per non-empty judge goal, at the view it points to, for the next
+def post_explore(project: Project, mem: Memory, tasks: list[dict]) -> list[str]:
+    """One open `explore` task per non-empty judge task, at the view it points to, for the next
     iteration. Its explorer pins the unit with `claim_task`; `view` keeps the judge's hint."""
     t = project.iteration
     ids = []
-    for g in goals:
-        text = " ".join(str(g.get("goal", "")).split())
+    for task in tasks:
+        text = " ".join(str(task.get("task", "")).split())
         if not text:
             continue
-        path = str(g.get("path") or "").strip()
-        ids.append(mem.add("goal", path, "judge", t + 1, text, meta={"view": path or None}))
+        path = str(task.get("path") or "").strip()
+        ids.append(mem.add("explore", path, "judge", t + 1, text, meta={"view": path or None}))
     return ids

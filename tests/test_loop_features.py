@@ -119,7 +119,8 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         assert x.creator == h["by"] and h["status"] == "done" and h["meta"]["mistake"] in st
         assert verdicts[h["meta"]["mistake"]] == "defend"
         first = next(g for g in st[h["meta"]["mistake"]].history if g["kind"] == "mistake")
-        assert h["meta"]["wrong"] == first["meta"]["model"]
+        assert first["meta"]["model"] in p.pipeline.classes
+        assert not {"wrong", "predicted", "uncertainty"} & set(h["meta"])  # no map class shown
     labels = p.labels()
     dropped = [x.unit for x in mistakes if verdicts[x.id] == "drop"]
     for u in dropped:

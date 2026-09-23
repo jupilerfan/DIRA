@@ -326,9 +326,8 @@ class Explorer:
         def review_mistake(decision: str, reason: str) -> str:
             """Your verdict on the mistake task you hold, with the `reason`. `drop`: the label is
             wrong or you cannot tell; it leaves the training set, and your answer labels the
-            location afresh (or unknown). `defend`: the label is right; `read` moves to the
-            nearest unlabeled location the map gives the model's class, and your answer labels
-            that one."""
+            location afresh (or unknown). `defend`: the label is right; `read` then moves to a
+            new unlabeled location, and your answer labels that one from the imagery."""
             rec = mem.held(job)
             if rec is None or rec.kind != "mistake":
                 raise ToolError("claim a mistake task first; review_mistake is for its holder")
@@ -338,7 +337,7 @@ class Explorer:
             picked: dict = {}
             look = None
             if decision == "defend":
-                ranked, map_class, unc = self.lookalikes(rec, wrong)
+                ranked, _, _ = self.lookalikes(rec, wrong)
                 sep = float(project.k.get("min_sep_m", 0.0))
                 xy = pipeline.unit_xy if sep > 0 else None
 
@@ -353,7 +352,7 @@ class Explorer:
                         ):
                             continue
                         picked["unit"] = u
-                        site = pipeline.site(u, map_class, unc) | {"wrong": wrong}
+                        site = pipeline.site(u)  # no map class: the labeler reads the imagery
                         return u, path_of_unit(ds, u, n), site
                     return None
 
@@ -371,7 +370,7 @@ class Explorer:
             bind(picked["unit"])
             return (
                 f"{rec.id}: defended.\n{mem.render(sim)}\n`read` now serves unit "
-                f"{picked['unit']}, the nearest unlabeled location the map gives {wrong}; label it."
+                f"{picked['unit']}, a new unlabeled location; label it from the imagery."
             )
 
         return review_mistake

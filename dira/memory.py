@@ -54,13 +54,10 @@ FIELDS = (
     ("task", "task: {}"),
     ("predicted", "predicted: {}"),
     ("uncertainty", "uncertainty: {:.2f}"),
-    ("runner_up", "runner-up: {}"),
-    ("labels_in_cell", "labels in cell: {}"),
     ("label", "label: {}"),
     ("model", "model says: {}"),
     ("oof_confidence", "model confidence: {:.2f}"),
     ("labeler_reason", "earlier reason: {}"),
-    ("wrong", "map says: {}"),
     ("mistake", "from: {}"),
     ("review", "review: {}"),
 )

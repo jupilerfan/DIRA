@@ -157,7 +157,7 @@ def test_review_moves_a_defender_to_a_lookalike_and_leaves_a_dropper_in_place(
     sim = m.claims(st)["j1_00"]  # the job's answer labels the lookalike
     assert sim.kind == "similar"
     assert not o["ok"].is_error and text.startswith(f"{a}: defended.\n# {sim.id} · similar")
-    assert "`read` now serves unit" in text and f"map says: {mistake['model']}" in text
+    assert "`read` now serves unit" in text and "map says" not in text
     assert o["again"].is_error and "claim a mistake task" in _text(o["again"])  # it is done
     assert not o["read"].is_error
     assert sim.status == "claimed" and sim.by == "j1_00" and sim.creator == "j1_00"

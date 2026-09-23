@@ -7,41 +7,15 @@ judge."""
 
 from __future__ import annotations
 
-import numpy as np
-import pandas as pd
-
 from dira import quadtree
 from dira.memory import Memory
 from dira.project import Project
-from dira.train import model_for
 
 
 def describe(project: Project, units) -> list[dict]:
-    """One meta dict per unit: its site and, unless `[ablation] hints` is off, the labels its
-    cell holds and, once a map exists, the map's class with its uncertainty and runner-up."""
-    pipeline, t = project.pipeline, project.iteration
-    it = project.it_dir(t)
-    units = np.asarray(units, dtype=int)
-    rows = [pipeline.site(int(u)) for u in units]
-    if not project.ablation["hints"]:
-        return rows
-    labeled = project.active_labels()["unit"].to_numpy(dtype=int)  # empty frames are object
-    per_cell = np.bincount(pipeline.unit_cell[labeled], minlength=int(pipeline.unit_cell.max()) + 1)
-    for r in rows:
-        r["labels_in_cell"] = int(per_cell[r["cell"]])
-    trained = (it / "labels.parquet").exists() and len(pd.read_parquet(it / "labels.parquet"))
-    if len(units) and trained and (it / "map_class.npy").exists():
-        map_class = np.load(it / "map_class.npy")
-        X = np.asarray(project.features()[units], dtype=np.float32)
-        P = model_for(project, t).predict_proba(X)
-        order = np.argsort(-P, axis=1)
-        for i, r in enumerate(rows):
-            pred = int(map_class[units[i]])  # the despeckled map the agents and judge see
-            ru = int(order[i, 0] if order[i, 0] != pred else order[i, 1])
-            r["predicted"] = pipeline.classes[pred]
-            r["uncertainty"] = round(float(1.0 - P[i, pred]), 3)
-            r["runner_up"] = f"{pipeline.classes[ru]} {P[i, ru]:.2f}"
-    return rows
+    """One meta dict per unit: its cell and coordinates. A task line never carries the map's
+    guess, so a fresh labeler decides from the imagery alone."""
+    return [project.pipeline.site(int(u)) for u in units]
 
 
 def leaf(ds, unit: int) -> str:

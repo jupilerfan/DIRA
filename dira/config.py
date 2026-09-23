@@ -35,7 +35,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 # [ablation]: switches for controlled experiments; the defaults are DIRA as shipped. `tools`
 # false gives every labeler one fixed image of its site and no tools; `zoom`, `bands` and
 # `timeseries` prune the `read` tool's options; `notes` and `history` prune the shared memory;
-# `hints` hides the map's guess on task lines; `mistakes` false posts no mistake reviews;
+# `mistakes` false posts no mistake reviews;
 # `holdout_cells` are never sampled but still mapped; `patch_units` is the fixed image's
 # half-width in units.
 ABLATION: dict[str, Any] = {
@@ -45,7 +45,6 @@ ABLATION: dict[str, Any] = {
     "timeseries": True,
     "notes": True,
     "history": True,
-    "hints": True,
     "mistakes": True,
     "holdout_cells": [],
     "patch_units": 8,
@@ -195,6 +194,7 @@ def ablation_for(cfg: Config) -> dict[str, Any]:
     from dira.read import BUFFER_UNITS
 
     given = dict(cfg["ablation"])
+    given.pop("hints", None)  # removed Sep 2026: task lines never show the map's guess
     unknown = sorted(set(given) - set(ABLATION))
     if unknown:
         raise ValueError(f"unknown [ablation] keys: {', '.join(unknown)}")

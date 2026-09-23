@@ -181,7 +181,6 @@ shipped; a run freezes the section it was created with.
 | `timeseries` | `true` | `read` serves the clearest time step only: no `period`, no `stat`. |
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
-| `hints` | `true` | Task lines show no map class, uncertainty, or label counts. |
 | `mistakes` | `true` | No mistake reviews are posted; `review_mistake` is not offered. |
 | `holdout_cells` | `[]` | Cell ids the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |

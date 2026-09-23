@@ -53,8 +53,8 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
     assert (np.load(it / "map_class.npy") == -1).all() and len(
         pd.read_parquet(it / "oof.parquet")
     ) == 0
-    rows = meta.describe(p, [7, 9])  # no student: sites without model hints
-    assert all("predicted" not in r for r in rows) and rows[0]["labels_in_cell"] == 0
+    rows = meta.describe(p, [7, 9])  # no student: plain sites
+    assert all(set(r) == {"cell", "lat", "lon"} for r in rows)
     p.write_labels(
         pd.DataFrame(
             {
@@ -63,7 +63,7 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
             }
         )
     )
-    assert meta.describe(p, [7])[0]["labels_in_cell"] == 0  # an iteration whose jobs all failed
+    assert set(meta.describe(p, [7])[0]) == {"cell", "lat", "lon"}  # jobs all failed
     p.meta["constants"]["iters_per_epoch"] = 0
     assert judge.judge(p)["skipped"]
     nx = next_.next(p)

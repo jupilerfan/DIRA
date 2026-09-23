@@ -65,8 +65,8 @@ MISTAKE_RULE = (
     "model's class and confidence, and the earlier reason.\n"
     "`read` it, then `review_mistake`: drop when the label is wrong or you cannot tell, defend "
     "when it is right.\n"
-    "After defend, `read` moves to the most similar unlabeled location the map gives the "
-    "model's class: label that one. After drop, label the location yourself.\n"
+    "After defend, `read` moves to a new unlabeled location: label that one from the imagery. "
+    "After drop, label the location yourself.\n"
 )
 EXPLORE_RULE = (
     "An `explore` task names no location: if you claim it, explore the area and pick one "

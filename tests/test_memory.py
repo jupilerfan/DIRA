@@ -190,7 +190,7 @@ def test_review_defend_opens_a_similar_task_claimed_by_the_same_job(tmp_path):
 
     def lookalike(st):
         seen["taken"] = sorted(m.by_unit(st))
-        return 200, "2/1", {"wrong": "water", "predicted": "water"}
+        return 200, "2/1", {"cell": 7}
 
     mist, sim = m.review(a, "j1_00", "defend", "canopy over water is forest", lookalike)
     assert seen["taken"] == [100, 300]  # chosen under the lock against every task's unit
@@ -202,7 +202,7 @@ def test_review_defend_opens_a_similar_task_claimed_by_the_same_job(tmp_path):
     assert sim.path == "2/1" and sim.iteration == mist.iteration == 1
     assert m.claims()["j1_00"].id == sim.id  # the job's answer labels the lookalike
     assert m.unit_of_jobs() == {"j1_00": 200, "j1_01": 300}
-    assert m.line(sim).endswith(f"map says: water · from: {a}")
+    assert m.line(sim).endswith(f"from: {a}") and "map says" not in m.line(sim)
     with pytest.raises(ToolError, match="not a mistake task you hold"):
         m.review(a, "j1_00", "drop", "twice")
 

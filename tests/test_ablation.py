@@ -141,7 +141,7 @@ def test_memory_without_notes_or_history(tmp_path):
 @pytest.mark.parametrize("transport", ["acp", "cli"])
 def test_labelers_without_tools_get_one_image_each(tmp_path, world, monkeypatch, transport):
     install(tmp_path, monkeypatch.setenv, FAKE_ERROR="0.0", FAKE_ABSTAIN="0.0")
-    off = {"tools": False, "mistakes": False, "notes": False, "history": False, "hints": False}
+    off = {"tools": False, "mistakes": False, "notes": False, "history": False}
     advanced = {"iters_per_epoch": 0, "early_stop": False, "transport": transport}
     p = make(tmp_path, world, ablation=off, advanced=advanced, labelers=6)
     assert p.labeler_tools() == () and p.status()["ablation"]["tools"] is False
@@ -166,7 +166,7 @@ def test_labelers_without_tools_get_one_image_each(tmp_path, world, monkeypatch,
     truth = np.load(Path(p.meta["image"]).with_name("truth.npy")).reshape(-1)
     assert (truth[labels["unit"].to_numpy()] == labels["label"].to_numpy()).mean() > 0.6
     task = next(x for x in Memory(p.root).tasks() if x.unit is not None)
-    assert "predicted" not in task.meta and "labels_in_cell" not in task.meta  # hints off
+    assert set(task.meta) == {"cell", "lat", "lon"}  # a task line never shows the map's guess
 
 
 def test_holdout_cells_are_never_sampled_but_still_mapped(tmp_path, world):

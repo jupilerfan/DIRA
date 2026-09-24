@@ -9,6 +9,9 @@ DIRA can be used in Copilot CLI, Claude Code, or Codex. It uses `Samplers` to kn
 
 At the end, you get a core set of labels, a map, and a diagnostic report.
 
+Watch the [animated explainer](docs/assets/dira-explainer.mp4) (2 min 43 s, with sound) for the
+whole story, including one run of the loop from start to finish.
+
 ## Install
 
 Install DIRA using [uv](https://docs.astral.sh/uv/) and register it in the coding CLI you use:

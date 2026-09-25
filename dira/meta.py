@@ -1,63 +1,38 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Task records for the spatial memory: what an agent needs to judge whether a site helps the
-judge, posted at the unit's leaf view by the harness (`system`) or, for explore tasks, by the
-judge."""
+"""Task records for the spatial memory: one per sampler pick. A unit pick sits at the unit's leaf
+view with its cell and coordinates (never the map's guess, so a fresh labeler decides from the
+imagery alone); a sub-region pick sits at that view with its hint as the task line."""
 
 from __future__ import annotations
 
 from dira import quadtree
 from dira.memory import Memory
 from dira.project import Project
-
-
-def describe(project: Project, units) -> list[dict]:
-    """One meta dict per unit: its cell and coordinates. A task line never carries the map's
-    guess, so a fresh labeler decides from the imagery alone."""
-    return [project.pipeline.site(int(u)) for u in units]
+from dira.samplers import Pick
 
 
 def leaf(ds, unit: int) -> str:
     return quadtree.path_of_unit(ds, int(unit), quadtree.depth(int(ds.side)))
 
 
-def post_tasks(
-    project: Project,
-    mem: Memory,
-    units,
-    kind: str,
-    extra: list[dict] | None = None,
-) -> list[str]:
-    """One task record per unit at its leaf view, for the iteration that labels it (seeds now,
-    everything else next iteration); a unit that comes back reopens its record."""
-    if len(units) == 0:
-        return []
-    t = project.iteration
-    iteration = t if kind == "seed" else t + 1
+def post(project: Project, mem: Memory, picks: list[Pick], iteration: int) -> list[str]:
+    """One task record per pick for `iteration`; a unit that comes back reopens its record."""
+    pipeline = project.pipeline
     have = mem.by_unit()
-    ds = project.pipeline.dataset
     ids = []
-    for i, (u, m) in enumerate(zip(units, describe(project, units))):
-        u = int(u)
-        m |= (extra or [{}] * len(units))[i]
+    for p in picks:
+        if p.unit is None:
+            ids.append(mem.add(p.kind, p.path, p.creator, iteration, p.hint, meta=dict(p.meta)))
+            continue
+        u = int(p.unit)
+        m = pipeline.site(u) | p.meta
         if u in have:
-            mem.reopen(have[u].id, kind, iteration, m)
+            mem.reopen(have[u].id, p.kind, iteration, m)
             ids.append(have[u].id)
         else:
-            ids.append(mem.add(kind, leaf(ds, u), "system", iteration, unit=u, meta=m))
-    return ids
-
-
-def post_explore(project: Project, mem: Memory, tasks: list[dict]) -> list[str]:
-    """One open `explore` task per non-empty judge task, at the view it points to, for the next
-    iteration. Its explorer pins the unit with `claim_task`; `view` keeps the judge's hint."""
-    t = project.iteration
-    ids = []
-    for task in tasks:
-        text = " ".join(str(task.get("task", "")).split())
-        if not text:
-            continue
-        path = str(task.get("path") or "").strip()
-        ids.append(mem.add("explore", path, "judge", t + 1, text, meta={"view": path or None}))
+            ids.append(
+                mem.add(p.kind, leaf(pipeline.dataset, u), p.creator, iteration, unit=u, meta=m)
+            )
     return ids

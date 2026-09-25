@@ -19,13 +19,15 @@ from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.memory import Memory, Record
 from dira.project import LABEL_COLUMNS, Project, timed
+from dira.samplers import Pick
 from dira.samplers import seed as seed_sampler
 
 
 def _seed(project: Project) -> dict:
     """Open the first cells and post `batch_size` uniform seed sites for this iteration."""
     cells, units = seed_sampler.pick(project)
-    tasks = meta.post_tasks(project, project.memory(), units, "seed")
+    picks = [Pick("seed", unit=u) for u in units]
+    tasks = meta.post(project, project.memory(), picks, project.iteration)
     return {"iteration": project.iteration, "cells": cells, "sites": units, "tasks": tasks}
 
 
@@ -63,7 +65,8 @@ def import_seed(project: Project, donor: Path) -> dict:
             f"seed_from {donor}: labels at units this run does not draw: {sorted(extra)[:5]}"
         )
     mem = project.memory()
-    ids = dict(zip(units, meta.post_tasks(project, mem, units, "seed")))
+    picks = [Pick("seed", unit=u) for u in units]
+    ids = dict(zip(units, meta.post(project, mem, picks, project.iteration)))
     classes = project.meta["classes"]
     jobs = []
     for r in rows.itertuples(index=False):
@@ -126,10 +129,10 @@ def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result
     pipeline, st = project.pipeline, mem.state()
     due = [x for x in mem.tasks("open", st=st) if x.iteration <= t]
     start = len(list(run_root.glob("j*"))) if run_root.exists() else 0  # job ids: j<t>_<n>
-    a, k = project.ablation, project.k
+    a = project.ablation
     rules = {
         "mistakes": bool(a["mistakes"]),
-        "judge": int(k["iters_per_epoch"]) > 0,
+        "judge": project.judged,
         "notes": bool(a["notes"]),
         "history": bool(a["history"]),
     }

@@ -1,15 +1,15 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Judge: side-by-side views of imagery and map, one sub-agent, a 1 to 10 score.
+"""The judge's review, behind `dira.samplers.judge.JudgeSampler`: side-by-side views of imagery and
+map, one sub-agent, a 1 to 10 score, and tasks for the labelers.
 
-The live judge draws `n_panels` fresh views of the spatial quadtree per iteration (random paths at
-distinct zooms in distinct cells, imagery beside map, the quadrant grid on both) and writes
-judge.json (what the stop rule reads). Its findings go to the spatial memory: one `judge` record
-per view at that view's path, one at the whole region with the score and what would reach 10,
-and the `explore` tasks it posts: location-free, each pointing at a view, for explorers to
-claim. The sheet keeps its native size.
-"""
+On the iteration that closes an epoch (`due`) it draws `n_panels` fresh views of the spatial
+quadtree (random paths at distinct zooms in distinct cells, imagery beside map, the quadrant grid
+on both) and writes judge.json (what the stop rule reads). Its findings go to the spatial memory:
+one `judge` record per view at that view's path and one at the whole region with the score and
+what would reach 10. The sampler turns its tasks into `explore` picks: each a sub-region with a
+hint, for an explorer to claim. The sheet keeps its native size."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from dira import meta, quadtree, read, spatial
+from dira import quadtree, read, spatial
 from dira.agents import prompts
 from dira.core import read_json
 from dira.project import Project
@@ -114,11 +114,9 @@ def due(project: Project, t: int | None = None) -> bool:
 
 
 def judge(project: Project, t: int | None = None) -> dict:
-    """Score iteration `t` (default: current) on fresh views, file the findings and the explore
-    tasks in the memory, and write judge.json (what the stop rule reads)."""
+    """Score iteration `t` (default: current) on fresh views, file the findings in the memory, and
+    write judge.json (what the stop rule reads); a judged iteration returns its judge.json."""
     t = project.iteration if t is None else t
-    if not due(project, t):
-        return {"iteration": t, "skipped": True}
     it = project.it_dir(t)
     filed = read_json(it / "judge.json")  # a resumed iteration: its findings are already filed
     if filed is not None:
@@ -157,6 +155,5 @@ def judge(project: Project, t: int | None = None) -> dict:
         path = str(v.get("path") or "").strip()
         if path in known:
             mem.add("judge", path, "judge", t, " ".join(str(v["note"]).split()))
-    out["explore"] = meta.post_explore(project, mem, tasks[: int(project.k["batch_size"])])
     (it / "judge.json").write_text(json.dumps(out, indent=1))
     return out

@@ -8,10 +8,12 @@ from pathlib import Path
 
 import numpy as np
 
-from dira import export, loop
+from dira import export, loop, sample
 from dira.agents.runner import read_jsonl
+from dira.core import read_json
 from dira.memory import Memory
 from dira.project import Project
+from dira.samplers.judge import JudgeSampler
 from tests.fixtures.fake_cli import calls, install
 
 
@@ -26,9 +28,10 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     batch = p.k["batch_size"]
     assert it0["label"]["n"] == batch and it0["label"]["failed"] == 0
     assert it0["label"]["labeled"] + it0["label"]["abstained"] == batch
-    assert it0["judge"]["score"] == 5 and log[1]["judge"]["score"] == 6
+    scores = [read_json(p.it_dir(t) / "judge.json")["score"] for t in (0, 1)]
+    assert scores == [5, 6]
     cap = round(p.k["similarity_uncertainty_split"] * batch)
-    nx = it0["next"]
+    nx = it0["sample"]
     assert nx["stop"] is False and nx["n_mistakes"] == min(it0["train"]["n_mistakes"], cap)
     assert len(nx["new_cells"]) == 3 and len(nx["next_sites"]) == batch
     assert log[1]["label"]["n"] == batch  # one job per task: mistakes and uncertain sites alike
@@ -88,6 +91,8 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert calls(tmp_path) == n_calls and out["n"] == 0 and out["dropped"] == 0
     assert p2.labels().equals(before) and s1["dropped"] >= 1
     n_records = len(m.state())
-    again = loop.judge(p2)  # judge.json stands in: no new job, no second set of records
-    assert again["score"] == 6 and calls(tmp_path) == n_calls and len(m.state()) == n_records
+    ctx = sample.context(p2)  # judge.json stands in: no new job, no second set of records
+    again = JudgeSampler().pick(ctx, np.array([], dtype=int), p2.k["batch_size"])
+    assert again == [] and read_json(p2.it_dir(1) / "judge.json")["score"] == 6  # no tasks posted
+    assert calls(tmp_path) == n_calls and len(m.state()) == n_records
     assert wall < 90, wall

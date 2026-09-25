@@ -139,7 +139,7 @@ def run(
     except Exception as exc:
         project.progress(error=f"{type(exc).__name__}: {exc}", stage="error")
         raise
-    _echo([{k: r[k] for k in ("iteration",)} | {"stop": r["next"]["stop"]} for r in log])
+    _echo([{k: r[k] for k in ("iteration",)} | {"stop": r["sample"]["stop"]} for r in log])
 
 
 @main.command()
@@ -229,7 +229,7 @@ def smoke(
         res = loop.iterate(project)
     except Exception as exc:  # the job diagnostics below are the point of a smoke test
         click.echo(f"iteration failed: {type(exc).__name__}: {exc}")
-        res = {"label": None, "judge": {}}
+        res = {"label": None}
     for d in sorted((cfg.run_root / "iterations" / "000" / "runs").glob("*/*")) + [
         cfg.run_root / "iterations" / "000" / "runs" / "judge"
     ]:
@@ -244,10 +244,11 @@ def smoke(
             f"wall={r['wall_s']:.1f}s tokens={r['tokens']} cost={r['cost_usd']} "
             f"tool_calls={calls} note={r['note']!r} stderr={err}"
         )
+    judge = read_json(cfg.run_root / "iterations" / "000" / "judge.json", {})
     _echo(
         {
             "label": res["label"],
-            "judge": {k: (res.get("judge") or {}).get(k) for k in ("score", "improve", "usd")},
+            "judge": {k: judge.get(k) for k in ("score", "improve", "usd")},
             "run_root": str(cfg.run_root),
         }
     )

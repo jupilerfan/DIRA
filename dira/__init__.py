@@ -4,9 +4,9 @@
 """DIRA: Distributed Imagery Reasoning Agents. Map one GeoTIFF from zero labels.
 
 The public API a `dira/pipeline.py` composes: `Pipeline`, the `Dataset` contract, `RasterDataset`
-and the built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, ...), the encoders and the
-trainer. Heavy imports (scikit-learn, rasterio) load on first use so the per-job unit server
-starts fast.
+and the built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, ...), the encoders, the
+trainer and the samplers. Heavy imports (scikit-learn, rasterio) load on first use so the per-job
+unit server starts fast.
 """
 
 from __future__ import annotations
@@ -24,8 +24,10 @@ if TYPE_CHECKING:
     from dira.encoders.external import SubprocessEncoder  # noqa: F401
     from dira.encoders.pixels import PixelStatsEncoder  # noqa: F401
     from dira.raster import RasterDataset  # noqa: F401
-    from dira.samplers import SampleContext, Sampler, UncertaintySampler  # noqa: F401
+    from dira.samplers import Pick, SampleContext, Sampler, UncertaintySampler  # noqa: F401
     from dira.samplers.diversity import DiversitySampler  # noqa: F401
+    from dira.samplers.judge import JudgeSampler  # noqa: F401
+    from dira.samplers.mistake import MistakeSampler  # noqa: F401
     from dira.trainers import RandomForestTrainer  # noqa: F401
 
 __version__ = "0.1.0"
@@ -44,8 +46,11 @@ _LAZY = {
     "RandomForestTrainer": "dira.trainers",
     "Sampler": "dira.samplers",
     "SampleContext": "dira.samplers",
+    "Pick": "dira.samplers",
     "UncertaintySampler": "dira.samplers",
     "DiversitySampler": "dira.samplers.diversity",
+    "JudgeSampler": "dira.samplers.judge",
+    "MistakeSampler": "dira.samplers.mistake",
 }
 __all__ = ["Pipeline", "Dataset", "Encoder", "IO_LOCK", "Model", "Trainer", *_LAZY]
 

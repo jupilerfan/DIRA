@@ -678,7 +678,7 @@ if (H.id && REC[H.id]) open(H.id); else if (H.job && D.jobs[H.job]) openJob(H.jo
 (function profile() {
   const P = D.profile, K = D.constants || {};
   const COLORS = {boot: '#b8b8b8', model: '#4c78a8', tool: '#59a14f', exit: '#8c8c8c', job: '#eeeeee',
-    seed: '#9c755f', label: '#4c78a8', features: '#f28e2b', train: '#f28e2b', judge: '#e15759', next: '#bab0ab'};
+    seed: '#9c755f', label: '#4c78a8', features: '#f28e2b', train: '#f28e2b', judge: '#e15759', sample: '#bab0ab', next: '#bab0ab'};
   const JOBCATS = ['boot', 'model', 'tool', 'exit'];
   const fmt = s => s >= 100 ? s.toFixed(0) + ' s' : s >= 10 ? s.toFixed(1) + ' s' : s.toFixed(2) + ' s';
   const pct = (a, b) => b > 0 ? (100 * a / b).toFixed(0) + '%' : '';

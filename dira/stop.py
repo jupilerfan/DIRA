@@ -39,7 +39,7 @@ def stop_check(project: Project) -> dict:
     usd = project.spent_usd()
     t = len(rows)
     scores = [r["score"] for r in rows if r["score"] is not None]
-    judged = int(k["iters_per_epoch"]) > 0
+    judged = project.judged
     out = {"stop": False, "reason": "", "iterations": t, "n_labels": n_labels, "usd": round(usd, 2)}
     if n_labels >= k["n_max"]:
         out |= {"stop": True, "reason": f"label budget {k['n_max']} reached"}

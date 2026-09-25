@@ -98,14 +98,13 @@ def test_workflow_primitives_and_readme_order():
         "VLM",
         "Trainer",
         "Map",
-        "Sampler",
-        "Judge",
+        "Samplers",
     }
     assert svg.find("svg:title", ns) is not None
     assert svg.find("svg:desc", ns) is not None
     colors = [ImageColor.getrgb(f"#{c}") for c in re.findall(r"#([0-9a-f]{3,6})\b", source)]
     assert all(color == (37, 99, 235) or len(set(color)) == 1 for color in colors)
-    assert len(svg.findall("svg:path[@class='loop']", ns)) == 7
+    assert len(svg.findall("svg:path[@class='loop']", ns)) == 5
     marker = svg.find("svg:defs/svg:marker[@id='loop-arrow']/svg:path", ns)
     assert marker is not None and marker.attrib["fill"] == "#2563eb"
     readme = (ROOT / "README.md").read_text()

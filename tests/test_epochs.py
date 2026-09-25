@@ -5,7 +5,11 @@
 and uncertain picks still happen every iteration, and the stop rule reads the judge's verdicts
 wherever they fall."""
 
-from dira import export, judge, loop, stop
+import numpy as np
+
+from dira import export, loop, sample, stop
+from dira.judge import due
+from dira.samplers.judge import JudgeSampler
 from tests.fixtures.fake_cli import calls, install
 from tests.fixtures.synthetic_project import fabricate, project, write_history
 
@@ -14,12 +18,11 @@ def test_judge_runs_on_epoch_ends_only(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     p = project(tmp_path, world, advanced={"iters_per_epoch": 2}, labelers=3)
     log = loop.run(p, 2)
-    assert [r["judge"].get("skipped") for r in log] == [True, None]
-    assert log[1]["judge"]["score"] == 5 and calls(tmp_path, "judge") == 1
     assert [t for t, d in p.iterations() if (d / "judge.json").exists()] == [1]
+    assert stop.history(p)[1]["score"] == 5 and calls(tmp_path, "judge") == 1
     it0 = p.it_dir(0)  # the unjudged iteration still trained and picked the next batch
     assert (it0 / "oof.parquet").exists() and (it0 / "map_class.npy").exists()
-    assert log[0]["next"]["n_explore"] == 0 and len(log[0]["next"]["next_sites"]) == 3
+    assert log[0]["sample"]["n_explore"] == 0 and len(log[0]["sample"]["next_sites"]) == 3
     assert [r["score"] for r in stop.history(p)] == [None, 5]
     report = open(log[1]["export"]["report"]).read()
     assert "judge every 2 iterations" in report and "## Judge, iteration 1: 5/10" in report
@@ -29,8 +32,10 @@ def test_judge_runs_on_epoch_ends_only(tmp_path, world, monkeypatch):
 def test_zero_disables_the_judge(synthetic_project):
     p = synthetic_project
     p.meta["constants"]["iters_per_epoch"] = 0
-    assert not judge.due(p) and judge.judge(p) == {"iteration": 0, "skipped": True}
     fabricate(p, n_mistakes=0)
+    assert not due(p) and not p.judged
+    assert JudgeSampler().pick(sample.context(p), np.array([], dtype=int), 3) == []
+    assert not (p.it_dir(0) / "judge.json").exists()
     assert "no judge" in open(export.export(p, 0)["report"]).read()
 
 

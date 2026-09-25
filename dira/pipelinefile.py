@@ -21,7 +21,15 @@ Edit this file to customize the project, then run `dira check` to validate it.
 `cfg` contains the settings from dira/config.toml as a dira.config.Config object.
 """
 
-from dira import Pipeline, RandomForestTrainer, UncertaintySampler, {dataset_cls}, {encoder_cls}
+from dira import (
+    JudgeSampler,
+    MistakeSampler,
+    Pipeline,
+    RandomForestTrainer,
+    UncertaintySampler,
+    {dataset_cls},
+    {encoder_cls},
+)
 
 
 def build(cfg) -> Pipeline:
@@ -44,7 +52,8 @@ def build(cfg) -> Pipeline:
         datasets=[data],
         encoder={encoder},
         trainer=RandomForestTrainer(),
-        sampler=UncertaintySampler(),  # Fills each batch; `dira.DiversitySampler()` clusters.
+        # In order, each filling what the ones before left; `dira.DiversitySampler()` clusters.
+        samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
     )
 '''
 ENCODERS = {

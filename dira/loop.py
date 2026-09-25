@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The loop as plain functions, shared by the MCP server and the CLI: label, train, judge, next,
+"""The loop as plain functions, shared by the MCP server and the CLI: label, train, sample,
 export; `run` drives them and writes progress.json for `status`."""
 
 from __future__ import annotations
@@ -9,9 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from dira import export as _export
-from dira import judge as _judge
 from dira import label as _label
-from dira import next as _next
+from dira import sample as _sample
 from dira import train as _train
 from dira.config import Config
 from dira.memory import Memory
@@ -19,10 +18,9 @@ from dira.project import Project, timed
 
 label = timed(_label.label, "label")
 train = timed(_train.train, "train")
-judge = timed(_judge.judge, "judge")
-next = timed(_next.next, "next")  # noqa: A001
+sample = timed(_sample.sample, "sample")
 seed = _label.seed  # label runs it itself on a project without tasks; here for tests and tools
-STAGES = (("label", label), ("train", train), ("judge", judge), ("next", next))
+STAGES = (("label", label), ("train", train), ("sample", sample))
 # The Copilot process keeps every session it served in memory (gigabytes per iteration), while
 # every new process asks GitHub's API for its MCP policy (an hourly quota shared by the account).
 # Replacing the process every few iterations bounds the memory without burning the quota.
@@ -49,9 +47,9 @@ def status(project: Project) -> dict:
 
 
 def iterate(project: Project) -> dict:
-    """One full pass: label the open tasks (seeding first on an empty project), train, judge
-    when the iteration closes an epoch, the stop check and the next batch, then the outputs of
-    this iteration."""
+    """One full pass: label the open tasks (seeding first on an empty project), train, sample
+    the next batch (the judge reviews the map when the iteration closes an epoch) with the stop
+    check, then the outputs of this iteration."""
     t = project.iteration
     out = {"iteration": t}
     for name, fn in STAGES:
@@ -71,8 +69,8 @@ def run(project: Project, iters: int) -> list[dict]:
     for _ in range(iters):
         r = iterate(project)
         log.append(r)
-        if r["next"]["stop"]:
-            reason = r["next"]["reason"]
+        if r["sample"]["stop"]:
+            reason = r["sample"]["reason"]
             break
     project.progress(finished=True, reason=reason, stage="done")
     return log

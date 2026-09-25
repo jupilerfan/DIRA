@@ -9,8 +9,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from dira import export, judge, meta, read, train
-from dira import next as next_
+from dira import export, read, sample, train
 from dira.memory import Memory
 from dira.raster import RasterDataset
 from tests.fixtures import rasters
@@ -53,7 +52,7 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
     assert (np.load(it / "map_class.npy") == -1).all() and len(
         pd.read_parquet(it / "oof.parquet")
     ) == 0
-    rows = meta.describe(p, [7, 9])  # no student: plain sites
+    rows = [p.pipeline.site(u) for u in (7, 9)]  # no student: plain sites
     assert all(set(r) == {"cell", "lat", "lon"} for r in rows)
     p.write_labels(
         pd.DataFrame(
@@ -63,10 +62,11 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
             }
         )
     )
-    assert set(meta.describe(p, [7])[0]) == {"cell", "lat", "lon"}  # jobs all failed
+    assert set(p.pipeline.site(7)) == {"cell", "lat", "lon"}  # jobs all failed
     p.meta["constants"]["iters_per_epoch"] = 0
-    assert judge.judge(p)["skipped"]
-    nx = next_.next(p)
+    assert not p.judged
+    nx = sample.sample(p)
+    assert not (p.it_dir(0) / "judge.json").exists()
     assert not nx["stop"] and nx["n_mistakes"] == 0 and len(nx["uncertain"]) == p.k["batch_size"]
     assert not any(np.isin(nx["uncertain"], [650]))
     exported = export.export(p, 0)

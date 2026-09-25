@@ -71,7 +71,7 @@ def test_recipient_starts_from_the_donors_first_batch(tmp_path, world, monkeypat
     assert out["label"]["n"] == 0 and out["label"]["total_labels"] == batch - 1
     assert len(pd.read_parquet(p.root / "iterations" / "000" / "labels.parquet")) == batch - 1
     assert (p.root / "iterations" / "000" / "map_class.npy").exists()
-    assert len(out["next"]["next_sites"]) == batch
+    assert len(out["sample"]["next_sites"]) == batch
     again = loop.iterate(p)
     s = again["label"]
     assert s["n"] == batch and p.iteration == 2

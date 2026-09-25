@@ -16,7 +16,8 @@ def test_demo_pipeline_passes_with_timings(project_dir):
     assert out["encoder"]["shape"] == [64 * 64, 9] and out["encoder"]["nan_share"] == 0.0
     assert out["trainer"]["proba_shape"] == [40, 4]
     o = out["sampler"]  # the loop's spacing rule keeps picks 140 m apart inside four cells
-    assert o["name"] == "UncertaintySampler" and 1 <= o["picked"] <= o["asked"] == 10
+    assert o["names"] == ["JudgeSampler", "MistakeSampler", "UncertaintySampler"]
+    assert 1 <= o["picked"] <= o["asked"] == 10
     assert {"window_s", "region_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
     assert out["timings"]["window_s"] < 0.5
 
@@ -43,7 +44,7 @@ def test_custom_trainer_and_encoder_pass(project_dir):
     cfg = project_dir
     src = cfg.pipeline_path.read_text()
     src = src.replace("trainer=RandomForestTrainer(n_estimators=50)", "trainer=Nearest()")
-    src = src.replace("sampler=UncertaintySampler()", "sampler=Random()")
+    src = src.replace("UncertaintySampler()]", "Random()]")
     src = src.replace(
         "encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir)", "encoder=Means(data)"
     )
@@ -77,7 +78,7 @@ class Random:
     out = check.check(config.load(cfg.project_dir))
     assert out["ok"], out["errors"]
     assert out["pipeline"]["trainer"] == "Nearest" and out["encoder"]["shape"][1] == 3
-    assert out["sampler"]["name"] == "Random" and out["sampler"]["picked"] == 10
+    assert out["sampler"]["names"][-1] == "Random" and out["sampler"]["picked"] == 10
     assert np.isfinite(out["timings"]["fit_s"])
 
 

@@ -4,7 +4,8 @@
 """Diversity sampler: k-means over a random sample of the candidates in standardized feature
 space, `k` chosen by silhouette between the batch size and `k_max`, and the unit nearest each
 cluster's centre labeled, so a batch spans the imagery's kinds rather than its most uncertain
-pixels. Off by default: set `sampler=DiversitySampler()` in `dira/pipeline.py`."""
+pixels. Off by default: put `DiversitySampler()` in place of `UncertaintySampler()` in
+`dira/pipeline.py`."""
 
 from __future__ import annotations
 

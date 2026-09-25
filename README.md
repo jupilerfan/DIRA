@@ -5,7 +5,7 @@
 
 DIRA (Distributed Imagery Reasoning Agents) turns remote sensing imagery into a map by using Vision-language models to create and improve on its own labels. It connects to your coding assistant through the Model Context Protocol (MCP).
 
-DIRA can be used in Copilot CLI, Claude Code, or Codex. It uses `Samplers` to know where to label, it then assigns those locations in parallel to VLMs for labeling, and fits a `Trainer` model on the labels to create a map that is used for generate feedback and prepare the next iteration of labeling. This process does not require ground-truth data and instead relies on the VLM's reasoning capability and feature-label alignment to generate feedback.
+DIRA can be used in Copilot CLI, Claude Code, or Codex. It runs `Samplers` to decide where to label: the judge sampler reviews the map and posts search tasks, the mistake sampler flags labels the model disputes, and the uncertainty sampler picks the least certain units. It assigns those tasks in parallel to VLMs for labeling, and fits a `Trainer` model on the labels to create a map that is used to generate feedback and prepare the next iteration of labeling. This process does not require ground-truth data and instead relies on the VLM's reasoning capability and feature-label alignment to generate feedback.
 
 At the end, you get a core set of labels, a map, and a diagnostic report.
 
@@ -32,7 +32,7 @@ For Coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 
 ## Use
 
-![DIRA workflow: a Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery to the VLM labelers and, through the Encoder, features to the Trainer. Blue arrows show the loop: labelers work the Tasks in parallel, the Trainer learns a Map of classes and uncertainty, the Judge reviews the map and names what to find, the Sampler picks the least certain sites, and both post the next tasks.](docs/assets/dira-workflow.svg)
+![DIRA workflow: a Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery to the VLM labelers and, through the Encoder, features to the Trainer. Blue arrows show the loop: labelers work the Tasks in parallel, the Trainer learns a Map of classes and uncertainty, and the Samplers read the map and post the next tasks: the judge sampler reviews the map and names what to find, the mistake sampler flags labels the student disputes, and the uncertainty sampler picks the least certain sites.](docs/assets/dira-workflow.svg)
 
 ### From imagery to a map
 
@@ -41,12 +41,13 @@ the predicted land-cover map improves on the right. No starting labels are suppl
 
 ![NAIP mapping from start to finish: an aerial image gains class-colored label markers while the predicted map develops over ten iterations.](docs/assets/dira-labeling.gif)
 
-### Judge-guided navigation
+### Search tasks from the judge sampler
 
-The judge turns map errors into short tasks. Three parallel labelers zoom into the imagery
-and label useful sites. This separate NAIP run replays their recorded navigation and labels.
+The judge sampler turns map errors into short search tasks. Three parallel labelers zoom into
+the imagery and label useful sites. This separate NAIP run replays their recorded navigation and
+labels.
 
-![Three parallel labelers follow the judge's tasks, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
+![Three parallel labelers follow the judge sampler's tasks, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
 
 *Imagery: USDA NAIP. Tasks are shortened for readability.
 [Animation sources and rebuild instructions](docs/animations/README.md).*
@@ -78,7 +79,7 @@ Each iteration updates these files in `dira/out/<name>/`:
 DIRA stores project state in the project's `dira/` folder:
 
 - `config.toml` stores settings.
-- `pipeline.py` connects the dataset, encoder, trainer, and sampler.
+- `pipeline.py` connects the dataset, encoder, trainer, and samplers.
 - `BRIEF.md` holds the labelers' brief, if you use one.
 - `cache/` holds prepared imagery and cached data.
 - `runs/<name>/` holds labels, agent memory, and every job's transcript.
@@ -103,7 +104,8 @@ the new run its own `name`.
 Edit `dira/pipeline.py` to customize the four components below:
 
 ```python
-from dira import Pipeline, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
+from dira import (JudgeSampler, MistakeSampler, Pipeline, PixelStatsEncoder, RandomForestTrainer,
+                  RasterDataset, UncertaintySampler)
 
 
 def build(cfg) -> Pipeline:
@@ -116,7 +118,7 @@ def build(cfg) -> Pipeline:
         datasets=[data],
         encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
         trainer=RandomForestTrainer(),
-        sampler=UncertaintySampler(),
+        samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
     )
 ```
 
@@ -134,14 +136,20 @@ Each row describes one unit using `d` features.
 The default `PixelStatsEncoder` calculates each band's mean and standard deviation within
 each unit. `DinoV2Encoder` requires the `dinov2` extra. Any encoder that uses PyTorch must run in a separate process through `dira.SubprocessEncoder`.
 
-### Sampler: choose where to label next
+### Samplers: choose where to label next
 
-A `Sampler` provides `pick(ctx, candidates, n) -> units`. The `ctx` object contains the
-current map, uncertainty, features, and spacing rule.
+A `Sampler` provides `pick(ctx, candidates, n)` and returns up to `n` picks. A pick is a unit id
+from `candidates` or a `dira.Pick`, which names a unit or a quadtree sub-region (`path`) and may
+carry a `hint` the labeler reads with the task. The `ctx` object holds the current map,
+uncertainty, features, spacing rule, and the run.
 
-The default `UncertaintySampler` selects the least certain units in each predicted class.
-`DiversitySampler` clusters a sample of the candidates in feature space and selects the unit
-nearest each cluster centre; set `sampler=DiversitySampler()` in `pipeline.py` to use it.
+`Pipeline.samplers` runs in order after each training step and defaults to the three built-ins.
+`JudgeSampler` runs on the iteration that closes an epoch: a sub-agent scores paired imagery and
+map views and posts up to three sub-region tasks with a hint saying what to find.
+`MistakeSampler` posts a review at each label the cross-validated model disputes.
+`UncertaintySampler` fills the remaining slots with the least certain units in each predicted
+class. `DiversitySampler` clusters a sample of the candidates in feature space and selects the
+unit nearest each cluster centre; put it in place of `UncertaintySampler()` to use it.
 
 ### Trainer: learn from the labels
 
@@ -159,10 +167,9 @@ class XGBoostTrainer:
         return clf
 ```
 
-An epoch is `iters_per_epoch` iterations (default `min(max_iters, 3)`). The judge reviews the
-map once at the end of each epoch; between reviews, the loop still trains after every iteration and
-picks the next sites from the model's mistakes and uncertainty. Set `iters_per_epoch = 0` in
-`[project]` to run without a judge.
+An epoch is `iters_per_epoch` iterations (default `min(max_iters, 3)`). The judge sampler runs
+once at the end of each epoch; the other samplers run after every iteration. Set
+`iters_per_epoch = 0` in `[project]` to run without the judge sampler.
 
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
 `timeout_s`, `effort`, `new_cells_per_iter`, `min_sep_m`, `similarity_uncertainty_split`, and
@@ -189,7 +196,7 @@ shipped; a run freezes the section it was created with.
 | `timeseries` | `true` | `read` serves the clearest time step only: no `period`, no `stat`. |
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
-| `mistakes` | `true` | No mistake reviews are posted; `review_mistake` is not offered. |
+| `mistakes` | `true` | The mistake sampler posts nothing; `review_mistake` is not offered. |
 | `holdout_cells` | `[]` | Cell ids the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 

@@ -22,8 +22,9 @@ from dira.agents import runners
 
 INSTRUCTIONS = """\
 DIRA turns one GeoTIFF into a class map without a starting set of labels. Agents label
-locations through your coding CLI. A random forest learns from those labels, a judge reviews
-the map, and a sampler selects more locations to label.
+locations through your coding CLI. A random forest learns from those labels, and samplers pick
+where to label next: labels the model disputes, regions a judge flags on the map, and the least
+certain units.
 
 Project state is stored in ./dira: config.toml, pipeline.py, BRIEF.md, cache/, runs/<name>/, and
 out/<name>/. The server provides six tools. The dira://contracts resource explains the Dataset,
@@ -41,8 +42,8 @@ Follow these steps in order:
    With `research`, research the area, season, and ways to tell the classes apart on the web,
    then write dira/BRIEF.md. With `provided`, use text from the user. With `infer`, the default,
    work from the imagery alone. Show the defaults for all other settings: unit size, labelers
-   per iteration, iterations, iterations per epoch (the judge reviews the map once per epoch;
-   0 turns it off), runner, models, encoder, trainer, and a one-sentence description of the
+   per iteration, iterations, iterations per epoch (the judge sampler reviews the map once per
+   epoch; 0 turns it off), runner, models, encoder, trainer, and a one-sentence description of the
    imagery. The unit is the output map's pixel. By default it is one input pixel, so the map
    has the input's resolution; say this in plain words with `suggest.unit_m` and
    `suggest.n_units`, and have the user confirm it or choose a coarser unit. When
@@ -99,7 +100,8 @@ Install any packages your pipeline imports in the environment that runs `dira se
 unit server and the detached run use that same Python interpreter.
 
 ```python
-from dira import Pipeline, PixelStatsEncoder, RandomForestTrainer, RasterDataset, UncertaintySampler
+from dira import (JudgeSampler, MistakeSampler, Pipeline, PixelStatsEncoder, RandomForestTrainer,
+                  RasterDataset, UncertaintySampler)
 
 
 def build(cfg) -> Pipeline:
@@ -110,7 +112,8 @@ def build(cfg) -> Pipeline:
                          cache_dir=cfg.cache_dir)
     return Pipeline(name=cfg.name, classes=list(p["classes"]), colors=list(p.get("colors", [])),
                 datasets=[data], encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
-                trainer=RandomForestTrainer(), sampler=UncertaintySampler())
+                trainer=RandomForestTrainer(),
+                samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()])
 ```
 
 ## Dataset (`dira.Dataset`, abstract)
@@ -234,20 +237,39 @@ accepts `sample_weight`.
 
 ## Sampler
 
-Provide `pick(where, candidates, n) -> list[int]`. Return up to `n` different unit IDs from
-`candidates`, which contains valid, unlabeled units that are not already queued.
+Provide `pick(ctx, candidates, n) -> list[int] | list[Pick]`. Return up to `n` picks. A plain
+`int` is a unit ID from `candidates`, which contains valid, unlabeled units that are not already
+queued; it becomes a task of the sampler's `kind` attribute (default `uncertain`). A `dira.Pick`
+names a unit (`unit=`) or a sub-region of the quadtree (`path=`, such as `"3/1/4"`; `""` is the
+whole region) and may carry a `hint`, a sentence the labeler reads with the task, plus `kind` and
+`meta`. A labeler who claims a sub-region task navigates the quadtree from that region and pins
+one unit with `claim_task`.
 
 The `ctx` argument is a `dira.SampleContext` object with these fields: `map_class` (-1 means
 unmapped), `uncertainty` (1 minus the highest class probability), `features`, `unit_xy`,
-`min_sep_m`, and `rng` (a random number generator seeded for each iteration).
+`min_sep_m`, `rng` (a random number generator seeded for each iteration), and `project` (the run:
+its files, memory, and agents; `None` inside `check`, where a sampler that needs it returns
+nothing).
 
-`dira.UncertaintySampler` (the default) takes the least certain units of each predicted class;
-`dira.DiversitySampler` takes the unit nearest each cluster centre of the candidates' features.
+`Pipeline.samplers` is a list. After each training step the loop asks each sampler in order for
+the batch slots that remain. The default is `[JudgeSampler(), MistakeSampler(),
+UncertaintySampler()]`:
 
-The loop keeps only distinct units from the candidate list, up to `n`. The judge's explore tasks
-and reviews of possible labeling mistakes also contribute to each batch. Those mechanisms are
-fixed and cannot be replaced by a custom sampler; the `[ablation]` section of dira/config.toml,
-described in the README, can turn them off for controlled experiments.
+- `dira.JudgeSampler` runs on the iteration that closes an epoch (`[project] iters_per_epoch`,
+  default `min(max_iters, 3)`; 0 turns it off). A sub-agent using `[runner] judge_model` scores
+  `n_panels` paired imagery-and-map views from 1 to 10, writes judge.json, saves its findings to
+  memory, and posts up to three sub-region tasks whose hint says which class to look for and how.
+- `dira.MistakeSampler` posts a review task at each labeled unit whose label the cross-validated
+  model disputes with high confidence, the most confident first, up to
+  `[advanced] similarity_uncertainty_split` of the batch. `[ablation] mistakes = false` turns it
+  off.
+- `dira.UncertaintySampler` fills the remaining slots with the least certain units of each
+  predicted class, `min_sep_m` apart. `dira.DiversitySampler` instead takes the unit nearest each
+  cluster centre of the candidates' features.
+
+Replace the last entry to change how the batch is filled (`sampler=` does the same), drop an
+entry to remove that mechanism, or add your own sampler anywhere in the list. A pick that repeats
+a unit or a plain unit outside `candidates` raises an error.
 
 ## Brief (dira/BRIEF.md)
 

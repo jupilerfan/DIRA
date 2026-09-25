@@ -151,7 +151,7 @@ def _trainer(pipeline: Pipeline, X: np.ndarray, out: dict, n_fake: int) -> None:
 
 def _sampler(pipeline: Pipeline, X: np.ndarray, out: dict, cfg: Config) -> None:
     from dira.config import constants_for
-    from dira.samplers import SampleContext, sanitize
+    from dira.samplers import SampleContext, fill
 
     ds = pipeline.dataset
     cand = pipeline.units_in(pipeline.cell_ids[:4])  # a few cells: enough to exercise the contract
@@ -161,16 +161,17 @@ def _sampler(pipeline: Pipeline, X: np.ndarray, out: dict, cfg: Config) -> None:
     unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
     unc[cand] = rng.random(len(cand))
     sep = float(constants_for(cfg, ds.unit_m)["min_sep_m"]) if ds.unit_xy is not None else 0.0
-    ctx = SampleContext(
+    ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out
         map_class=map_class, uncertainty=unc, features=X, unit_xy=ds.unit_xy, min_sep_m=sep, rng=rng
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
-    picks = sanitize(pipeline.sampler.pick(ctx, cand, n), cand, n)
+    picked = len(fill(pipeline.samplers, ctx, cand, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
-    if n and not picks:
-        raise ValueError("pick() returned no unit")
-    out["sampler"] = {"name": type(pipeline.sampler).__name__, "picked": len(picks), "asked": n}
+    if n and not picked:
+        raise ValueError("no sampler picked a unit")
+    names = [type(s).__name__ for s in pipeline.samplers]
+    out["sampler"] = {"names": names, "picked": picked, "asked": n}
 
 
 def _subclasses(pipeline) -> None:

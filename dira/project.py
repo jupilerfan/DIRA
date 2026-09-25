@@ -161,6 +161,16 @@ class Project:
         return dict(self.k["ablation"])
 
     @property
+    def judged(self) -> bool:
+        """A judge reviews this run's map once per epoch and posts explore tasks: the cadence is
+        on and a sampler of that kind is in the pipeline."""
+        from dira.samplers import kind_of
+
+        return int(self.k["iters_per_epoch"]) > 0 and any(
+            kind_of(s) == "explore" for s in self.pipeline.samplers
+        )
+
+    @property
     def holdout(self) -> set[int]:
         """Cells the loop never samples; the map still covers them."""
         return {int(c) for c in self.ablation["holdout_cells"]}

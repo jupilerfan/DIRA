@@ -63,7 +63,7 @@ def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
     job = run_dir.name if run_dir else "tool"
     mem = project.memory()
     ex = spatial.Explorer(project, pipeline, mem, job)
-    explore = int(project.k["iters_per_epoch"]) > 0  # only a judge posts explore tasks
+    explore = project.judged  # only a judge posts explore tasks
     fns: dict = read.tools(
         pipeline.datasets,
         unit,

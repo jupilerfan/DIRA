@@ -2,20 +2,21 @@
 # Licensed under the MIT License.
 
 """The contract between the loop and a user's pipeline: `Pipeline` composes the `Dataset`s the
-agents read, the `Encoder` that turns units into features and the `Trainer` that learns the map."""
+agents read, the `Encoder` that turns units into features, the `Trainer` that learns the map and
+the `Sampler`s that pick where to label next."""
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 
 from dira.dataset import Dataset
-from dira.samplers import Sampler, UncertaintySampler
+from dira.samplers import Sampler, default_samplers
 
 
 class Encoder(Protocol):
@@ -42,9 +43,15 @@ class Pipeline:
     encoder: Encoder
     trainer: Trainer
     colors: list[str] = field(default_factory=list)
-    sampler: Sampler = field(default_factory=UncertaintySampler)  # picks the batch fill
+    # asked in order after each training step; their picks fill the batch
+    samplers: list[Sampler] = field(default_factory=default_samplers)
+    sampler: InitVar[Sampler | None] = None  # the fill alone: replaces the last default sampler
     # answers a labeler may give instead of a class, stored as that class: {"other": ["water"]}
     subclasses: dict[str, list[str]] = field(default_factory=dict)
+
+    def __post_init__(self, sampler: Sampler | None) -> None:
+        if sampler is not None:
+            self.samplers[-1] = sampler
 
     def codes(self) -> dict[str, int]:
         """Lower-cased class and subclass names to the class code an answer is stored as."""

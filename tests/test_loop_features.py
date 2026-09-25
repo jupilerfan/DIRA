@@ -41,7 +41,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     nx0 = json.loads((it / "next.json").read_text())
     assert nx0["n_explore"] == 1  # the judge's explore task counts against the batch
     posted = sum(len(v) for v in nx0["tasks"].values())
-    assert nx0["n_explore"] + posted == k["batch_size"]
+    assert posted == k["batch_size"] and len(nx0["tasks"]["explore"]) == 1
     assert nx0["n_mistakes"] == len(nx0["tasks"]["mistake"]) == len(reviewers) >= 1
     assert log[1]["label"]["n"] == k["batch_size"]  # one job per task, one iteration
     s1 = log[1]["label"]
@@ -99,7 +99,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     assert ex[0].events[-1]["text"].startswith("label: ") and ex[0].path.count("/") == 2
     assert ex[1].status == "open" and ex[1].iteration == 2  # posted by judge 1
     assert jd["tasks"] == [{"task": "fake: find water the map misses", "path": ""}]
-    assert jd["explore"] == [ex[0].id] and all("path" in m_ for m_ in jd["panels_meta"])
+    assert nx0["tasks"]["explore"] == [ex[0].id] and all("path" in m_ for m_ in jd["panels_meta"])
     nx1 = json.loads((it1 / "next.json").read_text())
     assert ex[0].unit not in nx1["next_sites"]
     assert nx0["n_explore"] == 1 and nx0["min_sep_m"] == 140.0 and nx0["stop"] is False

@@ -9,11 +9,10 @@ import pytest
 import rasterio
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import export, judge, loop, meta, quadtree, read, spatial, train
+from dira import export, judge, loop, meta, quadtree, read, sample, spatial, train
 from dira.memory import Memory
-from dira.next import next as next_step
 from dira.project import LABEL_COLUMNS
-from dira.samplers import seed
+from dira.samplers import Pick, seed
 from tests.fixtures.fake_cli import install
 from tests.fixtures.synthetic_project import fabricate, project
 
@@ -34,7 +33,7 @@ def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     assert valid[out["sites"]].all() and len(out["sites"]) == p.k["batch_size"]
     assert all(len(p.pipeline.units_in(c)) for c in out["cells"])
     fabricate(p, n_mistakes=5)
-    res = next_step(p)
+    res = sample.sample(p)
     picks = np.array(res["uncertain"], int)
     assert len(picks) and valid[picks].all()
     opened = set()
@@ -97,9 +96,8 @@ def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     pipeline = p.pipeline
     _mask(pipeline, lambda r, c: (r >= 32) | (c >= 32))
     m = Memory(p.root)
-    p.meta["iteration"] = -1  # explore tasks are posted for the next iteration
-    (gid,) = meta.post_explore(p, m, [{"task": "water", "path": ""}])
-    p.meta["iteration"] = 0
+    pick = Pick("explore", hint="water", creator="judge", meta={"view": None})
+    (gid,) = meta.post(p, m, [pick], 0)
     m.pick([gid], "j0_00")
     ex = spatial.Explorer(p, pipeline, m, "j0_00")
     cap, _ = ex.view()

@@ -15,7 +15,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from dira import config, loop, memory, read, spatial, stop, train
-from dira import next as next_
+from dira import sample as sample_
 from dira.agents import prompts, runner
 from dira.agents.unit_server import job_tools
 from dira.memory import Memory
@@ -149,9 +149,9 @@ def test_labelers_without_tools_get_one_image_each(tmp_path, world, monkeypatch,
     it0 = log[0]
     assert it0["label"]["n"] == 6 and it0["label"]["failed"] == 0
     assert it0["label"]["unclaimed"] == 0 and it0["label"]["labeled"] == 6
-    assert it0["judge"] == {"iteration": 0, "skipped": True}
-    assert it0["next"]["n_mistakes"] == 0 and not it0["next"]["stop"]
-    assert "early stop off" in it0["next"]["reason"]
+    assert not (p.it_dir(0) / "judge.json").exists()
+    assert it0["sample"]["n_mistakes"] == 0 and not it0["sample"]["stop"]
+    assert "early stop off" in it0["sample"]["reason"]
     jobs = sorted((p.root / "iterations" / "000" / "runs" / "label").glob("j0_*"))
     assert len(jobs) == 6
     for d in jobs:
@@ -179,7 +179,7 @@ def test_holdout_cells_are_never_sampled_but_still_mapped(tmp_path, world):
     train.train(p)
     mc = np.load(p.it_dir(0) / "map_class.npy")
     assert (mc[p.pipeline.units_in(held)] >= 0).all()  # the map covers the held-out cells
-    out = next_.next(p)
+    out = sample_.sample(p)
     sites = np.asarray(out["next_sites"], dtype=int)
     assert len(sites) == p.k["batch_size"] and not np.isin(cell[sites], held).any()
     m = p.memory()

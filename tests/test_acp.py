@@ -16,6 +16,7 @@ from PIL import Image
 from dira import diagnostics, export, loop, memory
 from dira.agents import acp, prompts, runner
 from dira.agents.runner import read_jsonl
+from dira.core import read_json
 from dira.memory import Memory
 from dira.project import Project
 from tests.conftest import LABELERS
@@ -45,7 +46,7 @@ def test_one_process_serves_a_whole_iteration(synthetic_project, tmp_path, monke
     out = loop.iterate(p)
     assert out["label"]["n"] == LABELERS and out["label"]["failed"] == 0
     assert out["label"]["labeled"] + out["label"]["abstained"] == LABELERS
-    assert out["judge"]["score"] == 5
+    assert read_json(p.it_dir(0) / "judge.json")["score"] == 5
     assert calls(tmp_path) == 1  # labelers and judge: sessions of one `copilot --acp`
     job = p.it_dir(0) / "runs" / "label" / "j0_00"
     res = json.loads((job / "result.json").read_text())

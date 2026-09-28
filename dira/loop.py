@@ -6,6 +6,7 @@ export; `run` drives them and writes progress.json for `status`."""
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from dira import export as _export
@@ -39,6 +40,13 @@ def create(root: Path, cfg: Config) -> dict:
     donor = cfg.project.get("seed_from")  # another run's first batch instead of labeling one
     if donor:
         _label.import_seed(p, Path(str(donor)).expanduser())
+    prior = cfg.project.get("continue_from")  # a finished run's labels, notes and findings
+    if prior:
+        try:
+            _label.import_run(p, Path(str(prior)).expanduser())
+        except Exception:
+            shutil.rmtree(p.root)  # no half-made run for a resume to pick up without the labels
+            raise
     return status(p)
 
 

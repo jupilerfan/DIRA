@@ -22,6 +22,8 @@ from dira.project import LABEL_COLUMNS, Project, timed
 from dira.samplers import Pick
 from dira.samplers import seed as seed_sampler
 
+USER_JOB = "user"  # the `job` of labels a person set by hand (a web client's edits)
+
 
 def _seed(project: Project) -> dict:
     """Open the first cells and post `batch_size` uniform seed sites for this iteration."""
@@ -40,12 +42,9 @@ def import_seed(project: Project, donor: Path) -> dict:
     training. The donor must be the same case, seed and batch: this run draws the same sites and
     checks the donor labeled them. Only labels move; the donor's notes and later drops stay."""
     donor = Path(donor)
-    if not (donor / "project.json").exists() or not (donor / "labels.parquet").exists():
+    if not (donor / "labels.parquet").exists():
         raise ValueError(f"seed_from {donor}: not a run with labels")
-    d = Project(donor)
-    for key in ("n_units", "side", "classes"):
-        if project.meta[key] != d.meta[key]:
-            raise ValueError(f"seed_from {donor}: {key} differs from this run's")
+    d = _donor(project, donor, "seed_from")
     for key in ("seed", "batch_size", "new_cells_per_iter"):
         if project.k[key] != d.k[key]:
             raise ValueError(f"seed_from {donor}: {key} {d.k[key]} differs from {project.k[key]}")
@@ -85,6 +84,58 @@ def import_seed(project: Project, donor: Path) -> dict:
         "n": int(len(rows)),
         "abstained": int((rows["label"] < 0).sum()),
         "open": int(len(units) - len(rows)),
+    }
+
+
+def _donor(project: Project, donor: Path, key: str) -> Project:
+    """Another run on this run's grid and classes, which `key` imports from."""
+    if not (donor / "project.json").exists():
+        raise ValueError(f"{key} {donor}: not a run")
+    d = Project(donor)
+    for k in ("n_units", "side", "classes"):
+        if project.meta[k] != d.meta[k]:
+            raise ValueError(f"{key} {donor}: {k} differs from this run's")
+    return d
+
+
+def import_run(project: Project, donor: Path) -> dict:
+    """Continue from another run of the same grid and classes: its active labels (the latest per
+    unit) become this run's iteration-0 labels, each posted as a seed task done by the donor, so
+    iteration 0 trains on them; their cells and the donor's cells open, and the donor's notes
+    and latest judge findings carry over."""
+    donor = Path(donor)
+    d = _donor(project, donor, "continue_from")
+    rows = d.active_labels().sort_values("iteration", kind="stable")
+    rows = rows.drop_duplicates("unit", keep="last").reset_index(drop=True)
+    if rows.empty:
+        raise ValueError(f"continue_from {donor}: no labels")
+    pipeline, by = project.pipeline, donor.name
+    cells = {int(c) for c in pipeline.unit_cell[rows["unit"].to_numpy(dtype=int)]}
+    project.meta["active_cells"] = sorted(
+        set(project.meta["active_cells"]) | cells | set(d.meta["active_cells"])
+    )
+    project.save()
+    mem = project.memory()
+    classes = project.meta["classes"]
+    tasks = []
+    for r in rows.to_dict("records"):
+        u = int(r["unit"])
+        answer = r["answer"] if isinstance(r["answer"], str) else classes[int(r["label"])]
+        text = f"label: {answer} ({r['confidence']}). {r['reason']}"
+        tasks.append((meta.leaf(pipeline.dataset, u), u, pipeline.site(u), text))
+    mem.add_answered(tasks, by, "seed", 0)
+    dm = d.memory()
+    st = dm.state()
+    carried = dm.notes(st) + dm.judge_latest(st)
+    for x in carried:  # "<donor>/<creator>": a rollback here never reads it as one of its jobs
+        mem.add(x.kind, x.path, f"{by}/{x.creator}", 0, x.text, x.unit, x.meta)
+    jobs = [f"{by}:{j}" for j in rows["job"]]
+    project.write_labels(rows.assign(iteration=0, dropped=False, job=jobs)[LABEL_COLUMNS])
+    return {
+        "donor": str(donor),
+        "n": int(len(rows)),
+        "cells": sorted(cells),
+        "memory": len(carried),
     }
 
 
@@ -217,7 +268,6 @@ def label(project: Project) -> dict:
             f"iteration {t}: none of the {len(results)} labelers reached the unit server; "
             "check the CLI's login and resume"
         )
-    old = project.labels()
     st = mem.state()
     reviews = [  # this iteration's verdicts, from the log: a task reopened later keeps them
         (x, e)
@@ -226,10 +276,17 @@ def label(project: Project) -> dict:
         if e["op"] == "review" and e["by"] in results
     ]
     drops = [int(x.unit) for x, e in reviews if e["decision"] == "drop" and x.unit is not None]
-    old.loc[old["unit"].isin(drops) & (old["iteration"] < t), "dropped"] = True
-    new = pd.DataFrame(rows, columns=old.columns)
-    keep = ~(old["iteration"].eq(t) & old["unit"].isin(new["unit"]))
-    project.write_labels(pd.concat([old[keep], new], ignore_index=True))
+    new = pd.DataFrame(rows, columns=LABEL_COLUMNS)
+
+    def merge(old: pd.DataFrame) -> pd.DataFrame:
+        old.loc[old["unit"].isin(drops) & (old["iteration"] < t), "dropped"] = True
+        # a label the user set during this wave outranks a labeler's answer at the same unit
+        user = old["job"].eq(USER_JOB) & old["iteration"].eq(t) & ~old["dropped"]
+        mine = new[~new["unit"].isin(old.loc[user, "unit"])]
+        keep = ~(old["iteration"].eq(t) & old["unit"].isin(mine["unit"]) & old["job"].ne(USER_JOB))
+        return pd.concat([old[keep], mine], ignore_index=True)
+
+    project.edit_labels(merge)
     if results:  # a resumed iteration with nothing left to do leaves no ledger line
         project.ledger(
             {"stage": "label", "n": len(results), "usd": round(usd, 4), "jobs": sorted(results)}

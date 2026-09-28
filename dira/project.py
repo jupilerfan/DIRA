@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import atexit
+import fcntl
 import json
 import os
 import shutil
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import wraps
 from pathlib import Path
@@ -49,7 +51,16 @@ atexit.register(_PIPELINES.clear)
 
 
 # project keys a resume may change (loop bounds and text), plus `seed_from`, consumed at create
-RESUMABLE = ("labelers", "max_iters", "iters_per_epoch", "budget_usd", "brief", "name", "seed_from")
+RESUMABLE = (
+    "labelers",
+    "max_iters",
+    "iters_per_epoch",
+    "budget_usd",
+    "brief",
+    "name",
+    "seed_from",
+    "continue_from",
+)
 
 
 def load_pipeline(project: Project) -> Pipeline:
@@ -249,6 +260,18 @@ class Project:
                 df[c] = None
         df[LABEL_COLUMNS].reset_index(drop=True).to_parquet(tmp, index=False)
         os.replace(tmp, self.root / "labels.parquet")
+
+    @contextmanager
+    def labels_lock(self) -> Iterator[None]:
+        """Held around every read-modify-write of labels.parquet, so a user's edit made while a
+        wave runs is neither lost nor overwritten."""
+        with (self.root / "labels.lock").open("a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def edit_labels(self, fn: Callable[[pd.DataFrame], pd.DataFrame]) -> None:
+        with self.labels_lock():
+            self.write_labels(fn(self.labels()))
 
     def active_labels(self) -> pd.DataFrame:
         df = self.labels()

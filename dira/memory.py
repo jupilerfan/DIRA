@@ -244,6 +244,24 @@ class Memory:
         )
         return written[0]["id"]
 
+    def add_answered(
+        self, tasks: list[tuple[str, int, dict, str]], by: str, kind: str, iteration: int
+    ) -> list[str]:
+        """Tasks `(path, unit, meta, answer)` posted, claimed and done by `by` in one write: the
+        labels a run carries over from another."""
+
+        def go(st):
+            out = []
+            for i, (path, unit, meta, text) in enumerate(tasks):
+                rec = self._add(st, kind, path, by, iteration, "", unit, meta)
+                rec["id"] = tid = f"M{len(st) + 1 + i:04d}"  # st grows only after go returns
+                out += [rec, {"op": "claim", "id": tid, "by": by}]
+                out.append({"op": "done", "id": tid, "by": by, "text": text})
+            return out
+
+        _, written = self._mutate(go)
+        return [r["id"] for r in written if r["op"] == "add"]
+
     def reopen(self, id: str, kind: str, iteration: int, meta: dict, text: str = "") -> None:
         rec = {"op": "reopen", "id": id, "kind": kind, "iteration": int(iteration)}
         self._mutate(lambda st: [rec | {"meta": meta or {}, "text": text}])
@@ -271,7 +289,12 @@ class Memory:
         return self.of_kind("note", st)
 
     def brief(self, st: dict[str, Record] | None = None) -> Record | None:
-        return next(iter(self.of_kind("brief", st)), None)
+        """The latest brief: `set_brief` replaces it mid-run for the next wave's prompts."""
+        recs = self.of_kind("brief", st)
+        return recs[-1] if recs else None
+
+    def set_brief(self, text: str, creator: str = "user", iteration: int = 0) -> str:
+        return self.add("brief", "", creator, iteration, text)
 
     def judge_latest(self, st: dict[str, Record] | None = None) -> list[Record]:
         """The judge records of the latest iteration that has any, summary (path "") first."""

@@ -20,6 +20,7 @@ from dira.dataset import IO_LOCK, Dataset
 if TYPE_CHECKING:
     from dira.datasets.landsat import Landsat4, Landsat5, Landsat7, Landsat8, Landsat9  # noqa: F401
     from dira.datasets.sentinel import Sentinel1, Sentinel2  # noqa: F401
+    from dira.datasets.sow import SowDEM, SowSentinel1, SowSentinel2  # noqa: F401
     from dira.encoders.dinov2 import DinoV2Encoder  # noqa: F401
     from dira.encoders.external import SubprocessEncoder  # noqa: F401
     from dira.encoders.pixels import PixelStatsEncoder  # noqa: F401
@@ -35,6 +36,9 @@ _LAZY = {
     "RasterDataset": "dira.raster",
     "Sentinel2": "dira.datasets.sentinel",
     "Sentinel1": "dira.datasets.sentinel",
+    "SowSentinel2": "dira.datasets.sow",
+    "SowSentinel1": "dira.datasets.sow",
+    "SowDEM": "dira.datasets.sow",
     "Landsat8": "dira.datasets.landsat",
     "Landsat9": "dira.datasets.landsat",
     "Landsat7": "dira.datasets.landsat",

@@ -475,7 +475,7 @@ function drawGrid(ctx, size) {
 function show(k) { cur = k; refresh(); }
 const ITS = [];
 for (let k = 0; k <= LAST_IT; k++) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => show(k); $('#its').appendChild(b); ITS.push(b); }
-const BRIEF = D.records.find(r => r.kind === 'brief');
+const BRIEF = D.records.filter(r => r.kind === 'brief').pop();  // the latest: a user may replace it
 $('#legend').innerHTML = `<div class="t">Records <span class="small">· click to hide or show</span></div>` + PRESENT.map(k =>
   `<button data-k="${k}"><i class="${TASKS.has(k) ? 'dot' : 'stk'}" style="--c:${COLOR[k]}"></i>${KIND[k].act}<span class="n">0</span></button>`).join('')
   + (BRIEF ? `<button data-open="${esc(BRIEF.id)}" title="read the brief"><i class="stk" style="--c:${COLOR.brief}"></i>Brief<span class="n">read</span></button>` : '');

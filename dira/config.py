@@ -53,6 +53,7 @@ ABLATION: dict[str, Any] = {
 }
 ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
 BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed
+DOMAINS = ("labeled", "all")
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 24
 EPOCH_ITERS = 3  # the judge reviews the map every this many iterations, at most max_iters
@@ -249,5 +250,9 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "transport": "acp",  # Copilot: sessions of one process; "cli": a process per job
         "early_stop": True,  # False: only the caps stop a run, never the plateau rule
         "ablation": ablation_for(cfg),
+        # a tiled grid maps the labeled cells ("labeled") or every available one ("all")
+        "domain": str(p.get("domain") or "labeled"),
     }
+    if k["domain"] not in DOMAINS:
+        raise ValueError(f"[project] domain must be one of {DOMAINS}, not {k['domain']!r}")
     return k | dict(cfg["advanced"])

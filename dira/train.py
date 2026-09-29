@@ -6,40 +6,22 @@
 from __future__ import annotations
 
 import json
+import pickle  # nosec B403
 import time
 
 import numpy as np
 import pandas as pd
-from numpy.lib.stride_tricks import sliding_window_view
 from sklearn.metrics import f1_score
 from sklearn.model_selection import GroupKFold, StratifiedGroupKFold
 from sklearn.utils.class_weight import compute_sample_weight
 
-from dira.core import Model, Trainer
+from dira import domain
+from dira.core import Trainer
+from dira.model import CHUNK, Fitted, despeckle_3x3, despeckle_cells
 from dira.project import Project
 
-CHUNK = 200_000
+MODEL = "model.pkl"
 _MODELS: dict[tuple[str, int], Fitted] = {}
-
-
-class Fitted:
-    """Wraps a trainer's model: imputes NaN, maps compact class codes back to all K classes."""
-
-    def __init__(self, model: Model | None, present: np.ndarray, medians: np.ndarray, k: int):
-        self.model, self.present, self.medians, self.k = model, present, medians, k
-
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        out = np.zeros((len(X), self.k), dtype=np.float32)
-        for i in range(0, len(X), CHUNK):
-            Xi = np.asarray(X[i : i + CHUNK], dtype=np.float32)
-            nan = np.isnan(Xi)
-            if nan.any():
-                Xi = np.where(nan, self.medians, Xi)
-            if self.model is None:
-                out[i : i + CHUNK, self.present[0]] = 1.0
-            else:
-                out[i : i + CHUNK, self.present] = self.model.predict_proba(Xi)
-        return out
 
 
 def confidence_factor(conf: pd.Series, table: dict) -> np.ndarray:
@@ -136,6 +118,9 @@ def weights_for(project: Project, df: pd.DataFrame) -> np.ndarray | None:
 def model_for(project: Project, t: int | None = None) -> Fitted:
     t = project.iteration if t is None else t
     key = (str(project.root.resolve()), t)
+    saved = project.it_dir(t) / MODEL
+    if key not in _MODELS and saved.exists():
+        _MODELS[key] = pickle.loads(saved.read_bytes())  # nosec B301
     if key not in _MODELS:
         df = pd.read_parquet(project.it_dir(t) / "labels.parquet")
         X = np.asarray(project.features()[df["unit"].to_numpy()], dtype=np.float32)
@@ -149,18 +134,6 @@ def model_for(project: Project, t: int | None = None) -> Fitted:
     return _MODELS[key]
 
 
-def despeckle_3x3(map_class: np.ndarray, side: int) -> np.ndarray:
-    # a unit none of whose eight neighbours shares its class takes their most common class;
-    # -1 (no imagery) never votes, never changes, and a unit with no mapped neighbour stays
-    g = np.asarray(map_class).reshape(side, side).astype(int)
-    pad = np.pad(g, 1, constant_values=-1)
-    nb = sliding_window_view(pad, (3, 3)).reshape(side, side, 9)[..., [0, 1, 2, 3, 5, 6, 7, 8]]
-    votes = (nb[..., None] == np.arange(g.max() + 1)).sum(2)
-    lone = (nb != g[..., None]).all(-1) & (votes.sum(-1) > 0) & (g >= 0)
-    out = np.where(lone, votes.argmax(-1), g)
-    return out.reshape(-1).astype(map_class.dtype)
-
-
 def empty_map(project: Project) -> dict:
     """An iteration whose labelers all abstained or failed: no student, no map (-1 everywhere),
     so the judge scores an empty map and the sampler draws from an unmapped box."""
@@ -171,8 +144,12 @@ def empty_map(project: Project) -> dict:
     pd.DataFrame({"unit": [], "label": [], "predicted": [], "confidence": []}).to_parquet(
         it / "oof.parquet", index=False
     )
-    np.save(it / "map_class.npy", np.full(pipeline.n_units, -1, dtype=np.int16))
-    np.save(it / "uncertainty.npy", np.full(pipeline.n_units, np.nan, dtype=np.float32))
+    if project.tiled:
+        units = project.domain_units()
+        domain.save(it, units, np.full(len(units), -1), np.full(len(units), np.nan))
+    else:
+        np.save(it / "map_class.npy", np.full(pipeline.n_units, -1, dtype=np.int16))
+        np.save(it / "uncertainty.npy", np.full(pipeline.n_units, np.nan, dtype=np.float32))
     summary = {
         "iteration": project.iteration,
         "n_labels": 0,
@@ -215,17 +192,23 @@ def train(project: Project) -> dict:
     oof_df.to_parquet(it / "oof.parquet", index=False)
     model = fit_model(trainer_for(project), X, y, k, w)
     _MODELS[(str(project.root.resolve()), project.iteration)] = model
-    valid = pipeline.dataset.valid
-    rows = np.arange(pipeline.n_units) if valid is None else np.flatnonzero(valid)
-    P = model.predict_proba(F if valid is None else F[rows])
-    map_class = np.full(pipeline.n_units, -1, dtype=np.int16)  # -1: no imagery, never mapped
-    map_class[rows] = P.argmax(1)
-    map_class = despeckle_3x3(map_class, int(pipeline.dataset.side))
-    unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
-    unc[rows] = 1.0 - P.max(1)
-    n_valid = len(rows)
-    np.save(it / "map_class.npy", map_class)
-    np.save(it / "uncertainty.npy", unc)
+    if project.tiled:
+        map_class, unc, extra = map_domain(project, model, F)
+        (it / MODEL).write_bytes(pickle.dumps(model))
+        n_valid = int((map_class >= 0).sum())
+    else:
+        valid = pipeline.dataset.valid
+        rows = np.arange(pipeline.n_units) if valid is None else np.flatnonzero(valid)
+        P = model.predict_proba(F if valid is None else F[rows])
+        map_class = np.full(pipeline.n_units, -1, dtype=np.int16)  # -1: no imagery, never mapped
+        map_class[rows] = P.argmax(1)
+        map_class = despeckle_3x3(map_class, int(pipeline.dataset.side))
+        unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
+        unc[rows] = 1.0 - P.max(1)
+        np.save(it / "map_class.npy", map_class)
+        np.save(it / "uncertainty.npy", unc)
+        extra = {}
+        n_valid = len(rows)
     classes = pipeline.classes
     per_class = {classes[int(c)]: round(v, 3) for c, v in cv.get("per_class_f1", {}).items()}
     summary = {
@@ -245,6 +228,24 @@ def train(project: Project) -> dict:
             pipeline.classes[i]: round(float((map_class == i).sum() / max(n_valid, 1)), 4)
             for i in range(k)
         },
-    }
+    } | extra
     (it / "cv.json").write_text(json.dumps(summary, indent=1))
     return summary
+
+
+def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarray, dict]:
+    """A tiled run's map: the model over the domain's units, chunk by chunk, despeckled as the
+    dense map is; saved beside domain.npy."""
+    ds = project.pipeline.dataset
+    cells = project.domain_cells()
+    units = ds.units_in(cells)
+    F.ensure(cells)
+    map_class = np.full(len(units), -1, dtype=np.int16)
+    unc = np.full(len(units), np.nan, dtype=np.float32)
+    for i in range(0, len(units), CHUNK):
+        P = model.predict_proba(F[units[i : i + CHUNK]])
+        map_class[i : i + CHUNK] = P.argmax(1)
+        unc[i : i + CHUNK] = 1.0 - P.max(1)
+    map_class = despeckle_cells(units, map_class, int(ds.side), int(ds.cell_units))
+    domain.save(project.it_dir(), units, map_class, unc)
+    return map_class, unc, {"domain_cells": len(cells), "domain_units": int(len(units))}

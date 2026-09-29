@@ -52,7 +52,34 @@ def _declared(ds: Dataset, u: int, widths: tuple[float, ...]) -> None:
             raise ValueError(f"{ds.name}.window({u}, {w}) is not a square: {arr.shape}")
 
 
-def _dataset(pipeline: Pipeline, out: dict) -> int:
+TILED_CELLS = 2  # cells a tiled check encodes: the contract, not the whole area
+
+
+def _pool(pipeline: Pipeline) -> np.ndarray:
+    """The units the check exercises: every valid one, or on a tiled grid those of a couple
+    of random cells of arrived tiles."""
+    ds = pipeline.dataset
+    if not ds.tiled:
+        return ds.valid_units
+    from dira.tiles import as_tiled
+
+    tds = as_tiled(ds)
+    cells = tds.random_cells(TILED_CELLS, np.random.default_rng(0))
+    tds.prefetch(cells)
+    return tds.units_in(cells)
+
+
+def _box(ds: Dataset, u: int) -> tuple[float, float, float, float]:
+    """The whole grid, or on a tiled grid two cells around `u`, as region fractions."""
+    if not ds.tiled:
+        return 0.0, 0.0, 1.0, 1.0
+    side, half = int(ds.side), int(ds.cell_units)
+    row, col = divmod(int(u), side)
+    r0, c0 = max(row - half, 0), max(col - half, 0)
+    return c0 / side, r0 / side, min(c0 + 2 * half, side) / side, min(r0 + 2 * half, side) / side
+
+
+def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> int:
     ds = pipeline.dataset
     if not isinstance(ds, Dataset):
         raise TypeError(f"datasets[0] is {type(ds).__name__}, not a dira.Dataset")
@@ -61,9 +88,9 @@ def _dataset(pipeline: Pipeline, out: dict) -> int:
         raise ValueError(f"side {side} is not a multiple of cells_side {ds.cells_side}")
     if ds.crs is None or ds.unit_transform is None:
         raise ValueError("datasets[0] must be georeferenced: set crs and unit_transform")
-    if ds.valid is not None and ds.valid.shape != (n,):
+    if not ds.tiled and ds.valid is not None and ds.valid.shape != (n,):
         raise ValueError(f"valid has shape {ds.valid.shape}, expected ({n},)")
-    units = ds.valid_units
+    units = _pool(pipeline) if units is None else units
     if len(units) == 0:
         raise ValueError("no valid unit")
     u = int(units[len(units) // 2])
@@ -71,9 +98,10 @@ def _dataset(pipeline: Pipeline, out: dict) -> int:
     _declared(ds, u, (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m))
     for d in pipeline.datasets[1:]:
         _declared(d, u, (7 * d.unit_m,))
-    reg = ds.region(0.0, 0.0, 1.0, 1.0, 64, [0])
+    box = _box(ds, u)
+    reg = ds.region(*box, 64, [0])
     if reg.shape != (1, b, 64, 64):
-        raise ValueError(f"region(0,0,1,1,64) -> {reg.shape}, expected (1, {b}, 64, 64)")
+        raise ValueError(f"region({box}, 64) -> {reg.shape}, expected (1, {b}, 64, 64)")
     ll = ds.lonlat(u)
     if ll is None or not all(np.isfinite(ll)):
         raise ValueError(f"lonlat({u}) -> {ll}")
@@ -87,18 +115,29 @@ def _dataset(pipeline: Pipeline, out: dict) -> int:
         "unit_m": float(ds.unit_m),
         "n_units": n,
         "n_cells": ds.n_cells,
-        "valid_share": 1.0 if valid is None else round(float(valid.mean()), 3),
         "bands": list(ds.bands),
         "times": len(ds.times) if ds.times else 0,
         "crs": str(getattr(ds, "crs", "")),
     }
+    if ds.tiled:
+        out["dataset"] |= {"tiled": True, "checked_units": int(len(units))}
+    else:
+        out["dataset"]["valid_share"] = 1.0 if valid is None else round(float(valid.mean()), 3)
     out["timings"]["window_s"] = round(_median(lambda: ds.window(u, 7 * ds.unit_m, None)), 4)
-    out["timings"]["region_s"] = round(_median(lambda: ds.region(0.0, 0.0, 1.0, 1.0, 448, [0])), 4)
+    out["timings"]["region_s"] = round(_median(lambda: ds.region(*box, 448, [0])), 4)
     return u
 
 
-def _encoder(pipeline: Pipeline, out: dict) -> np.ndarray:
+def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray, cfg: Config):
     t0 = time.perf_counter()
+    if pipeline.dataset.tiled:
+        from dira.tiles import FeatureStore
+
+        X = FeatureStore(pipeline.dataset, pipeline.encoder, cfg.cache_dir / "cells")
+        sample = np.asarray(X[pool], dtype=np.float32)
+        out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
+        _features(sample, out, [len(pool), sample.shape[1]], False)
+        return X
     X = pipeline.encoder.encode_all()
     out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
     n = pipeline.n_units
@@ -109,24 +148,28 @@ def _encoder(pipeline: Pipeline, out: dict) -> np.ndarray:
     valid = pipeline.dataset.valid
     rows = np.arange(n) if valid is None else np.flatnonzero(valid)
     sample = np.asarray(X[rows[:: max(1, len(rows) // 2000)]], dtype=np.float32)
+    _features(sample, out, [int(s) for s in X.shape], isinstance(X, np.memmap))
+    return X
+
+
+def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> None:
+    if sample.ndim != 2 or sample.shape[1] < 1:
+        raise ValueError(f"features of shape {sample.shape}, expected (n, d)")
     missing = np.isnan(sample)
     nan_share = float(missing.all(axis=1).mean())  # units without any feature
     if nan_share > 0.5:
         raise ValueError(f"{nan_share:.0%} of valid units have no features (all NaN)")
     out["encoder"] = {
-        "shape": [int(s) for s in X.shape],
+        "shape": shape,
         "nan_share": round(nan_share, 3),
         "nan_cells": round(float(missing.mean()), 3),
-        "memmap": isinstance(X, np.memmap),
+        "memmap": memmap,
     }
-    return X
 
 
-def _trainer(pipeline: Pipeline, X: np.ndarray, out: dict, n_fake: int) -> None:
+def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) -> None:
     from dira.train import cross_validate, fit_model
 
-    valid = pipeline.dataset.valid
-    rows = np.arange(pipeline.n_units) if valid is None else np.flatnonzero(valid)
     rng = np.random.default_rng(0)
     units = rng.choice(rows, size=min(n_fake, len(rows)), replace=False)
     k = len(pipeline.classes)
@@ -149,17 +192,23 @@ def _trainer(pipeline: Pipeline, X: np.ndarray, out: dict, n_fake: int) -> None:
     }
 
 
-def _sampler(pipeline: Pipeline, X: np.ndarray, out: dict, cfg: Config) -> None:
+def _sampler(pipeline: Pipeline, X, out: dict, cfg: Config, pool: np.ndarray) -> None:
     from dira.config import constants_for
+    from dira.domain import UnitMap
     from dira.samplers import SampleContext, fill
 
     ds = pipeline.dataset
-    cand = pipeline.units_in(pipeline.cell_ids[:4])  # a few cells: enough to exercise the contract
     rng = np.random.default_rng(0)
-    map_class = np.full(pipeline.n_units, -1, dtype=np.int16)
-    map_class[cand] = rng.integers(0, len(pipeline.classes), size=len(cand))
-    unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
-    unc[cand] = rng.random(len(cand))
+    if ds.tiled:
+        cand = pool
+        map_class = UnitMap(cand, rng.integers(0, len(pipeline.classes), size=len(cand)), -1)
+        unc = UnitMap(cand, rng.random(len(cand)).astype(np.float32), np.nan)
+    else:
+        cand = pipeline.units_in(pipeline.cell_ids[:4])  # a few cells: enough for the contract
+        map_class = np.full(pipeline.n_units, -1, dtype=np.int16)
+        map_class[cand] = rng.integers(0, len(pipeline.classes), size=len(cand))
+        unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
+        unc[cand] = rng.random(len(cand))
     sep = float(constants_for(cfg, ds.unit_m)["min_sep_m"]) if ds.unit_xy is not None else 0.0
     ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out
         map_class=map_class, uncertainty=unc, features=X, unit_xy=ds.unit_xy, min_sep_m=sep, rng=rng
@@ -205,13 +254,14 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             "path": str(cfg.pipeline_path),
         }
         step = "dataset"
-        _dataset(pipeline, out)
+        pool = _pool(pipeline)
+        _dataset(pipeline, out, pool)
         step = "encoder"
-        X = _encoder(pipeline, out)
+        X = _encoder(pipeline, out, pool, cfg)
         step = "trainer"
-        _trainer(pipeline, X, out, n_fake)
+        _trainer(pipeline, X, out, n_fake, pool)
         step = "sampler"
-        _sampler(pipeline, X, out, cfg)
+        _sampler(pipeline, X, out, cfg, pool)
     except Exception as exc:  # the report is the point; every failure is named
         tb = traceback.format_exc(limit=-3)
         out["errors"].append(f"{step}: {type(exc).__name__}: {exc}\n{tb}")

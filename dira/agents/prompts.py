@@ -172,7 +172,12 @@ def judge(pipeline: Pipeline, paths: list[str], units: list[int]) -> str:
         f"The map's grain is one unit of {unit_m:.4g} m: a boundary cannot be sharper than a "
         "unit, and a feature narrower than one shows as whole units or not at all. "
     )
-    if pipeline.dataset.valid is not None:
+    if pipeline.dataset.tiled:
+        where += (
+            "The map covers only the cells around labels, not the whole region: black on the "
+            "map side is ground not mapped yet (or without imagery); do not score it. "
+        )
+    elif pipeline.dataset.valid is not None:
         where += "Black on both sides is ground without imagery and without map; do not score it. "
     return (
         f"You judge a map of {pipeline.name}.\n\n"

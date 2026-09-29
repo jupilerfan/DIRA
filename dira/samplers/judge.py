@@ -21,7 +21,10 @@ class JudgeSampler:
         if p is None or not due(p):
             return []
         out = []
-        for task in judge(p)["tasks"][:n]:
+        review = judge(p)
+        ds = p.pipeline.dataset
+        panels = [m["path"] for m in review.get("panels_meta") or []]
+        for task in review["tasks"][:n]:
             text = " ".join(str(task.get("task", "")).split())
             if not text:
                 continue
@@ -30,6 +33,8 @@ class JudgeSampler:
                 parse(path)
             except ValueError:  # the VLM's path, not a programmer's: fall back to the region
                 path = ""
+            if len(parse(path)) < ds.min_zoom:  # no view is that wide: a panel's
+                path = panels[len(out) % len(panels)] if panels else path
             out.append(
                 Pick("explore", path=path, hint=text, creator="judge", meta={"view": path or None})
             )

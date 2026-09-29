@@ -39,6 +39,8 @@ class Dataset(ABC):
     # samples, maps or scores; None when every unit is valid
     crs: Any = None  # the CRS the map is written in; the primary dataset sets it
     unit_transform: Any = None  # Affine of the unit grid, one pixel per unit; the primary sets it
+    tiled: bool = False  # True: read from tiles (`dira.tiles`); no array over every unit exists
+    min_zoom: int = 0  # the widest quadtree view a region read serves
 
     def __init_subclass__(cls, **kw):
         super().__init_subclass__(**kw)

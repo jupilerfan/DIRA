@@ -43,6 +43,7 @@ LEGACY = {
     "transport": "acp",
     "early_stop": True,
     "ablation": dict(config.ABLATION),
+    "domain": "labeled",
 }
 _PIPELINES: dict[tuple, Pipeline] = {}
 # drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
@@ -72,7 +73,13 @@ def load_pipeline(project: Project) -> Pipeline:
     key = (str(project.root), path.stat().st_mtime_ns)
     if key not in _PIPELINES:
         _PIPELINES.clear()
-        _PIPELINES[key] = pipelinefile.load_pipeline(project.snapshot, path)
+        pipeline = pipelinefile.load_pipeline(project.snapshot, path)
+        saved = project.meta.get("grid")
+        if saved and pipeline.dataset.grid_spec() != saved:  # ty: ignore[unresolved-attribute]
+            raise ValueError(
+                f"the tiles' grid moved from {saved}: pass grid= from the run's project.json"
+            )
+        _PIPELINES[key] = pipeline
     return _PIPELINES[key]
 
 
@@ -94,7 +101,7 @@ class Project:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.meta = json.loads((self.root / "project.json").read_text())
-        self._features: np.ndarray | None = None
+        self._features: Any = None
 
     @classmethod
     def create(cls, root: Path, cfg: config.Config) -> Project:
@@ -103,7 +110,8 @@ class Project:
             raise FileExistsError(f"project exists: {root}")
         c = pipelinefile.load_pipeline(cfg)
         k = config.constants_for(cfg, c.unit_m)
-        bad = sorted(set(k["ablation"]["holdout_cells"]) - set(c.cell_ids))
+        n_cells = c.dataset.n_cells
+        bad = sorted(x for x in k["ablation"]["holdout_cells"] if not 0 <= x < n_cells)
         if bad:
             raise ValueError(
                 f"holdout_cells not on the grid of {c.dataset.n_cells} cells: {bad[:5]}"
@@ -124,6 +132,8 @@ class Project:
             "unit_m": float(c.unit_m),
             "classes": c.classes,
         }
+        if c.dataset.tiled:
+            meta |= {"tiled": True, "grid": c.dataset.grid_spec()}  # ty: ignore[unresolved-attribute]
         write_atomic(root / "project.json", json.dumps(meta, indent=1))
         p = cls(root)
         p._snapshot(cfg)
@@ -191,6 +201,41 @@ class Project:
         held = self.holdout
         return [c for c in self.pipeline.cell_ids if c not in held]
 
+    @property
+    def tiled(self) -> bool:
+        """A run on a tiled grid: it maps, samples and judges its domain only."""
+        return bool(self.meta.get("tiled"))
+
+    def domain_cells(self) -> np.ndarray:
+        """A tiled run's cells: every available one with `domain` "all"; else the cells opened
+        so far, those of every label not dropped (abstentions too) and the held-out ones."""
+        from dira.tiles import as_tiled
+
+        ds = as_tiled(self.pipeline.dataset)
+        if self.k["domain"] == "all":
+            return ds.available_cells()
+        df = self.labels()
+        units = df.loc[~df["dropped"].astype(bool), "unit"].to_numpy(dtype=np.int64)
+        cells = set(self.meta["active_cells"]) | set(ds.cell_of(units).tolist()) | self.holdout
+        return np.array(sorted(int(c) for c in cells), dtype=np.int64)
+
+    def domain_units(self) -> np.ndarray:
+        return self.pipeline.dataset.units_in(self.domain_cells())
+
+    def candidates(self) -> np.ndarray:
+        """Units a sampler may pick from: the valid units outside the held-out cells; on a
+        tiled grid those of this iteration's domain."""
+        if not self.tiled:
+            return self.pipeline.units_in(self.train_cells)
+        from dira.domain import DOMAIN
+
+        path = self.it_dir() / DOMAIN
+        from dira.tiles import as_tiled
+
+        units = np.load(path) if path.exists() else self.domain_units()
+        held = np.array(sorted(self.holdout), dtype=np.int64)
+        return units[~np.isin(as_tiled(self.pipeline.dataset).cell_of(units), held)]
+
     def labeler_tools(self) -> tuple[str, ...]:
         """What this run's labelers may call: nothing when `tools` is off (each gets one fixed
         image of its site), else `read`, the memory tools and the review tool as the ablation
@@ -226,9 +271,16 @@ class Project:
         dirs = sorted((self.root / "iterations").glob("[0-9]*"))
         return [(int(d.name), d) for d in dirs]
 
-    def features(self) -> np.ndarray:
+    def features(self) -> Any:
         if self._features is not None:
             return self._features
+        if self.tiled:
+            from dira.tiles import FeatureStore
+
+            ds = self.pipeline.dataset
+            store = FeatureStore(ds, self.pipeline.encoder, self.snapshot.cache_dir / "cells")
+            self._features = store
+            return store
         path = self.root / "features.npy"
         if path.exists():
             self._features = np.load(path, mmap_mode="r")

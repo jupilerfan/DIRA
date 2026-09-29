@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dira.datasets.sentinel import S2, S2_REFLECTANCE, Sentinel1, Sentinel2
 from dira.raster import RasterDataset
+from dira.tiles import TiledDataset
 
 STEPS = 254  # q in 1..255 maps linearly onto the sensor's range; 0 is no data
 S1_LO, S1_SPAN = -30.0, 35.0  # dB
@@ -46,3 +47,22 @@ class SowDEM(RasterDataset):
     true_color = ("elevation", "elevation", "elevation")
     nodata = -32768
     blurb = "Copernicus DEM elevation (m) and slope (degrees), resampled to 10 m."
+
+
+class SowSentinel2Tiles(TiledDataset, SowSentinel2):
+    """`SowSentinel2` read straight from sow's cells, for areas too large for one mosaic."""
+
+
+class SowSentinel1Tiles(TiledDataset, SowSentinel1):
+    pass
+
+
+class SowDEMTiles(TiledDataset, SowDEM):
+    pass
+
+
+TILED = {
+    "sow_sentinel2": SowSentinel2Tiles,
+    "sow_sentinel1": SowSentinel1Tiles,
+    "sow_dem": SowDEMTiles,
+}

@@ -15,12 +15,12 @@ import numpy as np
 import rasterio
 from rasterio.warp import transform as warp
 
-from dira import diagnostics, render
+from dira import diagnostics, domain
 from dira.core import part_path, read_json
+from dira.predict import NODATA, class_band
 from dira.project import Project
 from dira.stop import history
 
-NODATA = 255
 FILES = {
     "map": "map.tif",
     "labels": "labels.geojson",
@@ -33,14 +33,12 @@ CV_NOTE = (
 )
 
 
-def class_band(dst, band: int, classes: list[str], colors: list[str] | None) -> None:
-    dst.set_band_description(
-        band, "class code: " + ", ".join(f"{i} {n}" for i, n in enumerate(classes))
-    )
-    pal = render.palette(classes, colors)
-    dst.write_colormap(
-        band, {i: tuple(int(v) for v in pal[i]) + (255,) for i in range(len(classes))}
-    )
+def to_codes(mc: np.ndarray, unc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """uint8 class codes and confidence in percent, NODATA where unmapped."""
+    code = np.where(mc >= 0, mc, NODATA).astype(np.uint8)
+    conf = np.where(np.isfinite(unc), np.round((1.0 - unc) * 100), NODATA).astype(np.uint8)
+    conf[code == NODATA] = NODATA
+    return code, conf
 
 
 def _grid(project: Project, arr: np.ndarray) -> np.ndarray:
@@ -55,11 +53,10 @@ def write_map(project: Project, t: int, out: Path) -> Path:
     transform = ds.unit_transform
     if ds.crs is None or transform is None:
         raise ValueError(f"{type(ds).__name__} is not georeferenced: no crs or unit_transform")
-    mc = _grid(project, np.load(it / "map_class.npy"))
-    unc = _grid(project, np.load(it / "uncertainty.npy"))
-    code = np.where(mc >= 0, mc, NODATA).astype(np.uint8)
-    conf = np.where(np.isfinite(unc), np.round((1.0 - unc) * 100), NODATA).astype(np.uint8)
-    conf[code == NODATA] = NODATA
+    code, conf = to_codes(
+        _grid(project, np.load(it / "map_class.npy")),
+        _grid(project, np.load(it / "uncertainty.npy")),
+    )
     tmp = part_path(out)
     profile = dict(
         driver="GTiff",
@@ -87,6 +84,50 @@ def write_map(project: Project, t: int, out: Path) -> Path:
     return out
 
 
+def write_tiles(project: Project, t: int, out: Path) -> Path:
+    """A tiled run's map as one COG per tile under `out/tiles/` (the tiles holding a domain
+    cell; the rest are gone), listed in `out/tiles.json`."""
+    from rasterio.transform import Affine
+
+    from dira.predict import write_codes
+    from dira.tiles import as_tiled, holding
+
+    pipeline = project.pipeline
+    ds = as_tiled(pipeline.dataset)
+    mc, unc = domain.load(project.it_dir(t))
+    tdir = out / "tiles"
+    tdir.mkdir(parents=True, exist_ok=True)
+    ids, boxes = ds.tile_boxes()
+    cells = np.unique(ds.cell_of(mc.units))
+    meta = {"classes": pipeline.classes, "colors": pipeline.colors, "iteration": t}
+    listed = {}
+    touched = holding(boxes, cells, int(ds.cells_side), int(ds.cell_units))
+    for tid, (r0, c0, r1, c1), hit in zip(ids, boxes, touched):
+        if not hit:
+            continue
+        rows = np.arange(r0, r1, dtype=np.int64)
+        cols = np.arange(c0, c1, dtype=np.int64)
+        grid = rows[:, None] * int(ds.side) + cols[None, :]
+        code, conf = to_codes(np.asarray(mc[grid]), np.asarray(unc[grid]))
+        transform = ds.unit_transform * Affine.translation(int(c0), int(r0))
+        write_codes(tdir / f"{tid}.tif", code, conf, ds.crs, transform, meta)
+        listed[tid] = {"file": f"tiles/{tid}.tif", "units": [int(v) for v in (r0, c0, r1, c1)]}
+    for old in tdir.glob("*.tif"):
+        if old.stem not in listed:
+            old.unlink()
+    index = {
+        "iteration": t,
+        "crs": ds.crs.to_string(),
+        "unit_m": ds.unit_m,
+        "grid": ds.grid_spec(),
+        "domain_units": len(mc),
+        "tiles": listed,
+    }
+    path = out / "tiles.json"
+    path.write_text(json.dumps(index, indent=1))
+    return path
+
+
 def write_labels(project: Project, out: Path) -> Path:
     pipeline = project.pipeline
     df = project.labels()
@@ -95,7 +136,8 @@ def write_labels(project: Project, out: Path) -> Path:
     if len(df) and pipeline.dataset.crs is not None:
         units = df["unit"].to_numpy(int)
         crs = pipeline.dataset.crs
-        lon, lat = warp(crs, "EPSG:4326", xy[units, 0].tolist(), xy[units, 1].tolist())
+        pts = np.asarray(xy[units])
+        lon, lat = warp(crs, "EPSG:4326", pts[:, 0].tolist(), pts[:, 1].tolist())
         for (i, r), x, y in zip(df.iterrows(), lon, lat):
             code = int(r["label"])
             answer = r.get("answer")
@@ -159,7 +201,13 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         "",
         f"- Image: `{project.meta['image']}`",
         f"- Classes: {', '.join(pipeline.classes)}",
-        f"- Unit: {ds.unit_m:g} m; grid {ds.side} x {ds.side} units, {ds.n_cells} cells",
+        f"- Unit: {ds.unit_m:g} m; "
+        + (
+            f"tiled grid, domain {cv.get('domain_cells', 0)} cells, "
+            f"{cv.get('domain_units', 0)} units"
+            if ds.tiled
+            else f"grid {ds.side} x {ds.side} units, {ds.n_cells} cells"
+        ),
         f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}",
         f"- Runner: {k.get('runner')} (labelers {k.get('model')}, judge {k.get('judge_model')})",
         f"- Iterations done: {len(rows)}; labels: {int(len(project.active_labels()))}; "
@@ -192,8 +240,9 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     lines += [
         "## Outputs",
         "",
-        f"- `{out.parent / 'map.tif'}`: band 1 class code (colormap), band 2 confidence in "
-        "percent, nodata 255",
+        f"- `{out.parent / ('tiles.json' if ds.tiled else 'map.tif')}`: band 1 class code "
+        "(colormap), band 2 confidence in percent, nodata 255"
+        + (", one COG per tile under tiles/" if ds.tiled else ""),
         f"- `{out.parent / 'labels.geojson'}`: every label as a WGS84 point with class, "
         "confidence, reason, iteration, job, dropped",
         f"- `{out.parent / 'diagnostics.html'}`: the agents' shared memory replayed by "
@@ -215,8 +264,9 @@ def export(project: Project, t: int | None = None, out: Path | None = None) -> d
     out = Path(out) if out is not None else Path(project.meta["out_dir"])
     out.mkdir(parents=True, exist_ok=True)
     f = {k: out / v for k, v in FILES.items()}
+    tiled = project.tiled
     paths = {
-        "map": str(write_map(project, t, f["map"])),
+        "map": str(write_tiles(project, t, out) if tiled else write_map(project, t, f["map"])),
         "labels": str(write_labels(project, f["labels"])),
         "report": str(write_report(project, t, f["report"])),
         "html": str(diagnostics.write(project, t, f["html"])),

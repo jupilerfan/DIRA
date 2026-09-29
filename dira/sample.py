@@ -16,7 +16,7 @@ import json
 
 import numpy as np
 
-from dira import meta
+from dira import domain, meta
 from dira.project import Project
 from dira.samplers import SampleContext, fill, seed
 from dira.stop import stop_check
@@ -25,9 +25,10 @@ from dira.stop import stop_check
 def context(project: Project) -> SampleContext:
     """What every sampler of the current iteration looks at: the map, the features, the run."""
     pipeline, k, it = project.pipeline, project.k, project.it_dir()
+    map_class, unc = domain.load(it)
     return SampleContext(
-        map_class=np.load(it / "map_class.npy"),
-        uncertainty=np.load(it / "uncertainty.npy"),
+        map_class=map_class,
+        uncertainty=unc,
         features=project.features(),
         unit_xy=pipeline.unit_xy,
         min_sep_m=float(k["min_sep_m"]) if pipeline.unit_xy is not None else 0.0,
@@ -44,7 +45,7 @@ def sample(project: Project) -> dict:
     if not (it / "map_class.npy").exists():
         raise ValueError(f"iteration {t} has no map yet: run label and train before sample")
     ctx, batch = context(project), int(k["batch_size"])
-    picks = fill(pipeline.samplers, ctx, pipeline.units_in(project.train_cells), batch)
+    picks = fill(pipeline.samplers, ctx, project.candidates(), batch)
     out = stop_check(project)
     if out["stop"]:
         (it / "next.json").write_text(json.dumps(out, indent=1))

@@ -1,0 +1,87 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Per-unit values without an array over every unit, for grids too large to hold one: `ByUnit`
+computes `x[units]` on demand, `UnitMap` holds values at some units (a tiled run's domain) and a
+fill elsewhere. Both index like the dense arrays they stand in for, so `x[units]` code serves
+either. An iteration's map is dense (`map_class.npy` over every unit) or, beside `domain.npy`,
+aligned to the domain's sorted units."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+DOMAIN = "domain.npy"
+
+
+def positions(sorted_units: np.ndarray, units) -> tuple[np.ndarray, np.ndarray]:
+    """(pos, hit): where each of `units` sits in `sorted_units`, and whether it is there."""
+    u = np.asarray(units, dtype=np.int64).ravel()
+    if not len(sorted_units):
+        return np.zeros(len(u), dtype=np.int64), np.zeros(len(u), dtype=bool)
+    pos = np.minimum(np.searchsorted(sorted_units, u), len(sorted_units) - 1)
+    return pos, sorted_units[pos] == u
+
+
+def _ids(u) -> tuple[np.ndarray, tuple, bool]:
+    a = np.asarray(u, dtype=np.int64)
+    return a.ravel(), a.shape, a.ndim == 0
+
+
+class ByUnit:
+    """`fn(units) -> (n, ...)` served as `x[units]`, scalars in and scalars out."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    def __getitem__(self, u):
+        flat, shape, scalar = _ids(u)
+        out = np.asarray(self.fn(flat))
+        return out[0] if scalar else out.reshape(shape + out.shape[1:])
+
+
+class UnitMap:
+    """Values at sorted `units`, `fill` at every other unit."""
+
+    def __init__(self, units: np.ndarray, values: np.ndarray, fill):
+        self.units = np.asarray(units, dtype=np.int64)
+        self.values = np.asarray(values)
+        self.fill = fill
+
+    def __len__(self) -> int:
+        return len(self.units)
+
+    def __getitem__(self, u):
+        flat, shape, scalar = _ids(u)
+        out = np.full((len(flat),) + self.values.shape[1:], self.fill, dtype=self.values.dtype)
+        pos, hit = positions(self.units, flat)
+        out[hit] = self.values[pos[hit]]
+        return out[0] if scalar else out.reshape(shape + out.shape[1:])
+
+
+def save(it: Path, units: np.ndarray | None, map_class: np.ndarray, unc: np.ndarray) -> None:
+    """An iteration's map: dense when `units` is None, else aligned to the domain's units."""
+    if units is not None:
+        np.save(it / DOMAIN, np.asarray(units, dtype=np.int64))
+    np.save(it / "map_class.npy", np.asarray(map_class, dtype=np.int16))
+    np.save(it / "uncertainty.npy", np.asarray(unc, dtype=np.float32))
+
+
+def load_map(it: Path):
+    """An iteration's class map alone, dense or over the domain."""
+    mc = np.load(it / "map_class.npy")
+    if not (it / DOMAIN).exists():
+        return mc
+    return UnitMap(np.load(it / DOMAIN), mc, -1)
+
+
+def load(it: Path) -> tuple:
+    """(map_class, uncertainty) of an iteration: arrays over every unit, or `UnitMap`s over the
+    domain (-1 and NaN outside it)."""
+    mc, unc = np.load(it / "map_class.npy"), np.load(it / "uncertainty.npy")
+    if not (it / DOMAIN).exists():
+        return mc, unc
+    units = np.load(it / DOMAIN)
+    return UnitMap(units, mc, -1), UnitMap(units, unc, np.nan)

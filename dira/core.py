@@ -83,6 +83,8 @@ class Pipeline:
 
     @property
     def cell_ids(self) -> list[int]:
+        if self.dataset.tiled:
+            raise ValueError("a tiled grid has no list of every cell: use the run's domain")
         return list(range(self.dataset.n_cells))
 
     def units_in(self, cells) -> np.ndarray:

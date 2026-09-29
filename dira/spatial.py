@@ -15,6 +15,7 @@ store and the `read_memory`, `claim_task` and `write_memory` tools in `dira.memo
 from __future__ import annotations
 
 import threading
+import zlib
 from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
@@ -25,7 +26,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
 
-from dira import chips, read, render
+from dira import chips, domain, read, render
 from dira.core import Pipeline
 from dira.dataset import IO_LOCK, Dataset
 from dira.memory import Memory, Record, path_of
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 TOOLS = ("review_mistake",)
 SEARCH_VIEWS = 12
 LOOKALIKES = 64  # candidates ranked per defend; the first free one is taken
+LOOKALIKE_POOL = 20_000  # on a tiled grid, the domain units ranked at most
 GRID = (255, 230, 0)  # quadrant lines and digits; never confused with the red unit mark
 MARK = (255, 0, 0)
 
@@ -90,7 +92,7 @@ def latest_map(project) -> tuple[np.ndarray | None, np.ndarray | None]:
             with _CACHE_LOCK:
                 if key not in _MAPS:
                     _MAPS.clear()
-                    _MAPS[key] = (np.load(mc), np.load(mc.with_name("uncertainty.npy")))
+                    _MAPS[key] = domain.load(mc.parent)
                 return _MAPS[key]
     return None, None
 
@@ -106,7 +108,7 @@ def map_window(ds: Dataset, map_class: np.ndarray, unit: int, width_m: float, ou
     cols = np.floor((left + px * m_per_px) / ds.unit_m).astype(int)
     out = np.full((out_px, out_px), -1, dtype=int)
     ok_r, ok_c = (rows >= 0) & (rows < side), (cols >= 0) & (cols < side)
-    grid = np.asarray(map_class)[rows[ok_r][:, None] * side + cols[ok_c][None, :]]
+    grid = np.asarray(map_class[rows[ok_r][:, None] * side + cols[ok_c][None, :]])
     out[np.ix_(ok_r, ok_c)] = grid
     return out
 
@@ -154,7 +156,7 @@ def view_image(
     if map_class is None:
         return left
     pal = render.palette(pipeline.classes, pipeline.colors)
-    cls = np.asarray(map_class)[unit_grid(ds, path)].astype(int)
+    cls = np.asarray(map_class[unit_grid(ds, path)]).astype(int)
     right = PILImage.fromarray(render.colorize(cls, pal))
     right = right.resize((OUT_PX, OUT_PX), PILImage.Resampling.NEAREST)
     draw_grid(right, ub)
@@ -198,13 +200,20 @@ class Explorer:
             apply = ""
         ignored = "buffer" if zoom else "image"
         notes = ", and the notes filed at this path or above" if self.mem.notes_on else ""
+        wide = ""
+        if ds.tiled:
+            wide = (
+                f"The region is too large to view whole: a path needs at least {ds.min_zoom} "
+                "digits; start from your task's path. The map exists only around labels; black "
+                "on the map side is ground not mapped yet. "
+            )
         lines = [
             f"path: a view of the mapped region ({km:.1f} km across) instead of your location, "
             "for the holder of an explore task: imagery on the left, the current map on the right "
             f"with its legend, both cut into four quadrants, {QUADRANTS}, numbered on the image. "
             f'Quadrant digits from the whole region joined by "/": "" (whole), "2", "2/4/1"; at '
             f"most {self.n} digits, zoom {self.n} is a leaf about {leaf_m:.0f} m wide. {apply}"
-            f"{ignored} is ignored. At most {SEARCH_VIEWS} views per job. The "
+            f"{ignored} is ignored. {wide}At most {SEARCH_VIEWS} views per job. The "
             "caption gives the zoom, the width in metres, the labels already inside the view by "
             f"class{notes}. `claim_task` with x and y, percent "
             "from the left and top of the latest view, pins your location there.",
@@ -257,6 +266,8 @@ class Explorer:
                 f"{SEARCH_VIEWS} views used: pin a spot in your latest view with `claim_task`, "
                 "or answer unknown"
             )
+        if len(q) < ds.min_zoom:
+            raise ToolError(f"views start at zoom {ds.min_zoom}: start from your task's path")
         unit = center_unit(ds, q)
         exprs, rows = read.image_args(ds, unit, bands, expression, period)
         map_class, _ = self.current_map()
@@ -295,6 +306,8 @@ class Explorer:
             raise ToolError(f"{rec.id} already sits at unit {rec.unit}; label it with `read`")
         if x is None or y is None or not (0 <= x <= 100 and 0 <= y <= 100):
             raise ToolError("give both x and y as percentages 0..100 of the latest view")
+        if self.path is None and ds.tiled:
+            raise ToolError("read a view first (`read` with your task's path), then pin in it")
         units = unit_grid(ds, self.path or "")
         h, w = units.shape
         unit = int(units[min(int(y / 100 * h), h - 1), min(int(x / 100 * w), w - 1)])
@@ -387,9 +400,12 @@ class Explorer:
         target = pipeline.classes.index(wrong)
         F = project.features()
         labeled = project.labels()["unit"].to_numpy().astype(int)
-        cand = pipeline.units_in(project.train_cells)
+        cand = project.candidates()
         cell = pipeline.unit_cell
         keep = (map_class[cand] == target) & (cell[cand] != cell[rec.unit])
         cand = np.setdiff1d(cand[keep], labeled)
+        if pipeline.dataset.tiled and len(cand) > LOOKALIKE_POOL:  # bounded feature reads
+            rng = np.random.default_rng(zlib.crc32(str(rec.id).encode()))
+            cand = np.sort(rng.choice(cand, LOOKALIKE_POOL, replace=False))
         ref = labeled if len(labeled) else np.asarray([int(rec.unit)])
         return similarity.ranked(F, cand, int(rec.unit), ref, k=LOOKALIKES), map_class, unc

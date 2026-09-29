@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from dira import quadtree, read, spatial
+from dira import domain, quadtree, read, spatial
 from dira.agents import prompts
 from dira.core import read_json
 from dira.project import Project
@@ -37,6 +37,8 @@ def pick_panels(project: Project, t: int) -> list[str]:
     rng = project.rng(5, t)
     n = int(k["n_panels"])
     ds = pipeline.dataset
+    if ds.tiled:
+        return tiled_panels(project, rng, n)
     depth = quadtree.depth(int(ds.side))
     zooms = list(range(min(2, depth), depth + 1))
     out: list[str] = []
@@ -64,6 +66,35 @@ def pick_panels(project: Project, t: int) -> list[str]:
     return out
 
 
+def tiled_panels(project: Project, rng: np.random.Generator, n: int) -> list[str]:
+    """Views centred on labels in distinct labeled cells, at zooms around a cell's width: the
+    judge reviews the map where it exists, around the labels."""
+    from dira.tiles import as_tiled
+
+    ds = as_tiled(project.pipeline.dataset)
+    held = project.holdout
+    units = project.active_labels()["unit"].to_numpy(dtype=np.int64)
+    cells = ds.cell_of(units)
+    keep = ~np.isin(cells, list(held))
+    units, cells = units[keep], cells[keep]
+    if not len(units):
+        units = project.domain_units()
+        cells = ds.cell_of(units)
+    if not len(units):
+        return []
+    depth = quadtree.depth(int(ds.side))
+    z_cell = round(math.log2(int(ds.side) / int(ds.cell_units)))
+    zooms = sorted({min(max(z, ds.min_zoom), depth) for z in (z_cell - 1, z_cell, z_cell + 1)})
+    distinct = np.unique(cells)
+    order = distinct[rng.permutation(len(distinct))]
+    out: list[str] = []
+    for i, z in enumerate(np.resize(rng.permutation(zooms), n)):
+        c = order[i % len(order)]
+        u = int(rng.choice(units[cells == c]))
+        out.append(quadtree.path_of_unit(ds, u, int(z)))
+    return out
+
+
 def panel_meta(project: Project, path: str) -> dict:
     pipeline = project.pipeline
     ds = pipeline.dataset
@@ -79,7 +110,7 @@ def render_panels(
 ) -> list[Path]:
     pipeline = project.pipeline
     ds = pipeline.dataset
-    map_class = np.load(project.it_dir(t) / "map_class.npy")
+    map_class = domain.load_map(project.it_dir(t))
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
     for i, (path, m) in enumerate(zip(panels, metas)):

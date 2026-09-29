@@ -1,0 +1,228 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""Tiled mode: the demo world cut into four overlapping tiles reads, encodes and maps as the
+single GeoTIFF does, and a run maps only its domain."""
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+
+from dira import check, config, domain, loop, quadtree, train
+from dira.demo import write_project
+from dira.encoders.pixels import PixelStatsEncoder
+from dira.model import despeckle_3x3, despeckle_cells
+from dira.predict import load_bundle, predict_tiles, save_bundle
+from dira.project import Project
+from dira.raster import RasterDataset
+from dira.tiles import FeatureStore, FolderTiles, TiledDataset, as_tiled
+from tests.fixtures.tiles import cut_world
+
+
+@pytest.fixture
+def tiles(tmp_path, world) -> Path:
+    return cut_world(world, tmp_path / "sow")
+
+
+def pair(world, tiles):
+    return RasterDataset(world, 10.0), TiledDataset(FolderTiles(tiles), 10.0)
+
+
+def test_tiled_grid_and_windows_match_the_raster(world, tiles):
+    dense, tiled = pair(world, tiles)
+    assert (tiled.side, tiled.cells_side) == (dense.side, dense.cells_side)
+    assert tuple(tiled.unit_transform) == pytest.approx(tuple(dense.unit_transform))
+    side = int(dense.side)
+    for u in (0, 31 * side + 31, 32 * side + 32, 31 * side + 32, side * side - 1):
+        np.testing.assert_array_equal(tiled.window(u, 70.0, None), dense.window(u, 70.0, None))
+    assert tiled.region(0.4, 0.4, 0.6, 0.6, 32, [0]).shape == (1, 3, 32, 32)
+    np.testing.assert_array_equal(tiled.xy_of([5, 70]), dense.unit_xy[[5, 70]])
+
+
+def test_tiled_features_match_dense(world, tiles, tmp_path):
+    dense, tiled = pair(world, tiles)
+    F = PixelStatsEncoder(dense).encode_all()
+    store = FeatureStore(tiled, PixelStatsEncoder(tiled), tmp_path / "cells")
+    units = tiled.units_in(range(tiled.n_cells))
+    np.testing.assert_allclose(store[units], F[units], rtol=1e-5, atol=1e-5)
+    assert store[int(units[7])].shape == (F.shape[1],)
+
+
+def test_feature_cache_follows_tile_versions(world, tiles, tmp_path):
+    _, tiled = pair(world, tiles)
+    store = FeatureStore(tiled, PixelStatsEncoder(tiled), tmp_path / "cells")
+    before = {c: store.path(c).name for c in range(tiled.n_cells)}
+    store.ensure(range(tiled.n_cells))
+    tile = tiles / "r001_c000.tif"  # the top-left tile, rewritten brighter
+    with rasterio.open(tile, "r+") as dst:
+        dst.write(np.clip(dst.read().astype(int) + 40, 0, 255).astype(np.uint8))
+    tiled.refresh(force=True)
+    after = {c: store.path(c).name for c in range(tiled.n_cells)}
+    changed = {c for c in before if before[c] != after[c]}
+    assert 0 in changed and tiled.n_cells - 1 not in changed  # its corner cell, not the far one
+    assert 0 < len(changed) < tiled.n_cells
+
+
+def test_cells_open_only_on_arrived_tiles(world, tiles, tmp_path):
+    _, full = pair(world, tiles)
+    spec = full.grid_spec()
+    held = tmp_path / "held.tif"
+    shutil.move(tiles / "r000_c001.tif", held)  # the bottom-right tile: planned, not arrived
+    ds = TiledDataset(FolderTiles(tiles), 10.0, grid=spec)
+    assert len(ds.tile_source.tiles()) == 4
+    cells = ds.available_cells()
+    corner = ds.n_cells - 1
+    assert corner not in cells and 0 in cells
+    assert not ds.valid_at([int(ds.side) ** 2 - 1]).any()
+    picked = ds.random_cells(50, np.random.default_rng(0))
+    assert corner not in picked and set(picked) <= set(cells.tolist())
+    shutil.move(held, tiles / "r000_c001.tif")
+    ds.refresh(force=True)
+    assert corner in ds.available_cells()
+
+
+def test_unit_lookups_and_despeckle_over_cells():
+    m = domain.UnitMap(np.array([3, 7, 9]), np.array([1, 2, 0]), -1)
+    assert m[7] == 2 and m[4] == -1
+    np.testing.assert_array_equal(m[np.array([[9, 3], [5, 7]])], [[0, 1], [-1, 2]])
+    assert domain.ByUnit(lambda u: u * 2)[np.array([1, 2])].tolist() == [2, 4]
+    rng = np.random.default_rng(0)
+    side, cu = 32, 8
+    full = rng.integers(0, 3, side * side).astype(np.int16)
+    full[rng.random(side * side) < 0.1] = -1
+    units = np.flatnonzero(full >= 0)
+    np.testing.assert_array_equal(
+        despeckle_cells(units, full[units], side, cu), despeckle_3x3(full, side)[units]
+    )
+
+
+def tiled_project(tmp_path, image, **keys) -> Project:
+    cfg = write_project(tmp_path / "dira", image, labelers=8, max_iters=2, test=True)
+    config.save(cfg.project_dir, project=keys)
+    cfg = config.load(cfg.project_dir)
+    loop.create(cfg.run_root, cfg)
+    return Project(cfg.run_root)
+
+
+def fabricate_labels(p: Project, truth: np.ndarray, n: int = 60) -> None:
+    rng = np.random.default_rng(1)
+    units = rng.choice(np.flatnonzero(truth >= 0), n, replace=False)
+    df = pd.DataFrame(
+        {
+            "unit": units,
+            "label": truth[units],
+            "confidence": "high",
+            "reason": "",
+            "iteration": 0,
+            "dropped": False,
+            "job": [f"j{i}" for i in range(n)],
+        }
+    )
+    p.write_labels(df)
+
+
+def test_tiled_all_matches_dense_map_and_predict_tiles(world, tiles, tmp_path):
+    truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
+    dense = tiled_project(tmp_path / "d", world)
+    tiled = tiled_project(tmp_path / "t", tiles, domain="all")
+    for p in (dense, tiled):
+        fabricate_labels(p, truth)
+        train.train(p)
+    mc_dense = np.load(dense.it_dir(0) / "map_class.npy")
+    mc, _ = domain.load(tiled.it_dir(0))
+    units = mc.units
+    assert len(units) == int((mc_dense >= 0).sum())
+    assert (np.asarray(mc[units]) == mc_dense[units]).mean() > 0.999
+    assert (tiled.it_dir(0) / "model.pkl").exists()
+
+    bundle = save_bundle(tiled)
+    b = load_bundle(bundle, {"image": FolderTiles(tiles)})
+    out = predict_tiles(b, ["r000_c000", "r001_c001"], tmp_path / "pred")
+    side = int(tiled.pipeline.dataset.side)
+    for path in out:
+        with rasterio.open(path) as src:
+            code = src.read(1)
+            c0, r0 = ~tiled.pipeline.dataset.unit_transform * (src.transform.c, src.transform.f)
+            rows = np.arange(round(r0), round(r0) + src.height)
+            cols = np.arange(round(c0), round(c0) + src.width)
+            ids = rows[:, None] * side + cols[None, :]
+            mapped = code != 255
+            assert mapped.mean() > 0.9
+            assert (code[mapped] == np.asarray(mc[ids])[mapped]).mean() > 0.99
+
+
+def test_labeled_domain_maps_only_labeled_cells(world, tiles, tmp_path):
+    truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
+    p = tiled_project(tmp_path, tiles)
+    ds = as_tiled(p.pipeline.dataset)
+    cells = ds.units_in([0, 5])
+    df = pd.DataFrame(
+        {
+            "unit": cells[::40],
+            "label": truth[cells[::40]],
+            "confidence": "high",
+            "reason": "",
+            "iteration": 0,
+            "dropped": False,
+            "job": "j",
+        }
+    )
+    p.write_labels(df)
+    summary = train.train(p)
+    assert summary["domain_cells"] == 2
+    units = np.load(p.it_dir(0) / domain.DOMAIN)
+    assert set(np.unique(ds.cell_of(units)).tolist()) == {0, 5}
+    assert set(p.candidates().tolist()) <= set(units.tolist())
+    from dira import export
+
+    res = export.export(p, 0)
+    index = json.loads((Path(res["out_dir"]) / "tiles.json").read_text())
+    assert index["domain_units"] == len(units) and index["tiles"]
+    assert not (Path(res["out_dir"]) / "map.tif").exists()
+
+
+def test_check_on_tiles_encodes_two_cells(tiles, tmp_path):
+    cfg = write_project(tmp_path / "dira", tiles, test=True)
+    out = check.check(cfg)
+    assert out["ok"], out["errors"]
+    assert out["dataset"]["tiled"] and len(list((cfg.cache_dir / "cells").glob("*.npy"))) <= 2
+
+
+def test_tiled_loop_iteration_with_fake_agents(world, tiles, tmp_path, monkeypatch):
+    from dira.memory import Memory
+    from dira.spatial import Explorer
+    from tests.conftest import ADVANCED
+    from tests.fixtures.fake_cli import install
+
+    install(tmp_path, monkeypatch.setenv, FAKE_ERROR="0.1")
+    cfg = write_project(tmp_path / "dira", tiles, labelers=8, max_iters=2, test=True)
+    config.save(cfg.project_dir, project={"budget_usd": 5.0}, advanced=ADVANCED)
+    cfg = config.load(cfg.project_dir)
+    loop.create(cfg.run_root, cfg)
+    p = Project(cfg.run_root)
+    log = loop.run(p, 2)
+    assert [r["iteration"] for r in log] == [0, 1]
+    for t in (0, 1):
+        d = p.it_dir(t)
+        units = np.load(d / domain.DOMAIN)
+        cv = json.loads((d / "cv.json").read_text())
+        assert cv["domain_units"] == len(units) > 0
+        assert len(list((d / "panels").glob("panel_*.png"))) == 4
+        nxt = json.loads((d / "next.json").read_text())
+        ds = as_tiled(p.pipeline.dataset)
+        fresh = np.array(nxt.get("uncertain", []), dtype=np.int64)  # the last one stops
+        assert set(ds.cell_of(fresh).tolist()) <= set(ds.cell_of(units).tolist())
+        judge = json.loads((d / "judge.json").read_text())
+        labeled = p.labels().query("iteration <= @t and label >= 0")["unit"].to_numpy()
+        for m in judge["panels_meta"]:  # every view the judge saw holds a label
+            assert np.isin(quadtree.unit_grid(ds, m["path"]), labeled).any()
+    out = Path(p.meta["out_dir"])
+    assert (out / "tiles.json").exists() and (out / "labels.geojson").exists()
+    mem = Memory(p.root)
+    ex = Explorer(p, p.pipeline, mem, "nobody")
+    assert "views start" not in ex.doc()  # the demo grid is small enough to view whole

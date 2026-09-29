@@ -11,10 +11,11 @@ tasks), `MistakeSampler` (labels the cross-validated model disputes) and `Uncert
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
+from dira.domain import positions
 from dira.quadtree import parse
 from dira.samplers import uncertainty
 
@@ -42,10 +43,12 @@ class Pick:
 class SampleContext:
     """What a sampler may look at when it picks the next sites."""
 
-    map_class: np.ndarray  # (n_units,) predicted class per unit, -1 where there is no imagery
-    uncertainty: np.ndarray  # (n_units,) 1 - max probability, NaN where there is no imagery
-    features: np.ndarray  # (n_units, d) the encoder's features
-    unit_xy: np.ndarray | None  # (n_units, 2) unit centres in metres, for spacing picks
+    # indexed by unit ids, `x[units]`: arrays over every unit, or on a tiled grid lookups
+    # (`dira.domain`) that know the domain's units only
+    map_class: Any  # (n_units,) predicted class per unit, -1 where there is no imagery or map
+    uncertainty: Any  # (n_units,) 1 - max probability, NaN where there is no imagery or map
+    features: Any  # (n_units, d) the encoder's features
+    unit_xy: Any  # (n_units, 2) unit centres in metres, for spacing picks; None without
     min_sep_m: float  # least distance between two picks of one batch
     rng: np.random.Generator  # seeded per iteration: a deterministic sampler stays reproducible
     project: Project | None = None  # the run: its files, memory and agents; None in `check`
@@ -84,28 +87,47 @@ def kind_of(sampler) -> str:
     return str(getattr(sampler, "kind", "uncertain"))
 
 
+class Candidates:
+    """The units a sampler may still pick: a sorted pool and which of it is free. It never
+    holds an array over every unit, so it serves grids too large for one."""
+
+    def __init__(self, pool: np.ndarray):
+        self.pool = np.unique(np.asarray(pool, dtype=np.int64))
+        self.free = np.ones(len(self.pool), dtype=bool)
+
+    def drop(self, units) -> None:
+        pos, hit = positions(self.pool, units)
+        self.free[pos[hit]] = False
+
+    def units(self) -> np.ndarray:
+        return self.pool[self.free]
+
+    def __contains__(self, unit) -> bool:
+        pos, hit = positions(self.pool, [unit])
+        return bool(hit[0] and self.free[pos[0]])
+
+
 def fill(samplers, ctx: SampleContext, pool: np.ndarray, n: int) -> list[Pick]:
     """The batch: each sampler in turn is asked for the slots the ones before left. Bare units
     come out of `pool` minus the labeled and queued units and the earlier picks."""
-    avail = np.zeros(len(ctx.map_class), dtype=bool)
-    avail[np.asarray(pool, dtype=int)] = True
+    avail = Candidates(pool)
     if ctx.labels is not None:
-        avail[ctx.labels["unit"].to_numpy(dtype=int)] = False
+        avail.drop(ctx.labels["unit"].to_numpy(dtype=np.int64))
     taken = set(ctx.queued)
-    avail[list(taken)] = False
+    avail.drop(list(taken))
     picks: list[Pick] = []
     for s in samplers:
         if len(picks) == n:
             break
-        cand = np.flatnonzero(avail)
+        cand = avail.units()
         new = sanitize(s.pick(ctx, cand, n - len(picks)), avail, taken, n - len(picks), kind_of(s))
-        avail[[p.unit for p in new if p.unit is not None]] = False
+        avail.drop([p.unit for p in new if p.unit is not None])
         picks += new
     return picks
 
 
 def sanitize(
-    picks, avail: np.ndarray, taken: set[int], n: int, kind: str = "uncertain"
+    picks, avail: np.ndarray | Candidates, taken: set[int], n: int, kind: str = "uncertain"
 ) -> list[Pick]:
     """What the loop accepts from a sampler: the first `n` picks. A bare unit must be a candidate
     (`avail`, a mask over the units); no unit may be in `taken` (queued, or picked already: the
@@ -117,7 +139,11 @@ def sanitize(
             break
         if not isinstance(p, Pick):
             u = int(p)
-            if not (0 <= u < len(avail) and avail[u]):
+            if isinstance(avail, Candidates):
+                ok = u in avail
+            else:
+                ok = 0 <= u < len(avail) and bool(avail[u])
+            if not ok:
                 raise ValueError(f"the sampler picked unit {u}, which is not a candidate")
             p = Pick(kind, unit=u)
         if p.unit is None:

@@ -17,7 +17,9 @@ from rasterio.windows import Window
 
 from dira.core import part_path
 from dira.dataset import IO_LOCK
-from dira.raster import PIXEL_STATS, RasterDataset
+from dira.raster import PIXEL_STATS, RasterDataset, source_id
+
+VERSION = "pixels-v1"
 
 
 class PixelStatsEncoder:
@@ -25,10 +27,40 @@ class PixelStatsEncoder:
         self, dataset: RasterDataset, block_units: int = 64, cache_dir: Path | None = None
     ):
         self.ds, self.block_units = dataset, int(block_units)
-        stem, px = dataset.source.stem, dataset.unit_px
-        name = f"features-{stem}-{px}-pixels.npy"
-        self.path = None if cache_dir is None else Path(cache_dir) / name
+        self.path = None
+        if cache_dir is not None and not dataset.tiled:
+            stem, px = dataset.source.stem, dataset.unit_px
+            name = f"features-{stem}-{source_id(dataset.source)}-{px}-pixels.npy"
+            self.path = Path(cache_dir) / name
         self._feats: np.ndarray | None = None
+
+    def version(self, row0: int, col0: int, rows: int, cols: int) -> str:
+        """What `encode_block` of this box reads: a unit of halo around it."""
+        box = self.ds.version(row0 - 1, col0 - 1, rows + 2, cols + 2)  # ty: ignore[unresolved-attribute]
+        return f"{VERSION}|{self.ds.name}|{box}"
+
+    def encode_block(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:
+        """(rows * cols, 3 * planes) features of a box of units, row-major; the same values
+        `encode_all` gives those units, from the box and a unit of halo."""
+        ds, px = self.ds, self.ds.unit_px
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            v = ds.block(row0 - 1, col0 - 1, rows + 2, cols + 2)
+            nb = v.shape[0]
+            v = v.reshape(nb, rows + 2, px, cols + 2, px)
+            mean = np.nanmean(v, axis=(2, 4)).astype(np.float32)
+            std = np.nanstd(v[:, 1:-1, :, 1:-1, :], axis=(2, 4)).astype(np.float32)
+            total = np.zeros((nb, rows, cols), dtype=np.float32)
+            count = np.zeros_like(total)
+            for i in range(3):
+                for j in range(3):
+                    s = mean[:, i : i + rows, j : j + cols]
+                    ok = ~np.isnan(s)
+                    total += np.where(ok, s, 0.0)
+                    count += ok
+            near = np.where(count > 0, total / count, np.nan)
+        out = np.concatenate([mean[:, 1:-1, 1:-1], std, near], axis=0)
+        return out.reshape(PIXEL_STATS * nb, rows * cols).T.astype(np.float32)
 
     def encode_all(self) -> np.ndarray:
         if self._feats is not None:

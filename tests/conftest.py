@@ -41,6 +41,7 @@ HEAVY = (
     "test_dataset_contract.py",
     "test_train.py",
     "test_valid_mask.py",
+    "test_tiles.py",
 )
 TESTS = Path(__file__).parent
 CLIS = ("copilot", "claude", "codex")

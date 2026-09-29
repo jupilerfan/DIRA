@@ -32,6 +32,14 @@ def palette(classes: list[str], colors: list[str] | None) -> np.ndarray:
     return np.array([ImageColor.getrgb(c) for c in colors_for(classes, colors)], dtype=np.uint8)
 
 
+def rgba_palette(classes: list[str], colors: list[str] | None) -> np.ndarray:
+    """(256, 4) uint8: each class code's opaque color, transparent for every other code."""
+    out = np.zeros((256, 4), dtype=np.uint8)
+    out[: len(classes), :3] = palette(classes, colors)[: len(classes)]
+    out[: len(classes), 3] = 255
+    return out
+
+
 def colorize(class_img: np.ndarray, pal: np.ndarray) -> np.ndarray:
     out = np.zeros(class_img.shape + (3,), dtype=np.uint8)
     valid = class_img >= 0

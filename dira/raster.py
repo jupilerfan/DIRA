@@ -216,16 +216,16 @@ def grid_for(width: int, height: int, unit_px: int, cell_units: int | None = Non
     return Grid(unit_px, side, side // cell_units, cell_units, h_units, w_units)
 
 
-def read_clipped(
-    src, row0: int, col0: int, size: int, indexes: Sequence[int] | None = None, fill=0
+def read_box(
+    src, row0: int, col0: int, h: int, w: int, indexes: Sequence[int] | None = None, fill=0
 ) -> np.ndarray:
-    """(bands, size, size) of `indexes` (default: all) from the top-left (row0, col0), `fill`
+    """(bands, h, w) of `indexes` (default: all) from the top-left (row0, col0), `fill`
     outside the raster. A clipped plain window read is about ten times faster than rasterio's
     boundless read on big sparse files."""
     n = len(indexes) if indexes is not None else src.count
     r0, c0 = max(row0, 0), max(col0, 0)
-    r1, c1 = min(row0 + size, src.height), min(col0 + size, src.width)
-    out = np.full((n, size, size), fill, dtype=src.dtypes[0])
+    r1, c1 = min(row0 + h, src.height), min(col0 + w, src.width)
+    out = np.full((n, h, w), fill, dtype=src.dtypes[0])
     if r1 > r0 and c1 > c0:
         win = Window.from_slices((r0, r1), (c0, c1))
         out[:, r0 - row0 : r1 - row0, c0 - col0 : c1 - col0] = src.read(indexes, window=win)
@@ -491,6 +491,28 @@ class RasterDataset(Dataset):
         res = res_m(src)
         self.unit_px = unit_px_for(res, unit_m)
         self.unit_m = float(self.unit_px * res)
+        names = self._layout(src, bands, times, true_color, nodata)
+        self._view_t = int(self.choose_view())
+        self.grid = grid_for(
+            self.width, self.height, self.unit_px, cell_units_from(cell_m, self.unit_m)
+        )
+        self.side, self.cells_side = self.grid.side, self.grid.cells_side
+        self.valid = valid_mask(src, self.grid, self.plane_index(self._view_t, 0))
+        self.unit_transform = self.transform @ Affine.scale(self.unit_px)
+        self._set_stretch(stretch)
+        self.description = describe(
+            src,
+            self.unit_m,
+            self.unit_px,
+            names,
+            self.true_color,
+            description or self.blurb,
+            self.times,
+        )
+
+    def _layout(self, src, bands, times, true_color, nodata) -> list[str]:
+        """Nodata, the time axis, band names and meanings, scaling and true color of `src`;
+        returns the band names."""
         nodata = type(self).nodata if nodata is None else nodata
         self.nodata = src.nodata if nodata is None else nodata
         self.fill = 0 if self.nodata is None or not np.isfinite(self.nodata) else int(self.nodata)
@@ -513,27 +535,14 @@ class RasterDataset(Dataset):
         else:
             self.true_color = (rgb[0], rgb[1], rgb[2])
         self._step_share = np.asarray(self.step_shares(), dtype=np.float32)
-        self._view_t = int(self.choose_view())
-        self.grid = grid_for(
-            self.width, self.height, self.unit_px, cell_units_from(cell_m, self.unit_m)
-        )
-        self.side, self.cells_side = self.grid.side, self.grid.cells_side
-        self.valid = valid_mask(src, self.grid, self.plane_index(self._view_t, 0))
-        self.unit_transform = self.transform @ Affine.scale(self.unit_px)
+        return names
+
+    def _set_stretch(self, stretch) -> None:
         stretch = type(self).stretch if stretch is None else stretch
         if isinstance(stretch, str):
             self.stretch = self.stretch_for()
         else:
             self.stretch = (np.float32(stretch[0]), np.float32(stretch[1]))
-        self.description = describe(
-            src,
-            self.unit_m,
-            self.unit_px,
-            names,
-            self.true_color,
-            description or self.blurb,
-            self.times,
-        )
 
     # ---- the time axis
     def plane_index(self, t: int, b: int) -> int:
@@ -651,17 +660,38 @@ class RasterDataset(Dataset):
         off = (size - self.unit_px) // 2
         return self.window_planes(row * self.unit_px - off, col * self.unit_px - off, size, times)
 
+    def read_px(
+        self, row0: int, col0: int, h: int, w: int, indexes: Sequence[int]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """(raw planes, covered) of an h x w pixel box: `indexes` (1-based) as stored, `fill`
+        where no imagery lies, and the (h, w) mask of the pixels inside the imagery."""
+        raw = read_box(self.src, row0, col0, h, w, indexes, fill=self.fill)
+        r, c = np.arange(row0, row0 + h), np.arange(col0, col0 + w)
+        covered = ((r >= 0) & (r < self.height))[:, None] & ((c >= 0) & (c < self.width))[None, :]
+        return raw, covered
+
+    def block(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:
+        """(planes, rows * unit_px, cols * unit_px) float32 of every plane over a box of units
+        in physical units, NaN where there is no imagery."""
+        px = self.unit_px
+        n = len(self.times or [0]) * self.n_bands
+        raw, covered = self.read_px(
+            row0 * px, col0 * px, rows * px, cols * px, list(range(1, n + 1))
+        )
+        out = self.planes(raw)
+        if not covered.all():
+            out[:, ~covered] = np.nan
+        return out
+
     def window_planes(
         self, row0: int, col0: int, size: int, times: Sequence[int] | None
     ) -> np.ndarray:
         steps = self._rows(times)
         idx = [i for t in steps for i in self._indexes(t)]
-        raw = read_clipped(self.src, row0, col0, size, idx, fill=self.fill)
+        raw, covered = self.read_px(row0, col0, size, size, idx)
         out = self.planes(raw).reshape(len(steps), self.n_bands, size, size)
-        r, c = np.arange(row0, row0 + size), np.arange(col0, col0 + size)
-        outside = ((r < 0) | (r >= self.height))[:, None] | ((c < 0) | (c >= self.width))[None, :]
-        if outside.any():
-            out[:, :, outside] = np.nan
+        if not covered.all():
+            out[:, :, ~covered] = np.nan
         return out
 
     def region(self, fx0, fy0, fx1, fy1, out_px: int, times: Sequence[int]) -> np.ndarray:

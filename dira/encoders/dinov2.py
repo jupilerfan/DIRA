@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from dira.encoders.external import SubprocessEncoder
-from dira.raster import Grid, RasterDataset
+from dira.raster import Grid, RasterDataset, source_id
 
 PATCH = 14
 CROP_TOKENS = 16
@@ -223,7 +223,7 @@ class DinoV2Encoder(SubprocessEncoder):
         cache_dir: Path | None = None,
     ):
         grid = dataset.grid
-        name = f"dinov2-{dataset.source.stem}-{grid.unit_px}.npy"
+        name = f"dinov2-{dataset.source.stem}-{source_id(dataset.source)}-{grid.unit_px}.npy"
         out = Path(cache_dir or dataset.path.parent) / name
         cmd = [sys.executable, "-P", "-m", "dira.encoders.dinov2", str(dataset.path)]
         cmd += ["--unit-px", str(grid.unit_px), "--side", str(grid.side)]

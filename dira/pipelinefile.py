@@ -56,6 +56,48 @@ def build(cfg) -> Pipeline:
         samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
     )
 '''
+TEMPLATE_TILED = '''"""Connect the imagery, encoder, trainer, and site selection for this pipeline.
+
+The imagery is a folder of tiles: each iteration maps and samples only the cells around labels.
+Edit this file to customize the project, then run `dira check` to validate it.
+"""
+
+from dira import (
+    FolderTiles,
+    JudgeSampler,
+    MistakeSampler,
+    Pipeline,
+    PixelStatsEncoder,
+    RandomForestTrainer,
+    UncertaintySampler,
+    {dataset_cls},
+)
+
+
+def build(cfg) -> Pipeline:
+    p = cfg["project"]
+    data = {dataset_cls}(
+        FolderTiles(cfg.image),
+        unit_m=p.get("unit_m"),  # None: one pixel per unit
+        cell_m=p.get("cell_m"),  # None: automatic
+        grid=p.get("grid"),  # the saved grid: unit ids never move
+        times=p.get("times"),
+        bands=p.get("bands"),
+        description=p.get("description", ""),
+        stretch=p.get("stretch"),
+        cache_dir=cfg.cache_dir,
+    )
+    return Pipeline(
+        name=cfg.name,
+        classes=list(p["classes"]),
+        colors=list(p.get("colors", [])),
+        subclasses=dict(p.get("subclasses", {{}})),
+        datasets=[data],
+        encoder=PixelStatsEncoder(data),
+        trainer=RandomForestTrainer(),
+        samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
+    )
+'''
 ENCODERS = {
     "pixels": ("PixelStatsEncoder", "PixelStatsEncoder(data, cache_dir=cfg.cache_dir)"),
     "dinov2": ("DinoV2Encoder", "DinoV2Encoder(data, cache_dir=cfg.cache_dir)"),
@@ -74,6 +116,17 @@ def dataset_class(name: str | None) -> str:
 
 
 def render(cfg: Config) -> str:
+    if cfg.image.is_dir():
+        if str(cfg.project.get("encoder", "pixels")) != "pixels":
+            raise ValueError("a folder of tiles takes the pixels encoder (per-tile encoding)")
+        name = cfg.project.get("dataset")
+        from dira.datasets.sow import TILED
+
+        key = name if name in TILED else f"sow_{name}"
+        if name and key not in TILED:
+            raise ValueError(f"tiled dataset must be one of {list(TILED)}, not {name!r}")
+        cls = TILED[key].__name__ if name else "TiledDataset"
+        return TEMPLATE_TILED.format(dataset_cls=cls)
     cls, expr = ENCODERS[str(cfg.project.get("encoder", "pixels"))]
     data = dataset_class(cfg.project.get("dataset"))
     return TEMPLATE.format(dataset_cls=data, encoder_cls=cls, encoder=expr)
@@ -100,15 +153,21 @@ def write_template(cfg: Config, force: bool = False) -> bool:
     return True
 
 
-def load_pipeline(cfg: Config, path: Path | None = None) -> Pipeline:
-    path = path or cfg.pipeline_path
-    require(path)
+def import_module(path: Path):
+    """pipeline.py as the module `dira_pipeline`, the name its classes pickle under."""
     spec = importlib.util.spec_from_file_location("dira_pipeline", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["dira_pipeline"] = mod
     spec.loader.exec_module(mod)
+    return mod
+
+
+def load_pipeline(cfg: Config, path: Path | None = None) -> Pipeline:
+    path = path or cfg.pipeline_path
+    require(path)
+    mod = import_module(path)
     build = getattr(mod, "build", None)
     if build is None:
         raise AttributeError(f"{path} defines no build(cfg)")

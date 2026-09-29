@@ -79,5 +79,5 @@ def test_dinov2_stays_out_of_this_process(tmp_path):
     assert cmd[4] == str(ds.path)
     assert cmd[cmd.index("--unit-px") + 1] == "4" and cmd[cmd.index("--side") + 1] == "32"
     assert cmd[cmd.index("--device") + 1] == "cpu" and cmd[cmd.index("--batch") + 1] == "4"
-    assert enc.path == tmp_path / "cache" / "dinov2-d-4.npy"
+    assert enc.path == tmp_path / "cache" / f"dinov2-d-{raster.source_id(ds.source)}-4.npy"
     assert "torch" not in sys.modules

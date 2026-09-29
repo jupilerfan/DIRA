@@ -20,15 +20,24 @@ from dira.dataset import IO_LOCK, Dataset
 if TYPE_CHECKING:
     from dira.datasets.landsat import Landsat4, Landsat5, Landsat7, Landsat8, Landsat9  # noqa: F401
     from dira.datasets.sentinel import Sentinel1, Sentinel2  # noqa: F401
-    from dira.datasets.sow import SowDEM, SowSentinel1, SowSentinel2  # noqa: F401
+    from dira.datasets.sow import (  # noqa: F401
+        SowDEM,
+        SowDEMTiles,
+        SowSentinel1,
+        SowSentinel1Tiles,
+        SowSentinel2,
+        SowSentinel2Tiles,
+    )
     from dira.encoders.dinov2 import DinoV2Encoder  # noqa: F401
     from dira.encoders.external import SubprocessEncoder  # noqa: F401
     from dira.encoders.pixels import PixelStatsEncoder  # noqa: F401
+    from dira.encoders.stack import StackEncoder  # noqa: F401
     from dira.raster import RasterDataset  # noqa: F401
     from dira.samplers import Pick, SampleContext, Sampler, UncertaintySampler  # noqa: F401
     from dira.samplers.diversity import DiversitySampler  # noqa: F401
     from dira.samplers.judge import JudgeSampler  # noqa: F401
     from dira.samplers.mistake import MistakeSampler  # noqa: F401
+    from dira.tiles import FolderTiles, TiledDataset  # noqa: F401
     from dira.trainers import RandomForestTrainer  # noqa: F401
 
 __version__ = "0.1.0"
@@ -45,6 +54,12 @@ _LAZY = {
     "Landsat5": "dira.datasets.landsat",
     "Landsat4": "dira.datasets.landsat",
     "PixelStatsEncoder": "dira.encoders.pixels",
+    "StackEncoder": "dira.encoders.stack",
+    "TiledDataset": "dira.tiles",
+    "FolderTiles": "dira.tiles",
+    "SowSentinel2Tiles": "dira.datasets.sow",
+    "SowSentinel1Tiles": "dira.datasets.sow",
+    "SowDEMTiles": "dira.datasets.sow",
     "SubprocessEncoder": "dira.encoders.external",
     "DinoV2Encoder": "dira.encoders.dinov2",
     "RandomForestTrainer": "dira.trainers",

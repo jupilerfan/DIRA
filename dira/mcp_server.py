@@ -209,6 +209,35 @@ override `planes(arr)` only for a non-linear encoding.
 If you read rasters without these helpers, hold `dira.IO_LOCK` during each read. MCP tool calls
 run on threads, and GDAL handles are not thread-safe.
 
+### Tiled datasets
+
+For areas too large for one GeoTIFF, `dira.TiledDataset` reads a folder of tiles on one pixel
+lattice (sentinel-cli's `cells/<sensor>/<id>.tif`; `dira.SowSentinel2Tiles`, `SowSentinel1Tiles`
+and `SowDEMTiles` decode its scaling) through a tile source: `dira.FolderTiles(folder)`, or any
+object with `tiles()` and `fetch(tile_id) -> local path`. One global unit grid covers every
+planned tile; `grid=` (the `grid_spec()` saved in `[project] grid`) pins it, so unit ids never
+move. No array over every unit exists: `valid`, `unit_cell` and `unit_xy` are computed per unit
+on demand, `units_in(cells)` lists a cell's valid units, and a cell exists once every tile under
+it has arrived. The loop works on its domain only: the cells holding labels plus the cells it
+opened (`[project] domain = "labeled"`, the default), or every available cell (`"all"`). It
+trains on the labels, maps and samples only the domain, the judge views areas around labeled
+cells, and the export writes one COG per tile under `out/<name>/tiles/`.
+
+On a tiled dataset the encoder implements, besides or instead of `encode_all`:
+
+- `encode_block(row0, col0, rows, cols) -> (rows * cols, d) float32`: the features of a box of
+  units (row-major), computed from the box alone plus whatever margin it reads itself. A
+  dataset's `block(row0, col0, rows, cols)` returns every plane of a box as
+  `(planes, rows * unit_px, cols * unit_px)` float32 with NaN off the imagery.
+- `version(row0, col0, rows, cols) -> str`: changes whenever those features would, e.g.
+  `f"my-encoder-v1|{dataset.version(row0 - 1, col0 - 1, rows + 2, cols + 2)}"`, the dataset's
+  version of what the box and a one-unit margin read (tile ids and their versions).
+
+Features are cached per cell under `cache/cells/`, keyed by `version`. The same encoder object
+runs on a remote node for large-scale inference: it must not rely on files outside the map's
+folder, and must pickle (keep open handles out of its state). `dira.PixelStatsEncoder` and
+`dira.StackEncoder([...])` (features of several encoders side by side) do both.
+
 ## Encoder
 
 Provide `encode_all()`, which returns a `float32` array of shape `(n_units, d)`: one row per
@@ -314,7 +343,12 @@ def inspect(image: str) -> dict:
     if not path.exists():
         raise ToolError(f"{path} does not exist")
     try:
-        facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
+        if path.is_dir():  # a folder of tiles (sow's cells/<sensor>)
+            from dira import tiles
+
+            facts = tiles.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
+        else:
+            facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
     except Exception as exc:
         raise ToolError(f"cannot read {path}: {exc}") from exc
     return facts | {
@@ -410,7 +444,7 @@ def setup(
     if not cfg.image.exists():
         raise ToolError(f"{cfg.image} does not exist")
     t0 = time.time()
-    prepared = raster.prepare(cfg.image, cfg.cache_dir)
+    prepared = cfg.image if cfg.image.is_dir() else raster.prepare(cfg.image, cfg.cache_dir)
     written = pipelinefile.write_template(cfg)
     unit_m_resolved: float | None = None
     try:
@@ -423,8 +457,13 @@ def setup(
             "n_units": int(ds.n_units),
             "cell_m": float(ds.cell_m),
             "n_cells": ds.n_cells,
-            "valid_share": 1.0 if ds.valid is None else round(float(ds.valid.mean()), 3),
         }
+        if ds.tiled:  # the grid never moves once a run exists: pin it
+            grid["tiled"] = True
+            if not cfg.project.get("grid"):
+                config.save(h, project={"grid": ds.grid_spec()})  # ty: ignore[unresolved-attribute]
+        else:
+            grid["valid_share"] = 1.0 if ds.valid is None else round(float(ds.valid.mean()), 3)
     except Exception as exc:
         grid = {"error": f"{type(exc).__name__}: {exc}"}
     k = config.constants_for(cfg, unit_m_resolved)

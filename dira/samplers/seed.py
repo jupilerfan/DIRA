@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from dira.project import Project
@@ -16,8 +18,13 @@ def open_cells(project: Project, k: int, rng: np.random.Generator) -> list[int]:
     project's active_cells."""
     active = set(project.meta["active_cells"])
     pipeline = project.pipeline
-    pool = [c for c in project.train_cells if c not in active and len(pipeline.units_in(c))]
-    take = [int(c) for c in rng.permutation(pool)[:k]]
+    if project.tiled:  # cells of arrived tiles, their tiles fetched before the labelers read
+        ds: Any = pipeline.dataset
+        take = ds.random_cells(k, rng, exclude=active | project.holdout)
+        ds.prefetch(take)
+    else:
+        pool = [c for c in project.train_cells if c not in active and len(pipeline.units_in(c))]
+        take = [int(c) for c in rng.permutation(pool)[:k]]
     project.meta["active_cells"] = sorted(active | set(take))
     project.save()
     return take

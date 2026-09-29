@@ -34,8 +34,8 @@ def sample_uniform(
 
 
 def pick(project: Project) -> tuple[list[int], list[int]]:
-    """(cells opened, seed units): `new_cells_per_iter` cells and `batch_size` units."""
+    """(cells opened, seed units): `seed_cells` cells and `batch_size` units spread over them."""
     k = project.k
-    cells = open_cells(project, int(k["new_cells_per_iter"]), project.rng(salt=0))
+    cells = open_cells(project, int(k["seed_cells"]), project.rng(salt=0))
     units = sample_uniform(project, cells, int(k["batch_size"]), project.rng(salt=3))
     return cells, units

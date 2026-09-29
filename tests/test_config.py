@@ -57,6 +57,7 @@ def test_constants_for(tmp_path, monkeypatch):
     )
     k = config.constants_for(config.load(home))
     assert k["batch_size"] == 9 and k["workers"] == 9 and k["new_cells_per_iter"] == 1
+    assert k["seed_cells"] == 9
     assert k["min_sep_m"] == 196 and k["n_max"] == 27 and k["usd_max"] is None
     assert k["model"] == "gpt-6-astra" == k["judge_model"] and k["runner"] == "copilot"
     assert k["iters_per_epoch"] == 3  # min(max_iters, 3)

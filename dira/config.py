@@ -227,6 +227,7 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     k: dict[str, Any] = {
         "batch_size": labelers,
         "workers": min(labelers, MAX_WORKERS),
+        "seed_cells": labelers,  # the first batch: one site in each of this many cells
         "new_cells_per_iter": max(1, round(labelers / 10)),
         "similarity_uncertainty_split": 0.5,
         "min_sep_m": None if unit is None else 14 * float(unit),

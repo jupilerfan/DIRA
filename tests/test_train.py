@@ -18,9 +18,10 @@ from tests.fixtures.synthetic_project import write_history
 def test_seed_opens_cells_anywhere(synthetic_project):
     p = synthetic_project
     out = loop.seed(p)
-    assert len(out["cells"]) == 3 and set(out["cells"]) <= set(p.pipeline.cell_ids)
+    assert len(out["cells"]) == p.k["seed_cells"] == p.k["batch_size"]
+    assert set(out["cells"]) <= set(p.pipeline.cell_ids)
     assert len(out["sites"]) == p.k["batch_size"] == len(out["tasks"])
-    assert set(p.pipeline.unit_cell[out["sites"]]) <= set(out["cells"])
+    assert sorted(p.pipeline.unit_cell[out["sites"]]) == sorted(out["cells"])  # one site per cell
     posted = Memory(p.root).tasks("open")
     assert [x.id for x in posted] == out["tasks"] and {x.kind for x in posted} == {"seed"}
     assert sorted(x.unit or -1 for x in posted) == sorted(out["sites"])

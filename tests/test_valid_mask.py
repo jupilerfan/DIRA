@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira import export, judge, loop, meta, quadtree, read, sample, spatial, train
 from dira.memory import Memory
 from dira.project import LABEL_COLUMNS
-from dira.samplers import Pick, seed
+from dira.samplers import Pick
 from tests.fixtures.fake_cli import install
 from tests.fixtures.synthetic_project import fabricate, project
 
@@ -31,15 +31,12 @@ def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     valid = _mask(p.pipeline, lambda r, c: c >= 32)  # the left half has no imagery
     out = loop.seed(p)
     assert valid[out["sites"]].all() and len(out["sites"]) == p.k["batch_size"]
-    assert all(len(p.pipeline.units_in(c)) for c in out["cells"])
+    imaged = {c for c in p.pipeline.cell_ids if len(p.pipeline.units_in(c))}
+    assert p.k["seed_cells"] > len(imaged) and set(out["cells"]) == imaged  # capped, none empty
     fabricate(p, n_mistakes=5)
     res = sample.sample(p)
     picks = np.array(res["uncertain"], int)
     assert len(picks) and valid[picks].all()
-    opened = set()
-    for salt in range(30):
-        opened |= set(seed.open_cells(p, 3, p.rng(salt=salt)))
-    assert all(len(p.pipeline.units_in(c)) for c in opened)
 
 
 def test_student_maps_nothing_off_imagery_and_export_masks_it(synthetic_project):

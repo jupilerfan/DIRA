@@ -38,7 +38,8 @@ def fabricate(p: Project, n_mistakes: int) -> pd.DataFrame:
     rng = np.random.default_rng(0)
     pipeline = p.pipeline
     k = len(pipeline.classes)
-    cells = seed.open_cells(p, 3, p.rng(salt=0))
+    seed.open_cells(p, 3, p.rng(salt=0))
+    cells = p.meta["active_cells"]
     units = rng.choice(pipeline.units_in(cells), 20, replace=False)
     labels = rng.integers(0, k, 20)
     df = pd.DataFrame(

@@ -45,7 +45,7 @@ def import_seed(project: Project, donor: Path) -> dict:
     if not (donor / "labels.parquet").exists():
         raise ValueError(f"seed_from {donor}: not a run with labels")
     d = _donor(project, donor, "seed_from")
-    for key in ("seed", "batch_size", "new_cells_per_iter"):
+    for key in ("seed", "batch_size", "seed_cells"):
         if project.k[key] != d.k[key]:
             raise ValueError(f"seed_from {donor}: {key} {d.k[key]} differs from {project.k[key]}")
     if project.k["ablation"]["holdout_cells"] != d.k["ablation"]["holdout_cells"]:

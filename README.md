@@ -172,8 +172,10 @@ once at the end of each epoch; the other samplers run after every iteration. Set
 `iters_per_epoch = 0` in `[project]` to run without the judge sampler.
 
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
-`timeout_s`, `effort`, `new_cells_per_iter`, `min_sep_m`, `similarity_uncertainty_split`, and
-`early_stop` (`false` runs to the iteration cap instead of stopping on a plateau).
+`timeout_s`, `effort`, `seed_cells`, `new_cells_per_iter`, `min_sep_m`,
+`similarity_uncertainty_split`, and `early_stop` (`false` runs to the iteration cap instead of
+stopping on a plateau). The first batch opens `seed_cells` random cells (default: one per
+labeler) and puts one site in each; every later iteration opens `new_cells_per_iter` more.
 
 For controlled comparisons, `[project] seed_from = "<run directory>"` starts a run from another
 finished run's first batch: the donor must map the same image with the same seed, and its

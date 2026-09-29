@@ -49,7 +49,6 @@ VALID_SHARE = 0.5
 STRETCH_PX = 512
 ROWS_PER_WRITE = 1024
 PIXEL_STATS = 3  # features per plane from the pixel encoder: mean, std, neighbour mean
-FEATURE_GB_WARN = 4.0  # the pixel encoder's feature file above this asks for a coarser unit
 SUGGEST = {"labelers": 9, "max_iters": 5, "iters_per_epoch": config.epoch_for(5)}
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "dira" / "cog"
 
@@ -204,17 +203,6 @@ def side_for(side0: int, cell_units: int) -> int:
     return math.ceil(side0 / cell_units) * cell_units
 
 
-def smallest_unit_px(width: int, height: int, res: float = 1.0, cell_m: float | None = None) -> int:
-    """The finest unit whose grid fits MAX_UNITS."""
-
-    def fits(px: int) -> bool:
-        side0 = units_side(width, height, px)
-        cell_units = cell_units_for(side0, cell_units_from(cell_m, px * res))
-        return side_for(side0, cell_units) ** 2 <= MAX_UNITS
-
-    return next((px for px in range(1, UNIT_PX_MAX + 1) if fits(px)), UNIT_PX_MAX)
-
-
 def grid_for(width: int, height: int, unit_px: int, cell_units: int | None = None) -> Grid:
     h_units, w_units = math.ceil(height / unit_px), math.ceil(width / unit_px)
     side0 = max(h_units, w_units)
@@ -225,8 +213,6 @@ def grid_for(width: int, height: int, unit_px: int, cell_units: int | None = Non
         )
     cell_units = cell_units_for(side0, cell_units)
     side = side_for(side0, cell_units)
-    if side * side > MAX_UNITS:
-        raise ValueError(f"{side * side:,} units is too many: raise unit_m")
     return Grid(unit_px, side, side // cell_units, cell_units, h_units, w_units)
 
 
@@ -707,8 +693,8 @@ class RasterDataset(Dataset):
 
 def inspect(image: Path | str, unit_m: float | None = None, cell_m: float | None = None) -> dict:
     """Raster facts and a grid suggestion for the head agent's questionnaire. Without
-    `unit_m` the unit is one pixel (`unit_source` "pixel"), or the finest unit whose grid
-    fits MAX_UNITS ("capped"); with it, the unit it names ("given"). `cell_m` names the cell
+    `unit_m` the unit is one pixel (`unit_source` "pixel"); with it, the unit it names
+    ("given"). `cell_m` names the cell
     width ("given"); without it `cell_units_for` picks one ("auto")."""
     from rasterio.warp import transform_bounds
 
@@ -717,11 +703,8 @@ def inspect(image: Path | str, unit_m: float | None = None, cell_m: float | None
         return {"path": str(image), "exists": False}
     with rasterio.open(image) as src:
         res = res_m(src)
-        if unit_m is None:
-            unit_px = smallest_unit_px(src.width, src.height, res, cell_m)
-            source = "pixel" if unit_px == 1 else "capped"
-        else:
-            unit_px, source = unit_px_for(res, unit_m), "given"
+        unit_px = unit_px_for(res, unit_m)
+        source = "pixel" if unit_m is None else "given"
         unit = unit_px * res
         try:
             grid = grid_for(src.width, src.height, unit_px, cell_units_from(cell_m, unit))
@@ -738,13 +721,6 @@ def inspect(image: Path | str, unit_m: float | None = None, cell_m: float | None
                 "padded_share": round(1 - grid.h_units * grid.w_units / grid.n_units, 3),
                 **SUGGEST,
             }
-            gb = grid.n_units * PIXEL_STATS * src.count * 4 / 1e9  # the pixel encoder's file
-            suggest["feature_gb"] = round(gb, 4)
-            if gb > FEATURE_GB_WARN:
-                suggest["warning"] = (
-                    f"the pixel encoder would write {gb:.1f} GB of features for {src.count} "
-                    "planes at this unit; propose a coarser unit_m"
-                )
         except ValueError as exc:
             suggest = {"error": str(exc), "unit_px": unit_px, **SUGGEST}
         times, names, _ = resolve_layout(src, None, None)

@@ -130,8 +130,6 @@ def test_inspect_reports_the_stack(stack):
         "n_times": 3,
     }
     assert info["bands"] == ["b0", "b1", "b2", "b3"] and info["descriptions"][4] == "d1_b0"
-    assert info["suggest"]["feature_gb"] == pytest.approx(4096 * 36 * 4 / 1e9, abs=1e-4)
-    assert "warning" not in info["suggest"]
 
 
 def test_template_pipeline_carries_the_time_axis(stack, tmp_path):

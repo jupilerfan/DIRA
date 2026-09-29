@@ -54,15 +54,12 @@ def test_unit_px_clamps_to_the_lattice_range():
     assert raster.unit_px_for(1.0, 14) == 14
     assert raster.unit_px_for(2.5, 10) == 4
     assert raster.unit_px_for(2.5, None) == 1 and raster.UNIT_PX_MIN == 1
-    assert raster.smallest_unit_px(256, 256) == 1
-    assert raster.smallest_unit_px(100_000, 100_000) == 51
 
 
 def test_lattice_geometry():
     assert [raster.cell_units_for(s) for s in (128, 64, 40, 320)] == [32, 16, 8, 32]
     assert [raster.cell_units_for(64, c) for c in (2, 12, 64, 500)] == [8, 12, 64, 64]
     assert raster.cell_units_from(None, 2.5) is None and raster.cell_units_from(100, 2.5) == 40
-    assert raster.smallest_unit_px(100_000, 100_000, 1.0, 3000.0) == 52  # a big cell pads more
     grid = raster.grid_for(256, 256, 1, 40)  # a 100 m cell of 2.5 m pixels
     assert (grid.side, grid.cells_side, grid.cell_units, grid.n_cells) == (280, 7, 40, 49)
     grid = raster.grid_for(4480, 4480, 14)  # the Easton NAIP stack
@@ -72,8 +69,6 @@ def test_lattice_geometry():
     assert (grid.h_units, grid.w_units, grid.side, grid.cells_side) == (50, 75, 80, 5)
     with pytest.raises(ValueError, match="lower unit_m"):
         raster.grid_for(40, 40, 4)
-    with pytest.raises(ValueError, match="raise unit_m"):
-        raster.grid_for(100_000, 100_000, 4)
 
 
 def test_non_square_raster_pads_to_a_square_with_invalid_units(tmp_path):

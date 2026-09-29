@@ -46,9 +46,7 @@ Follow these steps in order:
    epoch; 0 turns it off), runner, models, encoder, trainer, and a one-sentence description of the
    imagery. The unit is the output map's pixel. By default it is one input pixel, so the map
    has the input's resolution; say this in plain words with `suggest.unit_m` and
-   `suggest.n_units`, and have the user confirm it or choose a coarser unit. When
-   `suggest.unit_source` is `capped`, one pixel per unit would exceed the 4 million unit limit
-   and `suggest.unit_px` is the finest grid that fits: say so. Also state the cell with
+   `suggest.n_units`, and have the user confirm it. Also state the cell with
    `suggest.cell_m`, `suggest.cell_units`, and `suggest.n_cells`: the block of units the loop
    opens for labeling and groups for cross-validation, about a quarter of the image by default.
    Have the user confirm it or set `cell_m`. `given` in `unit_source` or `cell_source` means
@@ -59,8 +57,7 @@ Follow these steps in order:
    bands match and that its class names the bands, converts values to physical units
    (reflectance 0 to 1, backscatter in dB, temperature in kelvin) and picks the true color;
    pass `dataset=` to setup unless the user objects. With `suggest.dataset_candidates`, ask
-   which platform it is. When `suggest.warning` is set, the pixel encoder's
-   feature file would be very large: propose the coarser unit. Change the other defaults only
+   which platform it is. Change the other defaults only
    if the user objects. Offer `remember` if the runner or models differ from the machine
    defaults.
 3. Call setup(...) with the confirmed values. It saves dira/config.toml and creates
@@ -305,9 +302,9 @@ def _estimate(k: dict) -> float | None:
 def inspect(image: str) -> dict:
     """Read GeoTIFF details: size, bands, coordinate system, resolution, and tiling.
 
-    Suggest a unit size (one input pixel unless the grid would exceed the unit limit), cell
-    size, grid, labeler count, iteration count, and the built-in dataset the bands match. Also
-    return settings saved in dira/config.toml, machine defaults, and installed coding CLIs.
+    Suggest a unit size (one input pixel), cell size, grid, labeler count, iteration count, and
+    the built-in dataset the bands match. Also return settings saved in dira/config.toml, machine
+    defaults, and installed coding CLIs.
     Always call this first.
     """
     cfg = config.load(home())

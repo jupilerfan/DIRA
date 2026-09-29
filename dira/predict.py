@@ -5,7 +5,8 @@
 that any machine loads without the run, and `predict_tiles`, which maps every unit of whole
 tiles, strip by strip, into one class and confidence COG per tile on the run's unit grid.
 
-    python -m dira.predict BUNDLE --tiles sow_sentinel2=cells/s2 --out predictions [--shard 0/4]
+    python -m dira.predict BUNDLE --tiles sow_sentinel2='cells/{id}/s2.tif' --out predictions \\
+        [--shard 0/4]
 """
 
 from __future__ import annotations
@@ -214,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(prog="python -m dira.predict")
     ap.add_argument("bundle", type=Path)
-    ap.add_argument("--tiles", action="append", required=True, help="DATASET=DIR of tiles")
+    ap.add_argument("--tiles", action="append", required=True, help="DATASET=DIR or {id} pattern")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--only", default="", help="comma-separated tile ids")
     ap.add_argument("--shard", default="", help="i/n: every n-th tile from the i-th")

@@ -116,7 +116,9 @@ def dataset_class(name: str | None) -> str:
 
 
 def render(cfg: Config) -> str:
-    if cfg.image.is_dir():
+    from dira.tiles import tiled
+
+    if tiled(cfg.image):
         if str(cfg.project.get("encoder", "pixels")) != "pixels":
             raise ValueError("a folder of tiles takes the pixels encoder (per-tile encoding)")
         name = cfg.project.get("dataset")

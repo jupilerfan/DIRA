@@ -211,9 +211,10 @@ run on threads, and GDAL handles are not thread-safe.
 
 ### Tiled datasets
 
-For areas too large for one GeoTIFF, `dira.TiledDataset` reads a folder of tiles on one pixel
-lattice (sentinel-cli's `cells/<sensor>/<id>.tif`; `dira.SowSentinel2Tiles`, `SowSentinel1Tiles`
-and `SowDEMTiles` decode its scaling) through a tile source: `dira.FolderTiles(folder)`, or any
+For areas too large for one GeoTIFF, `dira.TiledDataset` reads tiles on one pixel lattice
+(sentinel-cli's `cells/{id}/<key>.tif`; `dira.SowSentinel2Tiles`, `SowSentinel1Tiles` and
+`SowDEMTiles` decode its scaling) through a tile source: `dira.FolderTiles(folder or pattern
+with {id})`, or any
 object with `tiles()` and `fetch(tile_id) -> local path`. One global unit grid covers every
 planned tile; `grid=` (the `grid_spec()` saved in `[project] grid`) pins it, so unit ids never
 move. No array over every unit exists: `valid`, `unit_cell` and `unit_xy` are computed per unit
@@ -340,12 +341,13 @@ def inspect(image: str) -> dict:
     path = Path(image).expanduser()
     if not path.is_absolute():
         path = (home().parent / path).resolve()
-    if not path.exists():
+    from dira import tiles
+
+    is_tiled = tiles.tiled(path)
+    if not path.exists() and not is_tiled:
         raise ToolError(f"{path} does not exist")
     try:
-        if path.is_dir():  # a folder of tiles (sow's cells/<sensor>)
-            from dira import tiles
-
+        if is_tiled:  # tiles: a folder, or sow's cells/{id}/<key>.tif
             facts = tiles.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
         else:
             facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
@@ -441,10 +443,13 @@ def setup(
     cfg = config.load(h)
     if remember:  # the resolved choice, so the machine defaults never hold an empty table
         config.save(config.USER_PATH.parent, runner=dict(cfg["runner"]))
-    if not cfg.image.exists():
+    from dira.tiles import tiled
+
+    is_tiled = tiled(cfg.image)
+    if not cfg.image.exists() and not is_tiled:
         raise ToolError(f"{cfg.image} does not exist")
     t0 = time.time()
-    prepared = cfg.image if cfg.image.is_dir() else raster.prepare(cfg.image, cfg.cache_dir)
+    prepared = cfg.image if is_tiled else raster.prepare(cfg.image, cfg.cache_dir)
     written = pipelinefile.write_template(cfg)
     unit_m_resolved: float | None = None
     try:

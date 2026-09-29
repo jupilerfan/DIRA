@@ -25,7 +25,7 @@ from tests.fixtures.tiles import cut_world
 
 
 @pytest.fixture
-def tiles(tmp_path, world) -> Path:
+def tiles(tmp_path, world) -> str:
     return cut_world(world, tmp_path / "sow")
 
 
@@ -58,7 +58,7 @@ def test_feature_cache_follows_tile_versions(world, tiles, tmp_path):
     store = FeatureStore(tiled, PixelStatsEncoder(tiled), tmp_path / "cells")
     before = {c: store.path(c).name for c in range(tiled.n_cells)}
     store.ensure(range(tiled.n_cells))
-    tile = tiles / "r001_c000.tif"  # the top-left tile, rewritten brighter
+    tile = Path(tiles.replace("{id}", "r001_c000"))  # the top-left tile, rewritten brighter
     with rasterio.open(tile, "r+") as dst:
         dst.write(np.clip(dst.read().astype(int) + 40, 0, 255).astype(np.uint8))
     tiled.refresh(force=True)
@@ -72,7 +72,8 @@ def test_cells_open_only_on_arrived_tiles(world, tiles, tmp_path):
     _, full = pair(world, tiles)
     spec = full.grid_spec()
     held = tmp_path / "held.tif"
-    shutil.move(tiles / "r000_c001.tif", held)  # the bottom-right tile: planned, not arrived
+    # the bottom-right tile: planned, not arrived
+    shutil.move(tiles.replace("{id}", "r000_c001"), held)
     ds = TiledDataset(FolderTiles(tiles), 10.0, grid=spec)
     assert len(ds.tile_source.tiles()) == 4
     cells = ds.available_cells()
@@ -81,7 +82,7 @@ def test_cells_open_only_on_arrived_tiles(world, tiles, tmp_path):
     assert not ds.valid_at([int(ds.side) ** 2 - 1]).any()
     picked = ds.random_cells(50, np.random.default_rng(0))
     assert corner not in picked and set(picked) <= set(cells.tolist())
-    shutil.move(held, tiles / "r000_c001.tif")
+    shutil.move(held, tiles.replace("{id}", "r000_c001"))
     ds.refresh(force=True)
     assert corner in ds.available_cells()
 

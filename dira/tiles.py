@@ -9,11 +9,13 @@ Nothing here holds an array over every unit. A cell is available once every tile
 arrived; `FeatureStore` encodes and caches features cell by cell, keyed by the versions of the
 tiles they read, so a replaced or newly arrived tile re-encodes only the cells it touches.
 
-sentinel-cli (`sow`) writes such tiles: one GeoTIFF per cell of its grid, all in one CRS on
-one 10 m lattice, neighbours overlapping by a pixel or two, planes named "{window}_{band}"."""
+sentinel-cli (`sow`) writes such tiles: one GeoTIFF per cell of its grid and key at
+`cells/<id>/<key>.tif`, all in one CRS on one 10 m lattice, neighbours overlapping by a pixel or
+two, planes named "{window}_{band}"."""
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import math
@@ -101,31 +103,43 @@ def coords(geom: dict) -> tuple[list[float], list[float]]:
     return [p[0] for p in pts], [p[1] for p in pts]
 
 
+ID = "{id}"
+
+
+def tiled(path: Path | str) -> bool:
+    """A folder of tiles, or a tile path pattern with `{id}`."""
+    return ID in str(path) or Path(path).is_dir()
+
+
 class FolderTiles:
-    """Tiles as GeoTIFFs in a folder (`<id>.tif`); planned ones from sow's grid.geojson when
-    given or found two levels up, as sow lays out `cells/<sensor>/`."""
+    """Tiles as GeoTIFFs at a path pattern with `{id}` (sow's `cells/{id}/s2.tif`), or in a
+    folder (`<folder>/{id}.tif`); planned ones from sow's `.sow/grid.geojson` when given or found
+    beside the folder holding the tiles or one level above it."""
 
     def __init__(self, root: Path | str, plan: Path | str | None = None):
-        self.root = Path(root)
-        found = self.root.parent.parent / ".sow" / "grid.geojson"
-        self.plan = Path(plan) if plan else (found if found.exists() else None)
+        root = str(root)
+        self.pattern = root if ID in root else str(Path(root) / f"{ID}.tif")
+        self.head, self.tail = self.pattern.split(ID, 1)
+        found = [d / ".sow" / "grid.geojson" for d in Path(self.head).parents[:2]]
+        self.plan = Path(plan) if plan else next((f for f in found if f.exists()), None)
         self._headers: dict[str, tuple] = {}
         self._planned: dict | None = None
 
-    def _bounds(self, path: Path, version: str) -> tuple:
-        hit = self._headers.get(path.stem)
+    def _bounds(self, tid: str, path: Path, version: str) -> tuple:
+        hit = self._headers.get(tid)
         if hit is None or hit[0] != version:
             with rasterio.open(path) as src:
                 hit = (version, tuple(float(v) for v in src.bounds), src.crs)
-            self._headers[path.stem] = hit
+            self._headers[tid] = hit
         return hit[1:]
 
     def tiles(self) -> list[Tile]:
         out, crs = {}, None
-        for path in sorted(self.root.glob("*.tif")):
+        for name in sorted(glob.glob(glob.escape(self.head) + "*" + glob.escape(self.tail))):
+            path, tid = Path(name), name[len(self.head) : len(name) - len(self.tail)]
             v = file_version(path)
-            b, crs = self._bounds(path, v)
-            out[path.stem] = Tile(path.stem, b, v)
+            b, crs = self._bounds(tid, path, v)
+            out[tid] = Tile(tid, b, v)
         if self.plan is not None and crs is not None:
             if self._planned is None:
                 self._planned = planned_bounds(self.plan, crs)
@@ -134,9 +148,9 @@ class FolderTiles:
         return [out[k] for k in sorted(out)]
 
     def fetch(self, tile_id: str) -> Path:
-        path = self.root / f"{tile_id}.tif"
+        path = Path(self.pattern.replace(ID, tile_id))
         if not path.exists():
-            raise FileNotFoundError(f"tile {tile_id} has not arrived in {self.root}")
+            raise FileNotFoundError(f"tile {tile_id} has not arrived at {path}")
         return path
 
 
@@ -144,7 +158,7 @@ def single_window(src) -> list[str] | None:
     """Band names of a one-window sow tile ("2024_m06_B02" -> "B02"), whose descriptions
     carry a time prefix the stack layout cannot split; None for anything else."""
     descs = [str(d or "") for d in src.descriptions]
-    windows = {src.tags(i).get("biweek", "") for i in range(1, src.count + 1)}
+    windows = {src.tags(i).get("window", "") for i in range(1, src.count + 1)}
     if len(windows) != 1 or "" in windows:
         return None
     w = next(iter(windows)) + "_"

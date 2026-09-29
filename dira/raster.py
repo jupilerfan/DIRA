@@ -5,9 +5,9 @@
 overviewed copy it reads from, and the facts `inspect` reports before a run.
 
 The GeoTIFF is static (one plane per band) or a time-major stack: T time steps x B bands, plane
-`t * B + b + 1`, named "{time}_{band}" in the band descriptions or listed in the JSON tags `times`
-(or `biweeks`) and `bands`. A stack gives the dataset a `times` axis, so the `read` tool serves
-per-step tables, statistics over time, and images at chosen steps."""
+`t * B + b + 1`, named "{time}_{band}" in the band descriptions or listed in the tags `times`
+(or `biweeks`, or sow's `windows`) and `bands`. A stack gives the dataset a `times` axis, so the
+`read` tool serves per-step tables, statistics over time, and images at chosen steps."""
 
 from __future__ import annotations
 
@@ -332,16 +332,16 @@ def user_tags(src) -> dict[str, str]:
 def stack_layout(
     descriptions: Sequence[str | None], tags: dict | None = None
 ) -> tuple[list[str], list[str]] | None:
-    """`(times, bands)` of a time-major stack, or None for a static image. JSON tags `times` (or
-    `biweeks`) and `bands` decide when they multiply to the plane count; else the descriptions
-    must read "{time}_{band}": for some B dividing the count into T >= 2 blocks, each block of B
-    shares a time prefix and the band parts left over repeat block after block."""
+    """`(times, bands)` of a time-major stack, or None for a static image. Tags `times` (or
+    `biweeks`, or sow's `windows`) and `bands`, JSON or comma-separated, decide when they
+    multiply to the plane count; else the descriptions must read "{time}_{band}": for some B
+    dividing the count into T >= 2 blocks, each block of B shares a time prefix and the band
+    parts left over repeat block after block."""
     n = len(descriptions)
-    for key in ("times", "biweeks"):
+    for key in ("times", "biweeks", "windows"):
         try:
-            times = json.loads((tags or {})[key])
-            bands = json.loads((tags or {})["bands"])
-        except (KeyError, TypeError, ValueError):
+            times, bands = names_tag((tags or {})[key]), names_tag((tags or {})["bands"])
+        except (KeyError, TypeError):
             continue
         ok = isinstance(times, list) and isinstance(bands, list) and len(times) >= 2
         if ok and len(times) * len(bands) == n and len(set(map(str, bands))) == len(bands):
@@ -353,6 +353,25 @@ def stack_layout(
         if n % b == 0 and (layout := _split_layout(parts, b)):
             return layout
     return None
+
+
+def names_tag(value: str):
+    """A tag listing names: a JSON list, or comma-separated as sow writes them."""
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value.split(",")
+
+
+def qc_windows(value: str) -> dict:
+    """A `qc` tag as {time: {...}}: a stack builder's own, or sow's {"windows": {...}, ...}."""
+    try:
+        out = json.loads(value)
+    except ValueError:
+        return {}
+    if isinstance(out, dict) and isinstance(out.get("windows"), dict):
+        out = out["windows"]
+    return out if isinstance(out, dict) else {}
 
 
 def _common_prefix(parts: list[list[str]]) -> int:
@@ -562,12 +581,9 @@ class RasterDataset(Dataset):
     @cached_property
     def qc(self) -> dict:
         """Per-step quality a stack builder wrote as the JSON tag `qc`: {time: {"valid_frac":
-        share of the box imaged, "n_scenes": scenes in the composite, ...}}."""
-        try:
-            out = json.loads(user_tags(self.src).get("qc", "{}"))
-        except ValueError:
-            return {}
-        return out if isinstance(out, dict) else {}
+        share of the box imaged, "n_scenes": scenes in the composite, ...}}, or sow's
+        {"windows": {time: ...}, ...}."""
+        return qc_windows(user_tags(self.src).get("qc", "{}"))
 
     def _qc(self, key: str) -> list | None:
         vals = [self.qc.get(t, {}).get(key) for t in self.times or []]

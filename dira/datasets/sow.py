@@ -43,7 +43,7 @@ class SowDEM(RasterDataset):
 
     name = "sow_dem"
     all_bands = {"elevation": "elevation above sea level, m", "slope": "terrain slope, degrees"}
-    aliases = {"bw00_elevation": "elevation", "bw00_slope": "slope"}
+    aliases = {"static_elevation": "elevation", "static_slope": "slope"}
     true_color = ("elevation", "elevation", "elevation")
     nodata = -32768
     blurb = "Copernicus DEM elevation (m) and slope (degrees), resampled to 10 m."

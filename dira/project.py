@@ -43,7 +43,7 @@ LEGACY = {
     "transport": "acp",
     "early_stop": True,
     "ablation": dict(config.ABLATION),
-    "domain": "labeled",
+    "max_tiles": 0,
 }
 _PIPELINES: dict[tuple, Pipeline] = {}
 # drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
@@ -62,6 +62,7 @@ RESUMABLE = (
     "seed_from",
     "continue_from",
 )
+RETIRED = ("domain",)  # project keys a run no longer reads: ignored when comparing settings
 
 
 def load_pipeline(project: Project) -> Pipeline:
@@ -156,7 +157,7 @@ class Project:
         """What the live `cfg` and pipeline.py change about this run's pipeline: every project
         setting but the loop constants, and the pipeline file itself."""
         saved, live = self.snapshot.project, cfg.project
-        keys = sorted((set(saved) | set(live)) - set(RESUMABLE))
+        keys = sorted((set(saved) | set(live)) - set(RESUMABLE) - set(RETIRED))
         out = [k for k in keys if saved.get(k) != live.get(k)]
         if config.ablation_for(self.snapshot) != config.ablation_for(cfg):
             out.append("ablation")
@@ -206,18 +207,41 @@ class Project:
         """A run on a tiled grid: it maps, samples and judges its domain only."""
         return bool(self.meta.get("tiled"))
 
-    def domain_cells(self) -> np.ndarray:
-        """A tiled run's cells: every available one with `domain` "all"; else the cells opened
-        so far, those of every label not dropped (abstentions too) and the held-out ones."""
+    def domain_tiles(self) -> list[str]:
+        """The tiles a tiled run maps this iteration, at most `max_tiles` of the arrived ones (0:
+        all): every tile holding a label not dropped (abstentions too), past the cap if need be,
+        then the last iteration's tiles, then the rest in a fixed shuffled order."""
+        import hashlib
+
+        from dira import domain
         from dira.tiles import as_tiled
 
         ds = as_tiled(self.pipeline.dataset)
-        if self.k["domain"] == "all":
-            return ds.available_cells()
+        arrived = ds.arrived_tiles()
+        cap = int(self.k["max_tiles"])
+        if not cap:
+            return arrived
         df = self.labels()
         units = df.loc[~df["dropped"].astype(bool), "unit"].to_numpy(dtype=np.int64)
-        cells = set(self.meta["active_cells"]) | set(ds.cell_of(units).tolist()) | self.holdout
-        return np.array(sorted(int(c) for c in cells), dtype=np.int64)
+        out = ds.tiles_of(ds.cell_of(units)) if len(units) else []
+        last = domain.tiles(self.it_dir(self.iteration - 1)) if self.iteration else None
+        seed = self.k["seed"]
+        rest = sorted(
+            arrived,
+            key=lambda t: hashlib.sha1(f"{seed}:{t}".encode(), usedforsecurity=False).digest(),
+        )
+        ok = set(arrived) - set(out)
+        extra = [t for t in dict.fromkeys([*(last or []), *rest]) if t in ok]
+        return out + extra[: max(cap - len(out), 0)]
+
+    def domain_cells(self, tiles: list[str] | None = None) -> np.ndarray:
+        """A tiled run's cells: the available cells of `tiles` (this iteration's domain tiles
+        by default) and the held-out ones."""
+        from dira.tiles import as_tiled
+
+        ds = as_tiled(self.pipeline.dataset)
+        cells = ds.available_cells(self.domain_tiles() if tiles is None else tiles)
+        return np.union1d(cells, np.array(sorted(self.holdout), dtype=np.int64))
 
     def domain_units(self) -> np.ndarray:
         return self.pipeline.dataset.units_in(self.domain_cells())

@@ -50,7 +50,9 @@ def sample(project: Project) -> dict:
     if out["stop"]:
         (it / "next.json").write_text(json.dumps(out, indent=1))
         return out
-    new_cells = seed.open_cells(project, int(k["new_cells_per_iter"]), project.rng(salt=2))
+    new_cells: list[int] = []
+    if not project.tiled:  # a tiled run's domain holds every cell of its tiles already
+        new_cells = seed.open_cells(project, int(k["new_cells_per_iter"]), project.rng(salt=2))
     ids = meta.post(project, project.memory(), picks, t + 1)
     tasks: dict[str, list[str]] = {}
     for p, i in zip(picks, ids):

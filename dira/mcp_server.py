@@ -219,10 +219,11 @@ object with `tiles()` and `fetch(tile_id) -> local path`. One global unit grid c
 planned tile; `grid=` (the `grid_spec()` saved in `[project] grid`) pins it, so unit ids never
 move. No array over every unit exists: `valid`, `unit_cell` and `unit_xy` are computed per unit
 on demand, `units_in(cells)` lists a cell's valid units, and a cell exists once every tile under
-it has arrived. The loop works on its domain only: the cells holding labels plus the cells it
-opened (`[project] domain = "labeled"`, the default), or every available cell (`"all"`). It
-trains on the labels, maps and samples only the domain, the judge views areas around labeled
-cells, and the export writes one COG per tile under `out/<name>/tiles/`.
+it has arrived. Each iteration maps whole tiles, its domain: every arrived tile, or with
+`[project] max_tiles = N` at most N of them (the tiles holding labels always, then the last
+iteration's). A tile that arrives mid-iteration joins at the next map. The samplers and the
+judge's views pick from the domain, and the export writes one COG per tile under
+`out/<name>/tiles/`; large-scale inference maps the rest.
 
 On a tiled dataset the encoder implements, besides or instead of `encode_all`:
 

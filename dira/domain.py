@@ -5,15 +5,17 @@
 computes `x[units]` on demand, `UnitMap` holds values at some units (a tiled run's domain) and a
 fill elsewhere. Both index like the dense arrays they stand in for, so `x[units]` code serves
 either. An iteration's map is dense (`map_class.npy` over every unit) or, beside `domain.npy`,
-aligned to the domain's sorted units."""
+aligned to the domain's sorted units, and `domain_tiles.json` lists the tiles it maps."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
 
 DOMAIN = "domain.npy"
+TILES = "domain_tiles.json"
 
 
 def positions(sorted_units: np.ndarray, units) -> tuple[np.ndarray, np.ndarray]:
@@ -61,10 +63,18 @@ class UnitMap:
         return out[0] if scalar else out.reshape(shape + out.shape[1:])
 
 
-def save(it: Path, units: np.ndarray | None, map_class: np.ndarray, unc: np.ndarray) -> None:
+def save(
+    it: Path,
+    units: np.ndarray | None,
+    map_class: np.ndarray,
+    unc: np.ndarray,
+    tiles: list[str] | None = None,
+) -> None:
     """An iteration's map: dense when `units` is None, else aligned to the domain's units."""
     if units is not None:
         np.save(it / DOMAIN, np.asarray(units, dtype=np.int64))
+    if tiles is not None:
+        (it / TILES).write_text(json.dumps(sorted(tiles)))
     np.save(it / "map_class.npy", np.asarray(map_class, dtype=np.int16))
     np.save(it / "uncertainty.npy", np.asarray(unc, dtype=np.float32))
 
@@ -85,3 +95,9 @@ def load(it: Path) -> tuple:
         return mc, unc
     units = np.load(it / DOMAIN)
     return UnitMap(units, mc, -1), UnitMap(units, unc, np.nan)
+
+
+def tiles(it: Path) -> list[str] | None:
+    """The tiles an iteration mapped; None before any map or on a dense grid."""
+    path = it / TILES
+    return json.loads(path.read_text()) if path.exists() else None

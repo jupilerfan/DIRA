@@ -25,6 +25,7 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -353,6 +354,7 @@ class TiledDataset(RasterDataset):
     def _index(self) -> None:
         """Every tile's pixel box on the grid: the tiles a read may need."""
         self._px = pixel_boxes(self._boxes, self.origin, self.res)
+        self._core = self._px + np.array([1, 1, -1, -1])  # without pixel_boxes' margin
 
     def _hits(self, r0: int, c0: int, r1: int, c1: int, arrived: bool = True) -> np.ndarray:
         p = self._px
@@ -531,40 +533,63 @@ class TiledDataset(RasterDataset):
         raise NotImplementedError("a tiled dataset has no list of every unit; use units_in(cells)")
 
     def cells_of_tile(self, tile_id: str) -> np.ndarray:
-        """Cells whose box lies inside the tile's pixel box."""
-        r0, c0, r1, c1 = (int(v) for v in self._px[self._pos[tile_id]])
+        """Cells whose centre lies in the tile's box: a cell straddling two tiles belongs to the
+        one holding its middle (or both), so neighbouring tiles leave no seam."""
+        r0, c0, r1, c1 = (int(v) for v in self._core[self._pos[tile_id]])
         span = int(self.cell_units) * self.unit_px
-        rows = np.arange(max(math.ceil(r0 / span), 0), min(r1 // span, int(self.cells_side)))
-        cols = np.arange(max(math.ceil(c0 / span), 0), min(c1 // span, int(self.cells_side)))
-        return (rows[:, None] * int(self.cells_side) + cols[None, :]).ravel()
+        n = int(self.cells_side)
+        rows = np.arange(max(math.ceil(r0 / span - 0.5), 0), min(math.ceil(r1 / span - 0.5), n))
+        cols = np.arange(max(math.ceil(c0 / span - 0.5), 0), min(math.ceil(c1 / span - 0.5), n))
+        return (rows[:, None] * n + cols[None, :]).ravel()
 
-    def available_cells(self) -> np.ndarray:
-        """Every cell whose tiles have arrived and that holds a valid unit."""
+    def tiles_of(self, cells) -> list[str]:
+        """The arrived tiles holding the centre of any of `cells`."""
         self.refresh()
+        cr, cc = np.divmod(np.unique(np.asarray(cells, dtype=np.int64)), int(self.cells_side))
+        span = int(self.cell_units) * self.unit_px
+        y, x = ((cr + 0.5) * span)[:, None], ((cc + 0.5) * span)[:, None]
+        p = self._core[None]
+        hit = (y >= p[..., 0]) & (y < p[..., 2]) & (x >= p[..., 1]) & (x < p[..., 3])
+        return [self._tiles[i].id for i in np.flatnonzero(hit.any(axis=0) & self._arrived)]
+
+    def arrived_tiles(self) -> list[str]:
+        self.refresh()
+        return [t.id for t in self._tiles if t.version is not None]
+
+    def available_cells(self, tiles: Sequence[str] | None = None) -> np.ndarray:
+        """Every cell of the arrived `tiles` (all of them by default) whose tiles have all
+        arrived and that holds a valid unit."""
+        ids = set(self.arrived_tiles())
         cells: set[int] = set()
-        for t in self._tiles:
-            if t.version is not None:
-                cells.update(int(c) for c in self.cells_of_tile(t.id))
-        return np.array(
-            [c for c in sorted(cells) if self.arrived(c) and self.cell_valid(c).any()],
-            dtype=np.int64,
-        )
+        for tid in ids if tiles is None else ids & set(tiles):
+            cells.update(int(c) for c in self.cells_of_tile(tid))
+        return np.array([c for c in sorted(cells) if self.cell_valid(c).any()], dtype=np.int64)
 
-    def random_cells(self, k: int, rng: np.random.Generator, exclude=()) -> list[int]:
-        """`k` cells centred in random arrived tiles, each with a valid unit, none in `exclude`."""
-        self.refresh()
+    def random_cells(
+        self,
+        k: int,
+        rng: np.random.Generator,
+        exclude=(),
+        tiles: Sequence[str] | None = None,
+    ) -> list[int]:
+        """`k` cells, each with a valid unit, none in `exclude`, taken in turn from the arrived
+        `tiles` (all of them by default) in random order: spread over as many tiles as `k`
+        allows."""
         skip = {int(c) for c in exclude}
-        ids = [t.id for t in self._tiles if t.version is not None]
+        ids = self.arrived_tiles()
+        if tiles is not None:
+            keep = set(tiles)
+            ids = [t for t in ids if t in keep]
+        queues = [
+            rng.permutation(self.cells_of_tile(ids[i])).tolist() for i in rng.permutation(len(ids))
+        ]
         out: list[int] = []
-        for tid in (ids[i] for i in rng.permutation(len(ids))):
+        for c in (c for turn in zip_longest(*queues) for c in turn if c is not None):
             if len(out) >= k:
                 break
-            cells = [int(c) for c in self.cells_of_tile(tid) if int(c) not in skip]
-            for c in (cells[i] for i in rng.permutation(len(cells))[:8]):
-                if self.arrived(c) and self.cell_valid(c).any():
-                    out.append(c)
-                    skip.add(c)
-                    break
+            if c not in skip and self.cell_valid(c).any():
+                out.append(c)
+                skip.add(c)
         return out
 
     def prefetch(self, cells) -> None:
@@ -647,7 +672,7 @@ class FeatureStore:
     cell is encoded once (`encoder.encode_block`) into `root/<cell>-<key>.npy`, the key hashing
     what the block read, so new or replaced tiles re-encode only the cells they touch."""
 
-    def __init__(self, ds, encoder, root: Path, cache: int = 256):
+    def __init__(self, ds, encoder, root: Path, cache: int = 64):
         ds = as_tiled(ds)
         if not hasattr(encoder, "encode_block"):
             raise TypeError(
@@ -684,7 +709,8 @@ class FeatureStore:
             tmp = part_path(path)
             np.save(tmp, X)
             os.replace(tmp, path)
-        X = np.load(path, mmap_mode="r")
+        else:
+            X = np.load(path)  # whole: a memory map opens slower than a cell file reads
         with self._lock:
             self._open[str(path)] = X
             while len(self._open) > self._cache:
@@ -692,12 +718,10 @@ class FeatureStore:
         return X
 
     def ensure(self, cells) -> None:
-        cells = [int(c) for c in np.atleast_1d(cells)]
-        missing = [c for c in cells if not self.path(c).exists()]
+        """Fetch the tiles the cells not yet encoded read, side by side; they encode when read."""
+        missing = [int(c) for c in np.atleast_1d(cells) if not self.path(int(c)).exists()]
         if missing:
             self.ds.prefetch(missing)
-        for c in missing:
-            self.cell(c)
 
     def __getitem__(self, units):
         u = np.asarray(units, dtype=np.int64)

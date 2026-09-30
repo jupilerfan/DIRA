@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """Tiled mode: the demo world cut into four overlapping tiles reads, encodes and maps as the
-single GeoTIFF does, and a run maps only its domain."""
+single GeoTIFF does, and a run maps whole tiles, at most `max_tiles` of them."""
 
 import json
 import shutil
@@ -130,7 +130,7 @@ def fabricate_labels(p: Project, truth: np.ndarray, n: int = 60) -> None:
 def test_tiled_all_matches_dense_map_and_predict_tiles(world, tiles, tmp_path):
     truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
     dense = tiled_project(tmp_path / "d", world)
-    tiled = tiled_project(tmp_path / "t", tiles, domain="all")
+    tiled = tiled_project(tmp_path / "t", tiles)
     for p in (dense, tiled):
         fabricate_labels(p, truth)
         train.train(p)
@@ -157,15 +157,28 @@ def test_tiled_all_matches_dense_map_and_predict_tiles(world, tiles, tmp_path):
             assert (code[mapped] == np.asarray(mc[ids])[mapped]).mean() > 0.99
 
 
-def test_labeled_domain_maps_only_labeled_cells(world, tiles, tmp_path):
-    truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
-    p = tiled_project(tmp_path, tiles)
-    ds = as_tiled(p.pipeline.dataset)
-    cells = ds.units_in([0, 5])
+def test_cells_straddling_tiles_are_available(world, tmp_path):
+    dense = RasterDataset(world, 10.0)
+    ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "sow", n=3)), 10.0)
+    have = [c for c in range(dense.n_cells) if len(dense.units_in(c))]
+    assert ds.available_cells().tolist() == have  # tile edges cut through cells here
+    tiles = ds.arrived_tiles()
+    assert set(ds.tiles_of(have)) == set(tiles)
+    picked = ds.random_cells(3, np.random.default_rng(0), tiles=tiles[:2])
+    assert len(set(picked)) == 3 and set(ds.tiles_of(picked)) >= set(tiles[:2])
+    assert set(picked) <= set(ds.available_cells(tiles[:2]).tolist())
+
+
+def mapped(it: Path) -> list[str]:
+    return json.loads((it / domain.TILES).read_text())
+
+
+def write_labels(p: Project, units, truth: np.ndarray) -> None:
+    units = np.asarray(units, dtype=np.int64)
     df = pd.DataFrame(
         {
-            "unit": cells[::40],
-            "label": truth[cells[::40]],
+            "unit": units,
+            "label": truth[units],
             "confidence": "high",
             "reason": "",
             "iteration": 0,
@@ -174,17 +187,56 @@ def test_labeled_domain_maps_only_labeled_cells(world, tiles, tmp_path):
         }
     )
     p.write_labels(df)
+
+
+def test_max_tiles_domain_keeps_labeled_then_last_tiles(world, tiles, tmp_path):
+    truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
+    p = tiled_project(tmp_path, tiles, max_tiles=2)
+    ds = as_tiled(p.pipeline.dataset)
+    first, last = ds.n_cells - 1, 0
+    a, b = ds.tiles_of([first]), ds.tiles_of([last])
+    write_labels(p, ds.units_in([first])[::20], truth)
     summary = train.train(p)
-    assert summary["domain_cells"] == 2
+    got = mapped(p.it_dir(0))
+    assert summary["domain_tiles"] == 2 and set(a) <= set(got)
     units = np.load(p.it_dir(0) / domain.DOMAIN)
-    assert set(np.unique(ds.cell_of(units)).tolist()) == {0, 5}
-    assert set(p.candidates().tolist()) <= set(units.tolist())
+    np.testing.assert_array_equal(units, ds.units_in(ds.available_cells(got)))
+    assert set(p.candidates().tolist()) == set(units.tolist())
     from dira import export
 
     res = export.export(p, 0)
     index = json.loads((Path(res["out_dir"]) / "tiles.json").read_text())
-    assert index["domain_units"] == len(units) and index["tiles"]
-    assert not (Path(res["out_dir"]) / "map.tif").exists()
+    assert index["domain_units"] == len(units) and set(index["tiles"]) >= set(got)
+
+    other = sorted(set(ds.arrived_tiles()) - set(got))[0]
+    (p.it_dir(0) / domain.TILES).write_text(json.dumps([*a, other]))
+    p.meta["iteration"] = 1
+    p.save()
+    assert p.domain_tiles() == [*a, other]  # the last iteration's tiles, not the fixed order
+    write_labels(p, np.r_[ds.units_in([first])[::20], ds.units_in([last])[::20]], truth)
+    assert set(p.domain_tiles()) == set(a) | set(b)  # labeled tiles win the cap
+    p.meta["constants"]["max_tiles"] = 1
+    assert set(p.domain_tiles()) == set(a) | set(b)  # and pass it
+
+
+def test_tile_landing_mid_run_joins_the_next_map(world, tiles, tmp_path):
+    truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
+    late = tiles.replace("{id}", "r000_c001")
+    shutil.move(late, tmp_path / "held.tif")
+    p = tiled_project(tmp_path, tiles)
+    ds = as_tiled(p.pipeline.dataset)
+    write_labels(p, ds.units_in([0])[::10], truth)
+    train.train(p)
+    assert "r000_c001" not in mapped(p.it_dir(0))
+    shutil.move(tmp_path / "held.tif", late)
+    ds.refresh(force=True)
+    p.meta["iteration"] = 1
+    p.save()
+    train.train(p)
+    assert "r000_c001" in mapped(p.it_dir(1))
+    units = ds.units_in(ds.available_cells(["r000_c001"]))
+    assert len(units) and np.isin(units, p.candidates()).all()
+    assert not np.isin(units, np.load(p.it_dir(0) / domain.DOMAIN)).any()
 
 
 def test_check_on_tiles_encodes_two_cells(tiles, tmp_path):
@@ -218,10 +270,11 @@ def test_tiled_loop_iteration_with_fake_agents(world, tiles, tmp_path, monkeypat
         ds = as_tiled(p.pipeline.dataset)
         fresh = np.array(nxt.get("uncertain", []), dtype=np.int64)  # the last one stops
         assert set(ds.cell_of(fresh).tolist()) <= set(ds.cell_of(units).tolist())
+        assert sorted(mapped(d)) == sorted(ds.arrived_tiles())  # max_tiles 0: all
+        assert len(units) == len(ds.units_in(ds.available_cells()))
         judge = json.loads((d / "judge.json").read_text())
-        labeled = p.labels().query("iteration <= @t and label >= 0")["unit"].to_numpy()
-        for m in judge["panels_meta"]:  # every view the judge saw holds a label
-            assert np.isin(quadtree.unit_grid(ds, m["path"]), labeled).any()
+        for m in judge["panels_meta"]:  # every view the judge saw is on the map
+            assert np.isin(quadtree.unit_grid(ds, m["path"]), units).any()
     out = Path(p.meta["out_dir"])
     assert (out / "tiles.json").exists() and (out / "labels.geojson").exists()
     mem = Memory(p.root)

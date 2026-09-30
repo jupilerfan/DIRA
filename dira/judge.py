@@ -67,30 +67,21 @@ def pick_panels(project: Project, t: int) -> list[str]:
 
 
 def tiled_panels(project: Project, rng: np.random.Generator, n: int) -> list[str]:
-    """Views centred on labels in distinct labeled cells, at zooms around a cell's width: the
-    judge reviews the map where it exists, around the labels."""
+    """Views over the iteration's whole map: its tiles in turn, in random order, each view
+    centred in a random mapped cell of the tile, at zooms around a cell's width."""
     from dira.tiles import as_tiled
 
     ds = as_tiled(project.pipeline.dataset)
-    held = project.holdout
-    units = project.active_labels()["unit"].to_numpy(dtype=np.int64)
-    cells = ds.cell_of(units)
-    keep = ~np.isin(cells, list(held))
-    units, cells = units[keep], cells[keep]
-    if not len(units):
-        units = project.domain_units()
-        cells = ds.cell_of(units)
-    if not len(units):
+    tiles = domain.tiles(project.it_dir()) or project.domain_tiles()
+    cells = ds.random_cells(n, rng, exclude=project.holdout, tiles=tiles)
+    if not cells:
         return []
     depth = quadtree.depth(int(ds.side))
     z_cell = round(math.log2(int(ds.side) / int(ds.cell_units)))
     zooms = sorted({min(max(z, ds.min_zoom), depth) for z in (z_cell - 1, z_cell, z_cell + 1)})
-    distinct = np.unique(cells)
-    order = distinct[rng.permutation(len(distinct))]
     out: list[str] = []
     for i, z in enumerate(np.resize(rng.permutation(zooms), n)):
-        c = order[i % len(order)]
-        u = int(rng.choice(units[cells == c]))
+        u = int(rng.choice(ds.units_in([cells[i % len(cells)]])))
         out.append(quadtree.path_of_unit(ds, u, int(z)))
     return out
 

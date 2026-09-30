@@ -5,9 +5,10 @@
 (planned and arrived) and fetches one to a local file; `TiledDataset` lays one global unit grid
 over them, pinned to their shared pixel lattice, and reads any box from the tiles under it.
 
-Nothing here holds an array over every unit. A cell is available once every tile under it has
-arrived; `FeatureStore` encodes and caches features cell by cell, keyed by the versions of the
-tiles they read, so a replaced or newly arrived tile re-encodes only the cells it touches.
+Nothing here holds an array over every unit. A unit is available once the tiles holding its
+pixels have arrived; `FeatureStore` encodes and caches features cell by cell, keyed by the
+versions of the tiles they read (planned ones too), so a replaced or newly arrived tile
+re-encodes only the cells it touches.
 
 sentinel-cli (`sow`) writes such tiles: one GeoTIFF per cell of its grid and key at
 `cells/<id>/<key>.tif`, all in one CRS on one 10 m lattice, neighbours overlapping by a pixel or
@@ -472,17 +473,10 @@ class TiledDataset(RasterDataset):
         rows, cols = np.arange(r0, r1, dtype=np.int64), np.arange(c0, c1, dtype=np.int64)
         return (rows[:, None] * int(self.side) + cols[None, :]).ravel()
 
-    def arrived(self, cell: int) -> bool:
-        """Every tile that may hold the cell's pixels (a unit of halo included) has arrived."""
-        self.refresh()
-        r0, c0, r1, c1 = self._px_box(*self.cell_box(cell))
-        hits = self._hits(r0, c0, r1, c1, arrived=False)
-        return bool(len(hits)) and bool(self._arrived[hits].all())
-
     def cell_valid(self, cell: int) -> np.ndarray:
         """(cell_units**2,) bool: units with at least VALID_SHARE of their pixels imaged in the
-        view step's first band; none until every tile under the cell has arrived. Cached until
-        a tile under the cell changes."""
+        view step's first band, by the arrived tiles; a tile landing under the cell may add
+        more. Cached until a tile under the cell changes."""
         cu = int(self.cell_units)
         self.refresh()
         r0, c0, r1, c1 = self._px_box(*self.cell_box(cell))
@@ -491,10 +485,9 @@ class TiledDataset(RasterDataset):
         hit = self._valid.get(key)
         if hit is not None:
             return hit
-        if not self.arrived(cell):
+        if not self._arrived[under].any():
             out = np.zeros(cu * cu, dtype=bool)
         else:
-            r0, c0, r1, c1 = self._px_box(*self.cell_box(cell))
             plane = self.plane_index(self._view_t, 0)
             raw, covered = self.read_px(r0, c0, r1 - r0, c1 - c0, [plane])
             ok = covered
@@ -556,9 +549,40 @@ class TiledDataset(RasterDataset):
         self.refresh()
         return [t.id for t in self._tiles if t.version is not None]
 
+    def tiles_at(self, units) -> list[str]:
+        """Arrived tiles whose `tile_boxes` hold `units`, one per unit (the first): the tiles
+        whose maps cover them."""
+        ids, boxes = self.tile_boxes()
+        rows, cols = np.divmod(np.unique(np.asarray(units, dtype=np.int64)), int(self.side))
+        b = boxes[None]
+        inside = (rows[:, None] >= b[..., 0]) & (rows[:, None] < b[..., 2])
+        inside &= (cols[:, None] >= b[..., 1]) & (cols[:, None] < b[..., 3])
+        first = inside.argmax(axis=1)[inside.any(axis=1)]
+        return [ids[i] for i in np.unique(first)]
+
+    def units_of_tiles(self, tiles: Sequence[str]) -> np.ndarray:
+        """The valid units in the `tile_boxes` of the arrived `tiles`: a tile's map covers it
+        whole, cells straddling its edges included. Read cell by cell from `cell_valid`."""
+        ids, boxes = self.tile_boxes()
+        want, side, cu, n = set(tiles), int(self.side), int(self.cell_units), int(self.cells_side)
+        parts = [np.zeros(0, dtype=np.int64)]
+        for tid, (r0, c0, r1, c1) in zip(ids, boxes):
+            if tid not in want:
+                continue
+            for cr in range(r0 // cu, -(-r1 // cu)):
+                for cc in range(c0 // cu, -(-c1 // cu)):
+                    a0, a1 = max(r0, cr * cu), min(r1, (cr + 1) * cu)
+                    b0, b1 = max(c0, cc * cu), min(c1, (cc + 1) * cu)
+                    ok = self.cell_valid(cr * n + cc).reshape(cu, cu)
+                    rr, kk = np.nonzero(
+                        ok[a0 - cr * cu : a1 - cr * cu, b0 - cc * cu : b1 - cc * cu]
+                    )
+                    parts.append((rr + a0) * side + kk + b0)
+        return np.unique(np.concatenate(parts))
+
     def available_cells(self, tiles: Sequence[str] | None = None) -> np.ndarray:
-        """Every cell of the arrived `tiles` (all of them by default) whose tiles have all
-        arrived and that holds a valid unit."""
+        """Every cell whose centre lies in an arrived tile of `tiles` (all of them by default)
+        and that holds a valid unit."""
         ids = set(self.arrived_tiles())
         cells: set[int] = set()
         for tid in ids if tiles is None else ids & set(tiles):

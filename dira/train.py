@@ -146,7 +146,7 @@ def empty_map(project: Project) -> dict:
     )
     if project.tiled:
         tiles = project.domain_tiles()
-        units = project.pipeline.dataset.units_in(project.domain_cells(tiles))
+        units = project.domain_units(tiles)
         domain.save(it, units, np.full(len(units), -1), np.full(len(units), np.nan), tiles)
     else:
         np.save(it / "map_class.npy", np.full(pipeline.n_units, -1, dtype=np.int16))
@@ -237,12 +237,15 @@ def train(project: Project) -> dict:
 def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarray, dict]:
     """A tiled run's map: the model over the domain's units, chunk by chunk, despeckled as the
     dense map is; saved beside domain.npy."""
-    ds = project.pipeline.dataset
+    from dira.tiles import as_tiled, by_cell
+
+    ds = as_tiled(project.pipeline.dataset)
     tiles = project.domain_tiles()
-    cells = project.domain_cells(tiles)
-    F.ensure(cells)
+    units = project.domain_units(tiles)
+    groups = list(by_cell(ds.cell_of(units)))
+    F.ensure([c for c, _ in groups])
     # cell by cell, so each cell's features load once; then in unit order
-    units = np.concatenate([ds.units_in([c]) for c in cells] or [np.zeros(0, dtype=np.int64)])
+    units = np.concatenate([units[at] for _, at in groups] or [np.zeros(0, dtype=np.int64)])
     map_class = np.full(len(units), -1, dtype=np.int16)
     unc = np.full(len(units), np.nan, dtype=np.float32)
     for i in range(0, len(units), CHUNK):
@@ -253,5 +256,5 @@ def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarr
     units, map_class, unc = units[order], map_class[order], unc[order]
     map_class = despeckle_cells(units, map_class, int(ds.side), int(ds.cell_units))
     domain.save(project.it_dir(), units, map_class, unc, tiles)
-    extra = {"domain_tiles": len(tiles), "domain_cells": len(cells), "domain_units": len(units)}
+    extra = {"domain_tiles": len(tiles), "domain_cells": len(groups), "domain_units": len(units)}
     return map_class, unc, extra

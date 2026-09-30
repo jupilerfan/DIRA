@@ -10,6 +10,7 @@ aligned to the domain's sorted units, and `domain_tiles.json` lists the tiles it
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -70,13 +71,21 @@ def save(
     unc: np.ndarray,
     tiles: list[str] | None = None,
 ) -> None:
-    """An iteration's map: dense when `units` is None, else aligned to the domain's units."""
+    """An iteration's map: dense when `units` is None, else aligned to the domain's units. Each
+    file lands whole, map_class.npy last: a reader that sees it sees the rest."""
+    from dira.core import part_path, write_atomic
+
+    def put(name: str, a: np.ndarray) -> None:
+        tmp = part_path(it / name)
+        np.save(tmp, a)
+        os.replace(tmp, it / name)
+
     if units is not None:
-        np.save(it / DOMAIN, np.asarray(units, dtype=np.int64))
+        put(DOMAIN, np.asarray(units, dtype=np.int64))
     if tiles is not None:
-        (it / TILES).write_text(json.dumps(sorted(tiles)))
-    np.save(it / "map_class.npy", np.asarray(map_class, dtype=np.int16))
-    np.save(it / "uncertainty.npy", np.asarray(unc, dtype=np.float32))
+        write_atomic(it / TILES, json.dumps(sorted(tiles)))
+    put("uncertainty.npy", np.asarray(unc, dtype=np.float32))
+    put("map_class.npy", np.asarray(map_class, dtype=np.int16))
 
 
 def load_map(it: Path):

@@ -209,7 +209,7 @@ class Project:
 
     def domain_tiles(self) -> list[str]:
         """The tiles a tiled run maps this iteration, at most `max_tiles` of the arrived ones (0:
-        all): every tile holding a label not dropped (abstentions too), past the cap if need be,
+        all): a tile holding each label not dropped (abstentions too), past the cap if need be,
         then the last iteration's tiles, then the rest in a fixed shuffled order."""
         import hashlib
 
@@ -223,7 +223,7 @@ class Project:
             return arrived
         df = self.labels()
         units = df.loc[~df["dropped"].astype(bool), "unit"].to_numpy(dtype=np.int64)
-        out = ds.tiles_of(ds.cell_of(units)) if len(units) else []
+        out = ds.tiles_at(units) if len(units) else []
         last = domain.tiles(self.it_dir(self.iteration - 1)) if self.iteration else None
         seed = self.k["seed"]
         rest = sorted(
@@ -234,17 +234,14 @@ class Project:
         extra = [t for t in dict.fromkeys([*(last or []), *rest]) if t in ok]
         return out + extra[: max(cap - len(out), 0)]
 
-    def domain_cells(self, tiles: list[str] | None = None) -> np.ndarray:
-        """A tiled run's cells: the available cells of `tiles` (this iteration's domain tiles
-        by default) and the held-out ones."""
+    def domain_units(self, tiles: list[str] | None = None) -> np.ndarray:
+        """A tiled run's units: every valid unit of `tiles` (this iteration's domain tiles by
+        default), whole, and of the held-out cells."""
         from dira.tiles import as_tiled
 
         ds = as_tiled(self.pipeline.dataset)
-        cells = ds.available_cells(self.domain_tiles() if tiles is None else tiles)
-        return np.union1d(cells, np.array(sorted(self.holdout), dtype=np.int64))
-
-    def domain_units(self) -> np.ndarray:
-        return self.pipeline.dataset.units_in(self.domain_cells())
+        units = ds.units_of_tiles(self.domain_tiles() if tiles is None else tiles)
+        return np.union1d(units, ds.units_in(sorted(self.holdout)))
 
     def candidates(self) -> np.ndarray:
         """Units a sampler may pick from: the valid units outside the held-out cells; on a

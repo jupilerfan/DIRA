@@ -20,7 +20,7 @@ from dira.model import despeckle_3x3, despeckle_cells
 from dira.predict import load_bundle, predict_tiles, save_bundle
 from dira.project import Project
 from dira.raster import RasterDataset
-from dira.tiles import FeatureStore, FolderTiles, TiledDataset, as_tiled
+from dira.tiles import FeatureStore, FolderTiles, TiledDataset, as_tiled, unit_boxes
 from tests.fixtures.tiles import cut_world
 
 
@@ -169,6 +169,41 @@ def test_cells_straddling_tiles_are_available(world, tmp_path):
     assert set(picked) <= set(ds.available_cells(tiles[:2]).tolist())
 
 
+def test_a_tile_maps_whole_cells_on_its_edges_included(world, tmp_path):
+    dense = RasterDataset(world, 10.0)
+    ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "sow", n=3)), 10.0)
+    tid = "r000_c000"  # a third of the world across, in a grid of quarters
+    bounds = next(t.bounds for t in ds.tile_source.tiles() if t.id == tid)
+    r0, c0, r1, c1 = unit_boxes(np.array([bounds]), ds.grid_spec())[0]
+    side = int(ds.side)
+    box = (np.arange(r0, r1)[:, None] * side + np.arange(c0, c1)[None, :]).ravel()
+    have = np.intersect1d(box, dense.units_in(range(dense.n_cells)))
+    np.testing.assert_array_equal(ds.units_of_tiles([tid]), have)
+    by_centre = np.isin(have, ds.units_in(ds.available_cells([tid])))
+    assert not by_centre.all()  # cells by centre miss the strip past the last one it holds
+    edge = have[~by_centre]  # a label there: its tile maps it
+    assert edge[0] in ds.units_of_tiles(ds.tiles_at(edge[:1]))
+
+
+def test_cells_along_a_missing_tile_map_their_arrived_part(world, tmp_path):
+    tiles = cut_world(world, tmp_path / "sow", n=3)
+    full = TiledDataset(FolderTiles(tiles), 10.0)
+    cells = np.unique(full.cell_of(full.units_of_tiles(["r001_c001"])))
+    whole = {int(c): full.cell_valid(c) for c in cells}
+    late = tiles.replace("{id}", "r001_c001")
+    shutil.move(late, tmp_path / "held.tif")
+    ds = TiledDataset(FolderTiles(tiles), 10.0, grid=full.grid_spec())
+    store = FeatureStore(ds, PixelStatsEncoder(ds), tmp_path / "cells")
+    part = [c for c in whole if 0 < ds.cell_valid(c).sum() < whole[c].sum()]
+    assert part  # the arrived part of a straddling cell maps before its other tile lands
+    names = {c: store.path(c).name for c in part}
+    shutil.move(tmp_path / "held.tif", late)
+    ds.refresh(force=True)
+    for c in part:
+        assert store.path(c).name != names[c]  # encoded again once the tile lands
+        np.testing.assert_array_equal(ds.cell_valid(c), whole[c])
+
+
 def mapped(it: Path) -> list[str]:
     return json.loads((it / domain.TILES).read_text())
 
@@ -200,7 +235,7 @@ def test_max_tiles_domain_keeps_labeled_then_last_tiles(world, tiles, tmp_path):
     got = mapped(p.it_dir(0))
     assert summary["domain_tiles"] == 2 and set(a) <= set(got)
     units = np.load(p.it_dir(0) / domain.DOMAIN)
-    np.testing.assert_array_equal(units, ds.units_in(ds.available_cells(got)))
+    np.testing.assert_array_equal(units, ds.units_of_tiles(got))
     assert set(p.candidates().tolist()) == set(units.tolist())
     from dira import export
 
@@ -234,9 +269,9 @@ def test_tile_landing_mid_run_joins_the_next_map(world, tiles, tmp_path):
     p.save()
     train.train(p)
     assert "r000_c001" in mapped(p.it_dir(1))
-    units = ds.units_in(ds.available_cells(["r000_c001"]))
+    units = ds.units_of_tiles(["r000_c001"])
     assert len(units) and np.isin(units, p.candidates()).all()
-    assert not np.isin(units, np.load(p.it_dir(0) / domain.DOMAIN)).any()
+    assert np.isin(units, np.load(p.it_dir(0) / domain.DOMAIN)).mean() < 0.2  # its edges only
 
 
 def test_check_on_tiles_encodes_two_cells(tiles, tmp_path):

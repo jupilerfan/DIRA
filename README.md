@@ -81,6 +81,7 @@ DIRA stores project state in the project's `dira/` folder:
 - `config.toml` stores settings.
 - `pipeline.py` connects the dataset, encoder, trainer, and samplers.
 - `BRIEF.md` holds the labelers' brief, if you use one.
+- `JUDGE.md`, if present, is added to the judge's prompt at every review.
 - `cache/` holds prepared imagery and cached data.
 - `runs/<name>/` holds labels, agent memory, and every job's transcript.
 - `out/<name>/` holds the map, labels, report, and diagnostics page.

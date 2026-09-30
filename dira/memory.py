@@ -36,7 +36,7 @@ PATH = "memory.jsonl"
 TASK_KINDS = ("seed", "uncertain", "random", "mistake", "explore", "similar")
 KINDS = ("brief", "judge", "note", *TASK_KINDS)
 OPENINGS = ("add", "reopen")
-OPS = (*OPENINGS, "claim", "release", "locate", "review", "done")
+OPS = (*OPENINGS, "claim", "release", "locate", "review", "done", "edit", "retract")
 TOOLS = ("read_memory", "claim_task", "write_memory")
 MAX_PREFERENCES = 5
 DIGEST_NOTES = 30  # newest notes shown by the plain `read_memory()` call
@@ -94,6 +94,7 @@ class Record:
     text: str = ""
     unit: int | None = None
     events: list[dict] = field(default_factory=list)  # every op on the record, in log order
+    retracted: bool = False  # withdrawn by the user: kept for its id, hidden from every query
 
     @property
     def history(self) -> list[dict]:
@@ -143,8 +144,10 @@ def _apply(st: dict[str, Record], r: dict, n: int) -> None:
         rec = st[r["id"]]
         if r["op"] == "locate":
             rec.unit, rec.path = int(r["unit"]), r.get("path") or rec.path
-        elif r["op"] == "reopen" and r.get("text"):
+        elif r["op"] in ("reopen", "edit") and r.get("text"):
             rec.text = r["text"]
+        elif r["op"] == "retract":
+            rec.retracted = True
     rec.events.append(ev)
 
 
@@ -275,9 +278,29 @@ class Memory:
 
         self._mutate(go)
 
+    def edit(self, id: str, text: str, by: str = "user") -> None:
+        """New wording for a note; ids never move, so the old text stays in the log."""
+        text = text.strip()
+        if not text:
+            raise ValueError("empty note")
+        self._mutate(
+            lambda st: [{"op": "edit", "id": self._note(st, id).id, "by": by, "text": text}]
+        )
+
+    def retract(self, id: str, by: str = "user") -> None:
+        """Withdraw a note: gone from every query, the prompts and carry-over."""
+        self._mutate(lambda st: [{"op": "retract", "id": self._note(st, id).id, "by": by}])
+
+    @staticmethod
+    def _note(st: dict[str, Record], id: str) -> Record:
+        rec = st.get(id)
+        if rec is None or rec.retracted or rec.kind != "note":
+            raise ValueError(f"no note {id}")
+        return rec
+
     # ---- queries
     def records(self, st: dict[str, Record] | None = None) -> list[Record]:
-        return list((self.state() if st is None else st).values())
+        return [x for x in (self.state() if st is None else st).values() if not x.retracted]
 
     def tasks(self, *status: str, st: dict[str, Record] | None = None) -> list[Record]:
         return [x for x in self.records(st) if x.task and (not status or x.status in status)]
@@ -562,7 +585,7 @@ def tools(
     ) -> str:
         st = mem.state()
         if id is not None:
-            if id not in st or not visible([st[id]]):
+            if id not in st or st[id].retracted or not visible([st[id]]):
                 raise ToolError(f"no record {id}")
             return mem.render(st[id])
         if path is None and kind is None and creator is None:

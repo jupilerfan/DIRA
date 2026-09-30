@@ -196,7 +196,7 @@ def _chip(b64: str) -> str | None:
     except Exception:  # noqa: BLE001 - a corrupt chip is not worth failing the page
         return None
     img.thumbnail((CHIP_PX, CHIP_PX))
-    return _data_url(img)
+    return data_url(img)
 
 
 def _tool(name: str, args) -> dict:
@@ -438,7 +438,7 @@ def collect_timing(project: Project, runs: dict) -> tuple[dict, dict]:
     return profile, summaries
 
 
-def _data_url(img: Image.Image) -> str:
+def data_url(img: Image.Image) -> str:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=85)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()

@@ -159,8 +159,10 @@ def labeler_patch(pipeline: Pipeline, brief: str, caption: str, site: dict) -> s
     )
 
 
-def judge(pipeline: Pipeline, paths: list[str], units: list[int]) -> str:
+def judge(pipeline: Pipeline, paths: list[str], units: list[int], instructions: str = "") -> str:
     legend = "; ".join(f"{c}" for c in pipeline.classes)
+    owner = instructions.strip()
+    owner = f"\n\n# The map owner's instructions\n{owner}" if owner else ""
     unit_m = pipeline.dataset.unit_m
     quoted = ", ".join(f'"{p}" ({n} x {n} units)' for p, n in zip(paths, units))
     where = (
@@ -201,4 +203,5 @@ def judge(pipeline: Pipeline, paths: list[str], units: list[int]) -> str:
         'as "2/4/3", or "" for anywhere). Name the class and what to look for, not a location. '
         "Explorers claim these tasks and read that view. Every labeler reads this before "
         "choosing a site."
+        f"{owner}"
     )

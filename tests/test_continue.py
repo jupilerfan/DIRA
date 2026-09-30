@@ -42,6 +42,7 @@ def test_continue_from_carries_labels_notes_and_cells(synthetic_project, tmp_pat
     p = synthetic_project
     loop.run(p, 1)
     Memory(p.root).add("note", "", "user", 1, "The north road is built, not field.")
+    Memory(p.root).retract(Memory(p.root).add("note", "", "user", 1, "Ignore the lake."))
     before = p.active_labels().drop_duplicates("unit", keep="last")
 
     cfg = config.load(p.snapshot.project_dir)
@@ -57,6 +58,7 @@ def test_continue_from_carries_labels_notes_and_cells(synthetic_project, tmp_pat
     assert cells <= set(q.meta["active_cells"])
     mem = Memory(q.root)
     assert any("north road" in x.text for x in mem.notes())
+    assert not any("lake" in x.text for x in mem.notes())
     assert mem.tasks() and not mem.tasks("open")
 
     r = loop.iterate(q)  # nothing left to label at iteration 0: it trains on the carried labels

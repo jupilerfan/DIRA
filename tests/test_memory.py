@@ -283,6 +283,29 @@ def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path)
     assert "# You hold" not in memo and "# Open tasks (6)" in memo
 
 
+def test_a_user_edits_and_retracts_notes_without_moving_ids(tmp_path):
+    m = Memory(tmp_path)
+    keep = m.add("note", "2", "j0_00", 0, "marsh is dark")
+    gone = m.add("note", "", "user", 0, "ignore the clouds")
+    task = _tasks(m, 1)[0]
+    m.edit(keep, "marsh is dark olive", "user")
+    m.retract(gone)
+    assert [x.text for x in m.notes()] == ["marsh is dark olive"]
+    assert [x.id for x in m.at("")] == [keep, task]
+    assert m.add("note", "", "user", 0, "new") == "M0004"
+    tools = _tools(m)
+    assert (
+        "ignore the clouds" not in tools["read_memory"]() and "dark olive" in tools["read_memory"]()
+    )
+    with pytest.raises(ToolError, match="no record"):
+        tools["read_memory"](id=gone)
+    for bad in (gone, task, "M9999"):
+        with pytest.raises(ValueError, match="no note"):
+            m.retract(bad)
+    with pytest.raises(ValueError, match="empty"):
+        m.edit(keep, "  ")
+
+
 def test_write_memory_validates_path_and_takes_any_length(tmp_path):
     m = Memory(tmp_path)
     tools = _tools(m, job="j2_03")

@@ -27,6 +27,13 @@ from dira.core import read_json
 from dira.project import Project
 
 PANEL_COVER = 0.5  # a view needs this share of imaged units to be judged
+INSTRUCTIONS = "JUDGE.md"  # beside BRIEF.md: the owner's words to the judge, read at every review
+MAX_INSTRUCTIONS = 4000
+
+
+def instructions(project_dir: Path) -> str:
+    path = Path(project_dir) / INSTRUCTIONS
+    return path.read_text().strip()[:MAX_INSTRUCTIONS] if path.exists() else ""
 
 
 def pick_panels(project: Project, t: int) -> list[str]:
@@ -149,7 +156,9 @@ def judge(project: Project, t: int | None = None) -> dict:
     paths = render_panels(project, panels, metas, out_dir, t)
     sheet = sheet_panels(paths, out_dir / "panels.png")
     ds = project.pipeline.dataset
-    prompt = prompts.judge(project.pipeline, panels, [quadtree.units_across(ds, p) for p in panels])
+    extra = instructions(project.project_dir)
+    units = [quadtree.units_across(ds, p) for p in panels]
+    prompt = prompts.judge(project.pipeline, panels, units, extra)
     job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, "judge", sheet)
     res = project.run(job, model=project.k.get("judge_model"))
     data = res.data or {}
@@ -167,6 +176,7 @@ def judge(project: Project, t: int | None = None) -> dict:
         "tasks": tasks,
         "panels": [str(p.relative_to(project.root)) for p in paths],
         "sheet": str(sheet.relative_to(project.root)),
+        "instructions": extra,
         "usd": usd,
     }
     mem = project.memory()

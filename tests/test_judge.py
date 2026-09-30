@@ -39,4 +39,13 @@ def test_prompt_states_the_grain(synthetic_project):
     assert '"1/2" (16 x 16 units)' in text and '"3" (32 x 32 units)' in text
     assert f"one unit of {pipeline.dataset.unit_m:.4g} m" in text
     assert "Do not fault blockiness" in text
-    assert len(text.split()) < 400
+    assert len(text.split()) < 400 and "owner's instructions" not in text
+    text = prompts.judge(pipeline, ["3"], [32], " Ignore cloud shadows. ")
+    assert text.endswith("# The map owner's instructions\nIgnore cloud shadows.")
+
+
+def test_the_judge_reads_the_owners_instructions_beside_the_brief(synthetic_project):
+    p = synthetic_project
+    assert judge.instructions(p.project_dir) == ""
+    (p.project_dir / judge.INSTRUCTIONS).write_text("Roads count as built.\n")
+    assert judge.instructions(p.project_dir) == "Roads count as built."

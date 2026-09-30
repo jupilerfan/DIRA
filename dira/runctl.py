@@ -90,7 +90,7 @@ def read_pid(root: Path) -> int | None:
         return None
 
 
-def start(cfg: Config, iters: int | None = None) -> dict:
+def start(cfg: Config, iters: int | None = None, env: dict[str, str] | None = None) -> dict:
     root = cfg.run_root
     root.mkdir(parents=True, exist_ok=True)
     held = lock(root)
@@ -124,6 +124,7 @@ def start(cfg: Config, iters: int | None = None) -> dict:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 pass_fds=(held.fileno(),),
+                env=env,  # None: this process's own
             )
         write_atomic(root / PID, str(proc.pid))
         project.progress(finished=False, stopped=False, error=None, stage="starting")

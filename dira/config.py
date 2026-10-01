@@ -152,7 +152,7 @@ def toml_value(v: Any) -> str:
         return (
             "{" + ", ".join(f"{json.dumps(str(k))} = {toml_value(x)}" for k, x in v.items()) + "}"
         )
-    return json.dumps(str(v))
+    return json.dumps(str(v), ensure_ascii=False)  # TOML is UTF-8: no surrogate pairs
 
 
 def dumps(data: dict) -> str:

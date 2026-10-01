@@ -127,7 +127,9 @@ def start(cfg: Config, iters: int | None = None, env: dict[str, str] | None = No
                 env=env,  # None: this process's own
             )
         write_atomic(root / PID, str(proc.pid))
-        project.progress(finished=False, stopped=False, error=None, stage="starting")
+        project.progress(
+            finished=False, stopped=False, error=None, stage="starting", started=time.time()
+        )
     return {
         "pid": proc.pid,
         "log": str(root / LOG),

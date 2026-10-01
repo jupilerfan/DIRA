@@ -13,6 +13,11 @@ class StackEncoder:
     def __init__(self, encoders):
         self.encoders = list(encoders)
 
+    @property
+    def concurrent(self) -> bool:
+        """Its blocks encode side by side when every part's do."""
+        return all(getattr(e, "concurrent", False) for e in self.encoders)
+
     def encode_all(self) -> np.ndarray:
         parts = [np.asarray(e.encode_all(), dtype=np.float32) for e in self.encoders]
         return np.concatenate(parts, axis=1)

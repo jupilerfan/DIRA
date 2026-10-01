@@ -13,7 +13,7 @@ from dira.core import Model
 
 class RandomForestTrainer:
     DEFAULT = dict(
-        n_estimators=300, max_features="sqrt", min_samples_leaf=1, n_jobs=4, random_state=42
+        n_estimators=300, max_features="sqrt", min_samples_leaf=1, n_jobs=-1, random_state=42
     )
 
     def __init__(self, **params):

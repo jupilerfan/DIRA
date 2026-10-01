@@ -7,6 +7,7 @@ export; `run` drives them and writes progress.json for `status`."""
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 
 from dira import export as _export
@@ -60,10 +61,10 @@ def iterate(project: Project) -> dict:
     check, then the outputs of this iteration."""
     t = project.iteration
     out = {"iteration": t}
-    for name, fn in STAGES:
-        project.progress(iteration=t, stage=name, finished=False)
+    for name, fn in STAGES:  # each stage's start and, while the map is made, how far it got
+        project.progress(iteration=t, stage=name, finished=False, started=time.time(), mapped=None)
         out[name] = fn(project)
-    project.progress(iteration=t, stage="export")
+    project.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(project, t)
     if (t + 1) % RECYCLE_EVERY == 0:  # a fresh Copilot process now and then: see RECYCLE_EVERY
         project.recycle()

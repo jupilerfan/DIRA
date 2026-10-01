@@ -248,10 +248,13 @@ def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarr
     units = np.concatenate([units[at] for _, at in groups] or [np.zeros(0, dtype=np.int64)])
     map_class = np.full(len(units), -1, dtype=np.int16)
     unc = np.full(len(units), np.nan, dtype=np.float32)
-    for i in range(0, len(units), CHUNK):
+    n = len(units)
+    for i in range(0, n, CHUNK):  # units mapped so far, of how many, over how many tiles
+        project.progress(mapped=[i, n], map_tiles=len(tiles))
         P = model.predict_proba(F[units[i : i + CHUNK]])
         map_class[i : i + CHUNK] = P.argmax(1)
         unc[i : i + CHUNK] = 1.0 - P.max(1)
+    project.progress(mapped=[n, n], map_tiles=len(tiles))
     order = np.argsort(units, kind="stable")
     units, map_class, unc = units[order], map_class[order], unc[order]
     map_class = despeckle_cells(units, map_class, int(ds.side), int(ds.cell_units))

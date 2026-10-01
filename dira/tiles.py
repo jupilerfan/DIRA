@@ -60,6 +60,7 @@ class Tile:
     bounds: tuple[float, float, float, float]  # left, bottom, right, top in the dataset CRS,
     # a superset of the tile's pixels when only planned
     version: str | None  # changes when the file does; None: planned, not arrived
+    full: bool = True  # its planned cell is a whole grid square, not one the area clips
 
 
 class TileSource(Protocol):
@@ -89,6 +90,26 @@ def planned_bounds(grid: Path, crs) -> dict[str, tuple[float, float, float, floa
         left, bottom, right, top = transform_bounds("EPSG:4326", crs, *box, densify_pts=21)
         out[str(f["properties"]["id"])] = (float(left), float(bottom), float(right), float(top))
     return out
+
+
+def full_cells(grid: Path) -> set[str]:
+    """The ids of sow's cells the area of interest does not clip: those as large as the
+    largest cell (all of them when every cell is clipped)."""
+
+    def ring(r) -> float:
+        x, y = np.asarray(r, dtype=np.float64).T[:2]
+        return abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))) / 2
+
+    def area(geom: dict) -> float:
+        polys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
+        return sum(ring(p[0]) - sum(ring(h) for h in p[1:]) for p in polys)
+
+    areas = {
+        str(f["properties"]["id"]): area(f["geometry"])
+        for f in json.loads(Path(grid).read_text())["features"]
+    }
+    top = max(areas.values(), default=0.0)
+    return {tid for tid, a in areas.items() if a >= 0.99 * top}
 
 
 def coords(geom: dict) -> tuple[list[float], list[float]]:
@@ -126,6 +147,7 @@ class FolderTiles:
         self.plan = Path(plan) if plan else next((f for f in found if f.exists()), None)
         self._headers: dict[str, tuple] = {}
         self._planned: dict | None = None
+        self._full: set[str] | None = None
 
     def _bounds(self, tid: str, path: Path, version: str) -> tuple:
         hit = self._headers.get(tid)
@@ -137,16 +159,19 @@ class FolderTiles:
 
     def tiles(self) -> list[Tile]:
         out, crs = {}, None
+        if self.plan is not None and self._full is None:
+            self._full = full_cells(self.plan)
+        full = self._full
         for name in sorted(glob.glob(glob.escape(self.head) + "*" + glob.escape(self.tail))):
             path, tid = Path(name), name[len(self.head) : len(name) - len(self.tail)]
             v = file_version(path)
             b, crs = self._bounds(tid, path, v)
-            out[tid] = Tile(tid, b, v)
+            out[tid] = Tile(tid, b, v, full is None or tid in full)
         if self.plan is not None and crs is not None:
             if self._planned is None:
                 self._planned = planned_bounds(self.plan, crs)
             for tid, b in self._planned.items():
-                out.setdefault(tid, Tile(tid, b, None))
+                out.setdefault(tid, Tile(tid, b, None, full is None or tid in full))
         return [out[k] for k in sorted(out)]
 
     def fetch(self, tile_id: str) -> Path:
@@ -545,9 +570,10 @@ class TiledDataset(RasterDataset):
         hit = (y >= p[..., 0]) & (y < p[..., 2]) & (x >= p[..., 1]) & (x < p[..., 3])
         return [self._tiles[i].id for i in np.flatnonzero(hit.any(axis=0) & self._arrived)]
 
-    def arrived_tiles(self) -> list[str]:
+    def arrived_tiles(self, full: bool = False) -> list[str]:
+        """The arrived tiles; with `full`, only those whose cell the area does not clip."""
         self.refresh()
-        return [t.id for t in self._tiles if t.version is not None]
+        return [t.id for t in self._tiles if t.version is not None and (t.full or not full)]
 
     def tiles_at(self, units) -> list[str]:
         """Arrived tiles whose `tile_boxes` hold `units`, one per unit (the first): the tiles
@@ -684,6 +710,17 @@ class TiledDataset(RasterDataset):
         super().close()
 
 
+_POOL: list[ThreadPoolExecutor] = []
+
+
+def pool() -> ThreadPoolExecutor:
+    """One thread per core this process may use, shared by every feature store."""
+    if not _POOL:
+        n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+        _POOL.append(ThreadPoolExecutor(n or 1, thread_name_prefix="dira-cells"))
+    return _POOL[0]
+
+
 def as_tiled(ds) -> TiledDataset:
     """`ds` as the tiled dataset it must be."""
     if not getattr(ds, "tiled", False):
@@ -751,8 +788,14 @@ class FeatureStore:
         u = np.asarray(units, dtype=np.int64)
         cells, off = self.ds.cell_offset(u.ravel())
         out = None
-        for c, at in by_cell(cells):
-            X = self.cell(c)
+        groups = list(by_cell(cells))
+        if len(groups) > 1 and getattr(self.encoder, "concurrent", False):
+            for c, _ in groups:  # keys first, here: they read the tile listing
+                self.path(c)
+            loaded = pool().map(self.cell, [c for c, _ in groups])  # side by side, in order
+        else:
+            loaded = (self.cell(c) for c, _ in groups)
+        for (c, at), X in zip(groups, loaded):
             if out is None:
                 out = np.empty((len(cells), X.shape[1]), dtype=np.float32)
             out[at] = X[off[at]]

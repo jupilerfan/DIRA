@@ -210,14 +210,15 @@ class Project:
     def domain_tiles(self) -> list[str]:
         """The tiles a tiled run maps this iteration, at most `max_tiles` of the arrived ones (0:
         all): a tile holding each label not dropped (abstentions too), past the cap if need be,
-        then the last iteration's tiles, then the rest in a fixed shuffled order."""
+        then the last iteration's tiles, then the rest in a fixed shuffled order. The seed
+        iteration keeps to whole cells (the area clips none of them) while any has arrived."""
         import hashlib
 
         from dira import domain
         from dira.tiles import as_tiled
 
         ds = as_tiled(self.pipeline.dataset)
-        arrived = ds.arrived_tiles()
+        arrived = (self.iteration == 0 and ds.arrived_tiles(full=True)) or ds.arrived_tiles()
         cap = int(self.k["max_tiles"])
         if not cap:
             return arrived

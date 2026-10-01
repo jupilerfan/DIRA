@@ -44,10 +44,15 @@ def test_tiled_grid_and_windows_match_the_raster(world, tiles):
     np.testing.assert_array_equal(tiled.xy_of([5, 70]), dense.unit_xy[[5, 70]])
 
 
-def test_tiled_features_match_dense(world, tiles, tmp_path):
+class SideBySide(PixelStatsEncoder):
+    concurrent = True  # the store encodes its cells on every core
+
+
+@pytest.mark.parametrize("encoder", [PixelStatsEncoder, SideBySide])
+def test_tiled_features_match_dense(world, tiles, tmp_path, encoder):
     dense, tiled = pair(world, tiles)
     F = PixelStatsEncoder(dense).encode_all()
-    store = FeatureStore(tiled, PixelStatsEncoder(tiled), tmp_path / "cells")
+    store = FeatureStore(tiled, encoder(tiled), tmp_path / "cells")
     units = tiled.units_in(range(tiled.n_cells))
     np.testing.assert_allclose(store[units], F[units], rtol=1e-5, atol=1e-5)
     assert store[int(units[7])].shape == (F.shape[1],)
@@ -254,6 +259,23 @@ def test_max_tiles_domain_keeps_labeled_then_last_tiles(world, tiles, tmp_path):
     assert set(p.domain_tiles()) == set(a) | set(b)  # and pass it
 
 
+def test_the_seed_maps_whole_cells_then_every_arrived_tile(tiles, tmp_path):
+    grid = Path(tiles.split("{id}")[0]).parent / ".sow" / "grid.geojson"
+    g = json.loads(grid.read_text())
+    ring = g["features"][0]["geometry"]["coordinates"][0]
+    mid = (ring[0][0] + ring[1][0]) / 2
+    for pt in ring:  # the area clips the first cell to its west half
+        pt[0] = min(pt[0], mid)
+    grid.write_text(json.dumps(g))
+    clipped = g["features"][0]["properties"]["id"]
+    p = tiled_project(tmp_path, tiles)
+    ds = as_tiled(p.pipeline.dataset)
+    assert clipped in ds.arrived_tiles() and clipped not in ds.arrived_tiles(full=True)
+    assert p.domain_tiles() == ds.arrived_tiles(full=True)  # the seed's labelers
+    p.meta["iteration"] = 1
+    assert p.domain_tiles() == ds.arrived_tiles()
+
+
 def test_tile_landing_mid_run_joins_the_next_map(world, tiles, tmp_path):
     truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
     late = tiles.replace("{id}", "r000_c001")
@@ -263,6 +285,8 @@ def test_tile_landing_mid_run_joins_the_next_map(world, tiles, tmp_path):
     write_labels(p, ds.units_in([0])[::10], truth)
     train.train(p)
     assert "r000_c001" not in mapped(p.it_dir(0))
+    n = len(np.load(p.it_dir(0) / domain.DOMAIN))
+    assert p.read_progress()["mapped"] == [n, n]  # how far the map got, for the page
     shutil.move(tmp_path / "held.tif", late)
     ds.refresh(force=True)
     p.meta["iteration"] = 1

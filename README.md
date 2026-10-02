@@ -207,11 +207,8 @@ shipped; a run freezes the section it was created with.
 
 ## Paper and experiments
 
-`paper/` holds the manuscript (`make -C paper` builds `main.pdf`; its README carries the
-writing contract). `experiments/` holds the paper's case studies on DIRA: seven real cases with
-hidden truth and held-out cells, a run matrix over tool, sampler, and knowledge-base ablations
-and five models, the scorer, and the exhibit generator. It is its own `uv` project, so the
-tool's dependencies stay small; its README has the protocol.
+The paper and its case studies live in
+[a separate research repository](https://github.com/a separate research repository).
 
 ## Develop
 

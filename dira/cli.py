@@ -62,7 +62,7 @@ def inspect(image: str, unit_m: float | None, cell_m: float | None) -> None:
 @click.option("--iters-per-epoch", type=int, help="Judge every N iterations; 0 never.")
 @click.option("--colors", help="Hex colors, separated by commas.")
 @click.option("--name")
-@click.option("--encoder", type=click.Choice(["pixels", "dinov2"]))
+@click.option("--encoder", type=click.Choice(["pixels"]))
 @click.option("--trainer", type=click.Choice(["rf"]))
 @click.option("--runner", type=click.Choice(["copilot", "claude", "codex"]))
 @click.option("--labeler-model")
@@ -188,70 +188,6 @@ def demo(out: str, size: int) -> None:
     cfg = _demo.write_project(root / "dira", image)
     click.echo(f"wrote {image} and {cfg.project_dir}/{{config.toml, pipeline.py}}")
     click.echo(f"next: cd {root} && dira check && dira run --detach && dira status --wait")
-
-
-@main.command()
-@click.option("--runner", "name", required=True, type=click.Choice(["copilot", "claude", "codex"]))
-@click.option("--model")
-@click.option("--judge-model")
-@click.option("--labelers", type=int, default=1)
-@click.option("--out", type=click.Path(file_okay=False))
-def smoke(
-    name: str, model: str | None, judge_model: str | None, labelers: int, out: str | None
-) -> None:
-    """Test a real coding CLI with one small iteration on the demo image.
-
-    This runs labelers and one judge through the full workflow and incurs usage costs.
-    """
-    import shutil
-
-    from dira import demo as _demo
-    from dira import loop, runctl
-    from dira.agents import runner
-    from dira.core import read_json
-    from dira.project import Project
-
-    root = Path(out or Path.home() / ".cache" / "dira" / "smoke" / name)
-    if out and root.exists() and any(root.iterdir()):  # only DIRA's own cache is replaced
-        raise click.UsageError(f"{root} exists and is not empty")
-    shutil.rmtree(root, ignore_errors=True)
-    root.mkdir(parents=True)
-    image = _demo.make_world(root / "demo.tif", size=256)
-    cfg = _demo.write_project(root / "dira", image, labelers=labelers, max_iters=1)
-    config.save(
-        root / "dira", runner={"name": name, "labeler_model": model, "judge_model": judge_model}
-    )
-    cfg = config.load(root / "dira")
-    loop.create(cfg.run_root, cfg)
-    project = Project(cfg.run_root)
-    click.echo(f"runner {name}, model {project.k['model']}, judge {project.k['judge_model']}")
-    try:
-        res = loop.iterate(project)
-    except Exception as exc:  # the job diagnostics below are the point of a smoke test
-        click.echo(f"iteration failed: {type(exc).__name__}: {exc}")
-        res = {"label": None}
-    for d in sorted((cfg.run_root / "iterations" / "000" / "runs").glob("*/*")) + [
-        cfg.run_root / "iterations" / "000" / "runs" / "judge"
-    ]:
-        rj = d / "result.json"
-        if not rj.exists():
-            continue
-        r = read_json(rj)
-        calls = runner.tool_lines(d)
-        err = runctl.tail(d / "cc.err", 3)
-        click.echo(
-            f"{d.parent.name}/{d.name}: ok={r['ok']} attempts={r['attempts']} "
-            f"wall={r['wall_s']:.1f}s tokens={r['tokens']} cost={r['cost_usd']} "
-            f"tool_calls={calls} note={r['note']!r} stderr={err}"
-        )
-    judge = read_json(cfg.run_root / "iterations" / "000" / "judge.json", {})
-    _echo(
-        {
-            "label": res["label"],
-            "judge": {k: judge.get(k) for k in ("score", "improve", "usd")},
-            "run_root": str(cfg.run_root),
-        }
-    )
 
 
 if __name__ == "__main__":

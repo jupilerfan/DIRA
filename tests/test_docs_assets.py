@@ -42,31 +42,6 @@ def test_readme_animation(name, format, budget, size, frames, duration):
         assert image.convert("RGB").tobytes() != first
 
 
-def mp4_boxes(path: Path) -> list[str]:
-    """The top-level box types of an MP4 file, in order."""
-    boxes, end = [], path.stat().st_size
-    with path.open("rb") as fh:
-        while fh.tell() + 8 <= end:
-            start, head = fh.tell(), fh.read(8)
-            size, kind = int.from_bytes(head[:4], "big"), head[4:].decode("latin-1")
-            if size == 1:
-                size = int.from_bytes(fh.read(8), "big")
-            boxes.append(kind)
-            if size < 8:
-                break
-            fh.seek(start + size)
-    return boxes
-
-
-def test_explainer_video_streams_from_the_start_within_budget():
-    path = ASSETS / "dira-explainer.mp4"
-    assert path.stat().st_size <= 25_000_000
-    boxes = mp4_boxes(path)
-    assert boxes[0] == "ftyp"
-    assert boxes.index("moov") < boxes.index("mdat")  # faststart: plays before it downloads
-    assert "docs/assets/dira-explainer.mp4" in (ROOT / "README.md").read_text()
-
-
 def test_judge_keeps_large_red_tasks_while_all_three_labelers_zoom():
     with Image.open(ASSETS / "dira-judge.webp") as image:
         panels = [(x, 110, x + 294, 404) for x in (20, 333, 646)]

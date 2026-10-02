@@ -204,16 +204,12 @@ def test_startup_429_backs_off_and_succeeds(cli, tmp_path, monkeypatch):
     flaky = tmp_path / "flaky"
     flaky.write_text("2")  # the first two starts fail like a model list under load
     install(tmp_path, monkeypatch.setenv, cli, FAKE_429_FILE=str(flaky))
-    monkeypatch.setattr("dira.agents.throttle.DEFAULT_PATH", tmp_path / "throttle")
     slept: list[float] = []
     monkeypatch.setattr("dira.agents.runner.time.sleep", slept.append)
-    job = labeler(tmp_path, "s429")
-    job.starts_per_minute = 600
-    res = run_job(job, runners.get(cli))
+    res = run_job(labeler(tmp_path, "s429"), runners.get(cli))
     assert res.ok and res.attempts == 3 and calls(tmp_path) == 3
     backoff = [t for t in slept if t >= 3]
     assert len(backoff) == 2 and backoff[1] > backoff[0]
-    assert (tmp_path / "throttle" / "start.json").exists()
 
 
 @pytest.mark.parametrize("cli", CLIS)

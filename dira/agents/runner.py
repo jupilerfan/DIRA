@@ -26,7 +26,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dira.agents.throttle import acquire
 from dira.core import write_atomic
 
 if TYPE_CHECKING:
@@ -79,10 +78,6 @@ class Job:
     mcp: McpSpec | None = None
     tools: tuple[str, ...] = ()
     image: Path | None = None  # the judge's one sheet
-    web: dict | None = None  # reserved: web tools are off in v1
-    # > 0: every job start is paced machine-wide to this rate (Copilot returns 429 from its
-    # model list when about a hundred processes start together); 0 leaves starts unpaced
-    starts_per_minute: int = 0
 
 
 @dataclass
@@ -307,8 +302,6 @@ def run_job(
         attempt += 1
         res.attempts = attempt
         suffix = "" if attempt == 1 else f".attempt{attempt}"
-        if job.starts_per_minute > 0:
-            acquire("start", job.starts_per_minute)
         before = tool_lines(job.run_dir)
         code, stderr = (attempt_fn or cli_attempt)(job, runner, model, effort, timeout_s, suffix)
         if stderr == "killed":

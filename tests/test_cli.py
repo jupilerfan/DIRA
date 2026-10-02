@@ -33,12 +33,3 @@ def test_setup_takes_the_cell_size(tmp_path):
     )  # fmt: skip
     assert r.exit_code == 0, r.output
     assert "cell_m = 64.0" in (home / "config.toml").read_text()
-
-
-def test_smoke_refuses_a_directory_it_did_not_create(tmp_path):
-    out = tmp_path / "existing"
-    out.mkdir()
-    (out / "keep.txt").write_text("mine")
-    r = CliRunner().invoke(main, ["smoke", "--runner", "copilot", "--out", str(out)])
-    assert r.exit_code != 0 and "is not empty" in r.output
-    assert (out / "keep.txt").read_text() == "mine"

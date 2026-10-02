@@ -28,7 +28,6 @@ if TYPE_CHECKING:
         SowSentinel2,
         SowSentinel2Tiles,
     )
-    from dira.encoders.dinov2 import DinoV2Encoder  # noqa: F401
     from dira.encoders.external import SubprocessEncoder  # noqa: F401
     from dira.encoders.pixels import PixelStatsEncoder  # noqa: F401
     from dira.encoders.stack import StackEncoder  # noqa: F401
@@ -61,7 +60,6 @@ _LAZY = {
     "SowSentinel1Tiles": "dira.datasets.sow",
     "SowDEMTiles": "dira.datasets.sow",
     "SubprocessEncoder": "dira.encoders.external",
-    "DinoV2Encoder": "dira.encoders.dinov2",
     "RandomForestTrainer": "dira.trainers",
     "Sampler": "dira.samplers",
     "SampleContext": "dira.samplers",

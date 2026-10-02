@@ -151,7 +151,7 @@ def _apply(st: dict[str, Record], r: dict, n: int) -> None:
     rec.events.append(ev)
 
 
-def upgrade(r: dict) -> dict:
+def _upgrade(r: dict) -> dict:
     """A log line in today's vocabulary: runs before Sep 2026 posted the judge's tasks as `goal`."""
     if r.get("kind") == "goal":
         r["kind"] = "explore"
@@ -168,7 +168,7 @@ def _replay(text: str) -> tuple[dict[str, Record], int]:
             continue  # a torn last line
         if isinstance(r, dict) and r.get("op") in OPS:
             n += 1
-            _apply(st, upgrade(r), n)
+            _apply(st, _upgrade(r), n)
     return st, n
 
 

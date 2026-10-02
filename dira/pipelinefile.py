@@ -100,7 +100,6 @@ def build(cfg) -> Pipeline:
 '''
 ENCODERS = {
     "pixels": ("PixelStatsEncoder", "PixelStatsEncoder(data, cache_dir=cfg.cache_dir)"),
-    "dinov2": ("DinoV2Encoder", "DinoV2Encoder(data, cache_dir=cfg.cache_dir)"),
 }  # `render` raises KeyError for another `[project] encoder`
 
 

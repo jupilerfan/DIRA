@@ -53,8 +53,18 @@ class PlanetScope(RasterDataset):
 ```
 
 Put it in `dira/pipeline.py` and build it there. Override `planes(arr)` only for a non-linear
-encoding; `docs/examples/pipeline_s2_stack.py` does that for uint8-quantized Sentinel-2 stacks
-in five lines. Sentinel-1 shows the false-colour option: set `true_color = ("vv", "vh", "vv")`.
+encoding, such as a Sentinel-2 stack quantized to uint8 (reflectance `(q - 1) / 254`, 0 for no
+data):
+
+```python
+class S2Stack(dira.Sentinel2):
+    def planes(self, arr):
+        out = (arr.astype(np.float32) - 1.0) / 254
+        out[arr == 0] = np.nan
+        return out
+```
+
+Sentinel-1 shows the false-colour option: set `true_color = ("vv", "vh", "vv")`.
 
 For data that is not one GeoTIFF, subclass `dira.Dataset` directly: declare `description`,
 `bands`, `unit_m`, `side`, `cells_side`, `crs` and `unit_transform`, and implement `window`

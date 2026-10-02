@@ -127,7 +127,7 @@ def import_run(project: Project, donor: Path) -> dict:
     dm = d.memory()
     st = dm.state()
     carried = dm.notes(st) + dm.judge_latest(st)
-    for x in carried:  # "<donor>/<creator>": a rollback here never reads it as one of its jobs
+    for x in carried:  # "<donor>/<creator>": never read as one of this run's jobs
         mem.add(x.kind, x.path, f"{by}/{x.creator}", 0, x.text, x.unit, x.meta)
     jobs = [f"{by}:{j}" for j in rows["job"]]
     project.write_labels(rows.assign(iteration=0, dropped=False, job=jobs)[LABEL_COLUMNS])

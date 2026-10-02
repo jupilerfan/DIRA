@@ -39,7 +39,6 @@ PROGRESS = "progress.json"
 # constants that runs created before them lack
 LEGACY = {
     "iters_per_epoch": 1,
-    "starts_per_minute": 0,
     "transport": "acp",
     "early_stop": True,
     "ablation": dict(config.ABLATION),
@@ -509,9 +508,7 @@ class Project:
         fixed-image labeler (role `patch`), get their one image and no tools."""
         tools = self.labeler_tools() if role == "labeler" else ()
         mcp = self.unit_job_mcp(run_dir) if tools else None
-        job = runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
-        job.starts_per_minute = int(self.k["starts_per_minute"])
-        return job
+        return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
 
     def rng(self, salt: int = 0, t: int | None = None) -> np.random.Generator:
         it = self.iteration if t is None else int(t)

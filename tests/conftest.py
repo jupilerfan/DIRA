@@ -10,11 +10,7 @@ from pathlib import Path
 
 import pytest
 
-# Tests never share the machine-wide start throttle with paid runs on the same machine. Set
-# before any dira import, since the throttle module reads it at import time.
-os.environ["DIRA_THROTTLE_DIR"] = str(
-    Path(tempfile.gettempdir()) / f"dira-throttle-tests-{os.getuid()}"
-)
+# Tests never share the cache with paid runs on the same machine; set before any dira import
 os.environ["DIRA_CACHE"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
 # and never the developer's ~/.config/dira: config.USER_PATH is read from this at import
 os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tests-{os.getuid()}")

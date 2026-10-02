@@ -27,15 +27,11 @@ dependencies = [
     "scikit-learn>=1.6",
 ]
 
-[project.optional-dependencies]
-dinov2 = ["torch>=2.4"]
-
 [project.urls]
 Homepage = "https://github.com/microsoft/DIRA"
 
 [project.scripts]
 dira = "dira.cli:main"
-dira-mcp = "dira.cli:main"
 
 [dependency-groups]
 dev = [

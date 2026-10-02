@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import memory, rollback
+from dira import memory
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 
@@ -144,7 +144,6 @@ def test_old_goal_records_read_as_explore(tmp_path):
     (rec,) = m.tasks()
     assert rec.kind == "explore" and rec.task and m.order("j0_00") == [rec]
     assert m.line(rec).startswith("M0001 · explore · ")
-    assert rollback.origin(memory.upgrade(dict(old)), {}) == 0  # posted by iteration 0's judge
 
 
 def test_order_is_per_job_and_repeatable_with_explore_last(tmp_path):

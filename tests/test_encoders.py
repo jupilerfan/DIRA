@@ -66,18 +66,3 @@ def test_subprocess_encoder_runs_once_and_memory_maps(tmp_path):
     assert isinstance(F, np.memmap) and F.shape == (6, 2) and F.dtype == np.float16
     marker.unlink()
     assert SubprocessEncoder(["false"], out).encode_all().shape == (6, 2) and not marker.exists()
-
-
-def test_dinov2_stays_out_of_this_process(tmp_path):
-    from dira.encoders import dinov2
-
-    assert "torch" not in sys.modules
-    ds = raster.RasterDataset(make_world(tmp_path / "d.tif", size=128), 10.0, cache_dir=tmp_path)
-    enc = dinov2.DinoV2Encoder(ds, device="cpu", batch=4, cache_dir=tmp_path / "cache")
-    cmd = enc.command
-    assert cmd[:4] == [sys.executable, "-P", "-m", "dira.encoders.dinov2"]
-    assert cmd[4] == str(ds.path)
-    assert cmd[cmd.index("--unit-px") + 1] == "4" and cmd[cmd.index("--side") + 1] == "32"
-    assert cmd[cmd.index("--device") + 1] == "cpu" and cmd[cmd.index("--batch") + 1] == "4"
-    assert enc.path == tmp_path / "cache" / f"dinov2-d-{raster.source_id(ds.source)}-4.npy"
-    assert "torch" not in sys.modules

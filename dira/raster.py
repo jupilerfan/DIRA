@@ -571,13 +571,6 @@ class RasterDataset(Dataset):
     def _indexes(self, t: int) -> list[int]:
         return [self.plane_index(t, b) for b in range(self.n_bands)]
 
-    def view_planes(self) -> list[int]:
-        """The view step's planes, true color first: what the stretch and DINOv2 read."""
-        names = list(self.bands)
-        first = [names.index(b) for b in (self.true_color or ())]
-        order = first + [b for b in range(self.n_bands) if b not in first]
-        return [self.plane_index(self._view_t, b) for b in order]
-
     @cached_property
     def qc(self) -> dict:
         """Per-step quality a stack builder wrote as the JSON tag `qc`: {time: {"valid_frac":

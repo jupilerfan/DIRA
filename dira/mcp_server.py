@@ -192,11 +192,19 @@ band suffixes repeat for each time; `times=` and `bands=` override that. For a s
 picks the most imaged step as the default view, reports each step's imaged share in a
 `valid` column, and reads the view step's true color for the judge. Override `plane_index(t, b)`
 for another plane order, `step_shares()` to rank the steps from a quality tag instead of the
-mask, `planes(arr)` to scale raw values, and `quality(unit)` for other columns;
-`docs/examples/pipeline_s2_stack.py` overrides `planes` for uint8-quantized Sentinel-2 stacks.
+mask, `planes(arr)` to scale raw values, and `quality(unit)` for other columns.
 A JSON tag `qc` of the form `{time: {"valid_frac": share, "n_scenes": count}}` ranks the steps
 and adds a `scenes` column. `PixelStatsEncoder` uses every plane, so a stack's features hold
-the whole series. `DinoV2Encoder` sees the view step only.
+the whole series. A Sentinel-2 stack quantized to uint8 (reflectance `(q - 1) / 254`, 0 for no
+data) needs only `planes`; build it in place of `dira.Sentinel2`:
+
+```python
+class S2Stack(dira.Sentinel2):
+    def planes(self, arr):
+        out = (arr.astype(np.float32) - 1.0) / 254
+        out[arr == 0] = np.nan
+        return out
+```
 
 The built-in sources `dira.Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`,
 `Landsat5` and `Landsat4` subclass `RasterDataset` and only declare class attributes:

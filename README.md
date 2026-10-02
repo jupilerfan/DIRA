@@ -9,8 +9,9 @@ DIRA can be used in Copilot CLI, Claude Code, or Codex. It runs `Samplers` to de
 
 At the end, you get a core set of labels, a map, and a diagnostic report.
 
-Watch the [animated explainer](docs/assets/dira-explainer.mp4) (2 min 43 s, with sound) for the
-whole story, including one run of the loop from start to finish.
+Watch the
+[animated explainer](https://github.com/a separate research repository/blob/main/docs/assets/dira-explainer.mp4)
+(2 min 43 s, with sound) for the whole story, including one run of the loop from start to finish.
 
 ## Install
 
@@ -50,7 +51,7 @@ labels.
 ![Three parallel labelers follow the judge sampler's tasks, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
 
 *Imagery: USDA NAIP. Tasks are shortened for readability.
-[Animation sources and rebuild instructions](docs/animations/README.md).*
+[Animation sources and rebuild instructions](https://github.com/a separate research repository/blob/main/docs/animations/README.md).*
 
 ### Map your own image
 
@@ -137,7 +138,7 @@ An `Encoder` provides `encode_all()`, which returns a `float32` array with shape
 Each row describes one unit using `d` features.
 
 The default `PixelStatsEncoder` calculates each band's mean and standard deviation within
-each unit. `DinoV2Encoder` requires the `dinov2` extra. Any encoder that uses PyTorch must run in a separate process through `dira.SubprocessEncoder`.
+each unit. Any encoder that uses PyTorch must run in a separate process through `dira.SubprocessEncoder`.
 
 ### Samplers: choose where to label next
 

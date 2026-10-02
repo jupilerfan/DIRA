@@ -24,7 +24,6 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "trainer": "rf",
     },
     "runner": {"name": "", "labeler_model": "", "judge_model": "", "effort": "high"},
-    "web": {"enabled": False},
     "advanced": {},
     "ablation": {},
 }
@@ -245,7 +244,6 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "timeout_s": 600,
         "seed": 0,
         "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
-        "starts_per_minute": 0,
         "transport": "acp",  # Copilot: sessions of one process; "cli": a process per job
         "early_stop": True,  # False: only the caps stop a run, never the plateau rule
         "ablation": ablation_for(cfg),

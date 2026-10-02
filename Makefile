@@ -9,9 +9,10 @@ CHECK_PATHS = $(PACKAGE) tests
 help: ## list available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z_-]+:.*## / {printf "%-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-lint: ## check style and formatting
+lint: ## check style, formatting, and that uv.lock resolves from public PyPI only
 	uv run ruff check $(CHECK_PATHS)
 	uv run ruff format --check $(CHECK_PATHS)
+	! grep -n 'https://' uv.lock | grep -vE '"https://(pypi\.org/simple|files\.pythonhosted\.org/packages/)'
 
 format: ## apply safe formatting fixes
 	uv run ruff check --fix $(CHECK_PATHS)

@@ -57,6 +57,11 @@ packages = ["dira"]
 [tool.uv]
 default-groups = ["dev"]
 
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
 [tool.ruff]
 line-length = 100
 

@@ -146,3 +146,28 @@ def test_template_pipeline_carries_the_time_axis(stack, tmp_path):
     assert F.shape == (64 * 64, 36)  # mean, std and neighbour mean of every plane
     missing = np.isnan(np.asarray(F))
     assert missing.any() and not missing.all(axis=1).any()  # step 0's cloud, never a whole unit
+
+
+def test_window_tags_read(tmp_path):
+    """Comma-separated `windows` and `bands` tags, a nested `qc` table, a per-plane `window` tag."""
+    from dira.tiles import single_window
+
+    times, bands = ["2024_m03", "2024_m04"], ["B02", "B03"]
+    tags = {"windows": ",".join(times), "bands": ",".join(bands)}
+    tags["qc"] = json.dumps({"windows": {"2024_m03": {"valid_frac": 0.25}}})
+    names = tuple(f"{t}_{b}" for t in times for b in bands)
+    s2 = rasters.write(
+        tmp_path / "s2.tif", np.ones((4, 64, 64), np.int16), descriptions=names, tags=tags
+    )
+    ds = raster.RasterDataset(s2, cache_dir=tmp_path)
+    assert ds.times == times and list(ds.bands) == ["b02", "b03"]
+    assert ds.qc["2024_m03"]["valid_frac"] == 0.25
+    dem = np.ones((2, 64, 64), np.int16)
+    dem = rasters.write(
+        tmp_path / "dem.tif", dem, descriptions=("static_elevation", "static_slope")
+    )
+    with rasterio.open(dem, "r+") as dst:
+        for i in (1, 2):
+            dst.update_tags(i, window="static")
+    with rasterio.open(dem) as src:
+        assert single_window(src) == ["elevation", "slope"]

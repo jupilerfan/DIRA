@@ -6,7 +6,7 @@ overviewed copy it reads from, and the facts `inspect` reports before a run.
 
 The GeoTIFF is static (one plane per band) or a time-major stack: T time steps x B bands, plane
 `t * B + b + 1`, named "{time}_{band}" in the band descriptions or listed in the tags `times`
-(or `biweeks`, or sow's `windows`) and `bands`. A stack gives the dataset a `times` axis, so the
+(or `biweeks`, or `windows`) and `bands`. A stack gives the dataset a `times` axis, so the
 `read` tool serves per-step tables, statistics over time, and images at chosen steps."""
 
 from __future__ import annotations
@@ -333,7 +333,7 @@ def stack_layout(
     descriptions: Sequence[str | None], tags: dict | None = None
 ) -> tuple[list[str], list[str]] | None:
     """`(times, bands)` of a time-major stack, or None for a static image. Tags `times` (or
-    `biweeks`, or sow's `windows`) and `bands`, JSON or comma-separated, decide when they
+    `biweeks`, or `windows`) and `bands`, JSON or comma-separated, decide when they
     multiply to the plane count; else the descriptions must read "{time}_{band}": for some B
     dividing the count into T >= 2 blocks, each block of B shares a time prefix and the band
     parts left over repeat block after block."""
@@ -356,7 +356,7 @@ def stack_layout(
 
 
 def names_tag(value: str):
-    """A tag listing names: a JSON list, or comma-separated as sow writes them."""
+    """A tag listing names: a JSON list, or comma-separated."""
     try:
         return json.loads(value)
     except ValueError:
@@ -364,7 +364,7 @@ def names_tag(value: str):
 
 
 def qc_windows(value: str) -> dict:
-    """A `qc` tag as {time: {...}}: a stack builder's own, or sow's {"windows": {...}, ...}."""
+    """A `qc` tag as {time: {...}}: a stack builder's own, or {"windows": {...}, ...}."""
     try:
         out = json.loads(value)
     except ValueError:
@@ -574,7 +574,7 @@ class RasterDataset(Dataset):
     @cached_property
     def qc(self) -> dict:
         """Per-step quality a stack builder wrote as the JSON tag `qc`: {time: {"valid_frac":
-        share of the box imaged, "n_scenes": scenes in the composite, ...}}, or sow's
+        share of the box imaged, "n_scenes": scenes in the composite, ...}}, or
         {"windows": {time: ...}, ...}."""
         return qc_windows(user_tags(self.src).get("qc", "{}"))
 

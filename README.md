@@ -9,10 +9,6 @@ DIRA can be used in Copilot CLI, Claude Code, or Codex. It runs `Samplers` to de
 
 At the end, you get a core set of labels, a map, and a diagnostic report.
 
-Watch the
-[animated explainer](https://github.com/a separate research repository/blob/main/docs/assets/dira-explainer.mp4)
-(2 min 43 s, with sound) for the whole story, including one run of the loop from start to finish.
-
 ## Install
 
 Install DIRA using [uv](https://docs.astral.sh/uv/) and register it in the coding CLI you use:
@@ -50,8 +46,7 @@ labels.
 
 ![Three parallel labelers follow the judge sampler's tasks, shown in red: find open water, check field interiors, and find bare ground. They zoom into NAIP imagery and return water, low-vegetation, and barren labels.](docs/assets/dira-judge.webp)
 
-*Imagery: USDA NAIP. Tasks are shortened for readability.
-[Animation sources and rebuild instructions](https://github.com/a separate research repository/blob/main/docs/animations/README.md).*
+*Imagery: USDA NAIP. Tasks are shortened for readability.*
 
 ### Map your own image
 
@@ -130,7 +125,7 @@ A `Dataset` declares its bands, the unit size, the square grid (`side`, `cells_s
 
 Built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`, `Landsat5`, `Landsat4`) subclass `RasterDataset` and declare only what their bands mean: names, physical units, true color, and stretch. `inspect` suggests one from the band descriptions and `setup(dataset=...)` builds it. See [docs/datasets.md](docs/datasets.md) to use or add one.
 
-For areas too large for one file, `TiledDataset` reads tiles on one pixel lattice (a folder, or sentinel-cli's `cells/{id}/<key>.tif`: `SowSentinel2Tiles`, `SowSentinel1Tiles`, `SowDEMTiles`), fetched through a tile source when first read. No array spans every unit: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (the tiles holding labels always), and a tile arriving mid-run joins at the next map; features are encoded and cached per cell (`encode_block`), the export writes one COG per tile, and `python -m dira.predict` maps whole tiles with a saved model bundle, for example on a cluster. Point `[project] image` at the tile folder or pattern (`data/sow/cells/{id}/s2.tif`) and `setup` writes the tiled pipeline.
+For areas too large for one file, `TiledDataset` reads tiles on one pixel lattice (a folder, or a pattern like `cells/{id}/<key>.tif`, with an optional `grid.geojson` plan of every tile), fetched through a tile source when first read. No array spans every unit: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (the tiles holding labels always), and a tile arriving mid-run joins at the next map; features are encoded and cached per cell (`encode_block`), the export writes one COG per tile, and `python -m dira.predict` maps whole tiles with a saved model bundle, for example on a cluster. Point `[project] image` at the tile folder or pattern (`data/cells/{id}/s2.tif`) and `setup` writes the tiled pipeline.
 
 ### Encoder: turn imagery into features
 
@@ -206,10 +201,26 @@ shipped; a run freezes the section it was created with.
 | `holdout_cells` | `[]` | Cell ids the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 
-## Paper and experiments
+## Security
 
-The paper and its case studies live in
-[a separate research repository](https://github.com/a separate research repository).
+DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools:
+`read`, `claim_task`, `read_memory` and the others in the tables above. DIRA's unit server
+serves them, over stdio or over HTTP on `127.0.0.1` with a token for each job. No job gets a
+shell, file edits, or the web:
+
+| CLI | How |
+| --- | --- |
+| Claude Code | Built-in tools off (`--tools ""`); only the unit server's tools allowed. A job without tools (`tools = false`) may `Read` only its image's folder. |
+| Codex | `--sandbox read-only`, shell and web search off, approvals never asked; only the unit server's tools approved. |
+| Copilot CLI | Only the unit server's tools available (`--available-tools`) and allowed (`--allow-tool unit`); DIRA refuses any other permission request. |
+
+The labelers still read text you and other agents write: `BRIEF.md`, `JUDGE.md`, notes and
+task lines. A job can only read imagery and DIRA's memory and write labels, notes and tasks,
+so text that misleads an agent can at worst cost labels, not files or secrets. Review briefs and notes from sources you do not
+trust.
+
+DIRA runs `dira/pipeline.py` as Python, and run folders and model bundles hold pickled models
+that run code when loaded. Open only projects, runs and bundles you trust.
 
 ## Develop
 

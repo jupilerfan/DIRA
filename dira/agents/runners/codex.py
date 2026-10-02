@@ -49,13 +49,12 @@ class CodexRunner(Runner):
         cmd += ["-o", str(run / "last.json")]
         cmd += ["--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"]
         cmd += ["--color", "never", "-C", str(cwd)]
-        # the only mode that lets MCP tool calls through unattended (probed 2026-09-18: with
-        # approval_policy never or on-request every call fails "requires approval"); the model
-        # has no shell or web tool, so the sandbox would protect nothing
-        cmd += ["--dangerously-bypass-approvals-and-sandbox"]
+        # read-only and never asking: the unit server's tools are approved below, writes fail
+        cmd += ["--sandbox", "read-only"]
         if model:
             cmd += ["-m", model]
         conf: dict[str, object] = {
+            "approval_policy": "never",
             "model_reasoning_effort": effort_level(effort, EFFORT),
             "features.shell_tool": False,
             "web_search": "disabled",
@@ -68,7 +67,7 @@ class CodexRunner(Runner):
                 f"mcp_servers.{MCP_NAME}.required": True,
                 f"mcp_servers.{MCP_NAME}.enabled_tools": list(job.tools),
                 # without it every MCP call asks for approval, which `never` denies
-                f"mcp_servers.{MCP_NAME}.default_tools_approval_mode": "auto",
+                f"mcp_servers.{MCP_NAME}.default_tools_approval_mode": "approve",
             }
             if job.mcp.url is not None:  # the run's shared HTTP server, job named by a header
                 conf[f"mcp_servers.{MCP_NAME}.url"] = job.mcp.url

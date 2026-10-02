@@ -51,7 +51,8 @@ class AcpError(Exception):
 class Process:
     """One `copilot --acp` process: JSON-RPC over its stdio, requests answered by id, session
     notifications routed to the sink registered for their session, the agent's permission
-    requests granted."""
+    requests refused: `--allow-tool unit` approves the unit server's tools up front, so a request
+    is for anything else."""
 
     def __init__(self, cmd: list[str], cwd: Path, env: dict[str, str], err: Path):
         self.proc = subprocess.Popen(
@@ -151,8 +152,7 @@ class Process:
     def _answer(self, m: dict) -> None:
         if m["method"] == "session/request_permission":
             opts = (m.get("params") or {}).get("options") or []
-            pick = next((o for o in opts if str(o.get("kind", "")).startswith("allow")), None)
-            pick = pick or (opts[0] if opts else None)
+            pick = next((o for o in opts if str(o.get("kind", "")).startswith("reject")), None)
             if pick is None:
                 result: dict = {"outcome": {"outcome": "cancelled"}}
             else:
@@ -373,10 +373,9 @@ class Pool:
         return code, "killed" if self.killed() else err
 
     def recycle(self) -> None:
-        """Drop the run's Copilot process at the end of an iteration. The CLI keeps every session
-        it has served in memory, so one process that serves a whole run grows by gigabytes per
-        iteration; one process per iteration stays small. The spare sessions go with it; the next
-        iteration's first job starts a fresh process and `take` refills the spares."""
+        """Drop the run's Copilot process at the end of an iteration, so a long run's process
+        stays small. The spare sessions go with it; the next iteration's first job starts a
+        fresh process and `take` refills the spares."""
         with self._cv:
             if self._closed or self.killed():
                 return

@@ -41,7 +41,8 @@ class CopilotRunner(Runner):
         if model:
             cmd += ["--model", model]
         cmd += ["--reasoning-effort", effort_level(effort)]
-        cmd += ["--output-format", "json", "--allow-all-tools", "--no-ask-user"]
+        # only the unit server's tools run unasked; anything else is denied, nobody to ask
+        cmd += ["--output-format", "json", "--allow-tool", MCP_NAME, "--no-ask-user"]
         # the head-agent server from the user's .mcp.json: sub-agents never need it
         cmd += ["--disable-builtin-mcps", "--disable-mcp-server", "dira"]
         cmd += ["--no-custom-instructions", "--no-auto-update"]
@@ -58,7 +59,7 @@ class CopilotRunner(Runner):
         self, log_dir: Path, model: str | None, effort: str, tools: tuple[str, ...] = ()
     ) -> list[str]:
         """The run's one process; model and effort are set again per session."""
-        cmd = ["copilot", "--acp", "--allow-all-tools"]
+        cmd = ["copilot", "--acp", "--allow-tool", MCP_NAME]
         if model:
             cmd += ["--model", model]
         cmd += ["--reasoning-effort", effort_level(effort)]
@@ -194,7 +195,7 @@ def read_usage(run_dir: Path, events: list[dict]) -> tuple[dict, int]:
             tokens["reasoning"] += int(data.get("reasoningTokens", 0) or 0)
     tokens["output"] += tokens["reasoning"]  # Copilot reports reasoning apart from output
     requests = int(u.get("totalPremiumRequestCost", 0) or 0)
-    # AI-credit billing sometimes reports zero premium requests while charging credits.
+    # a job billed in AI credits instead of premium requests counts as one request
     if requests == 0 and int(u.get("totalNanoAiu", 0) or 0) > 0:
         requests = 1
     return tokens, requests

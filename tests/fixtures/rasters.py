@@ -107,7 +107,7 @@ S2_QC = {
 
 def s2_stack(path: Path, quantized: bool = False, descriptions: bool = True) -> Path:
     """Three Sentinel-2 biweeks x four bands with a `qc` tag; the last biweek is half cloud.
-    uint16 reflectance x 10000, or the mapper's uint8 quantization (q - 1) / 254."""
+    uint16 reflectance x 10000, or a uint8 quantization (q - 1) / 254."""
     import json
 
     rng = np.random.default_rng(5)

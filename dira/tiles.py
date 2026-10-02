@@ -10,9 +10,9 @@ pixels have arrived; `FeatureStore` encodes and caches features cell by cell, ke
 versions of the tiles they read (planned ones too), so a replaced or newly arrived tile
 re-encodes only the cells it touches.
 
-sentinel-cli (`sow`) writes such tiles: one GeoTIFF per cell of its grid and key at
-`cells/<id>/<key>.tif`, all in one CRS on one 10 m lattice, neighbours overlapping by a pixel or
-two, planes named "{window}_{band}"."""
+A typical layout is one GeoTIFF per grid cell and sensor at `cells/<id>/<key>.tif`, all in one
+CRS on one pixel lattice, neighbours overlapping by a pixel or two, with a `grid.geojson` plan
+of every cell."""
 
 from __future__ import annotations
 
@@ -79,8 +79,8 @@ def file_version(path: Path) -> str:
 
 
 def planned_bounds(grid: Path, crs) -> dict[str, tuple[float, float, float, float]]:
-    """sow's `.sow/grid.geojson` (WGS84 cells) as bounds in `crs`, each the envelope of its
-    cell's box, which is what sow rasterizes."""
+    """A grid plan (GeoJSON of WGS84 cell polygons with an `id` property) as bounds in `crs`,
+    each the envelope of its cell's box."""
     from rasterio.warp import transform_bounds
 
     out = {}
@@ -93,7 +93,7 @@ def planned_bounds(grid: Path, crs) -> dict[str, tuple[float, float, float, floa
 
 
 def full_cells(grid: Path) -> set[str]:
-    """The ids of sow's cells the area of interest does not clip: those as large as the
+    """The ids of the plan's cells the area of interest does not clip: those as large as the
     largest cell (all of them when every cell is clipped)."""
 
     def ring(r) -> float:
@@ -135,15 +135,15 @@ def tiled(path: Path | str) -> bool:
 
 
 class FolderTiles:
-    """Tiles as GeoTIFFs at a path pattern with `{id}` (sow's `cells/{id}/s2.tif`), or in a
-    folder (`<folder>/{id}.tif`); planned ones from sow's `.sow/grid.geojson` when given or found
-    beside the folder holding the tiles or one level above it."""
+    """Tiles as GeoTIFFs at a path pattern with `{id}` (`cells/{id}/s2.tif`), or in a folder
+    (`<folder>/{id}.tif`); planned ones from a `grid.geojson` plan when given or found beside the
+    folder holding the tiles or one level above it."""
 
     def __init__(self, root: Path | str, plan: Path | str | None = None):
         root = str(root)
         self.pattern = root if ID in root else str(Path(root) / f"{ID}.tif")
         self.head, self.tail = self.pattern.split(ID, 1)
-        found = [d / ".sow" / "grid.geojson" for d in Path(self.head).parents[:2]]
+        found = [d / "grid.geojson" for d in Path(self.head).parents[:2]]
         self.plan = Path(plan) if plan else next((f for f in found if f.exists()), None)
         self._headers: dict[str, tuple] = {}
         self._planned: dict | None = None
@@ -182,7 +182,7 @@ class FolderTiles:
 
 
 def single_window(src) -> list[str] | None:
-    """Band names of a one-window sow tile ("2024_m06_B02" -> "B02"), whose descriptions
+    """Band names of a tile with one `window` tag ("2024_m06_B02" -> "B02"), whose descriptions
     carry a time prefix the stack layout cannot split; None for anything else."""
     descs = [str(d or "") for d in src.descriptions]
     windows = {src.tags(i).get("window", "") for i in range(1, src.count + 1)}

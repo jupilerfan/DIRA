@@ -83,6 +83,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         assert after(argv, "--model") == "gpt-6-astra"
         assert after(argv, "--reasoning-effort") == "high" and "--effort" not in argv
         assert after(argv, "--disable-mcp-server") == "dira"
+        assert after(argv, "--allow-tool") == "unit" and "--allow-all-tools" not in argv
         for flag in ("--no-auto-update", "--no-custom-instructions", "--disable-builtin-mcps"):
             assert flag in argv
         i = argv.index("--available-tools")
@@ -115,12 +116,13 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         assert argv[0] == "exec" and "--json" in argv and "-m" not in argv
         assert after(argv, "--output-schema") == str(job.run_dir / "schema.json")
         assert after(argv, "-o") == str(job.run_dir / "last.json")
-        assert "--dangerously-bypass-approvals-and-sandbox" in argv and "-s" not in argv
+        assert after(argv, "--sandbox") == "read-only" and not any("dangerously" in a for a in argv)
         for flag in ("--ignore-user-config", "--ephemeral", "--skip-git-repo-check"):
             assert flag in argv
         confs = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
         assert "features.shell_tool=false" in confs
-        assert 'mcp_servers.unit.default_tools_approval_mode="auto"' in confs
+        assert 'approval_policy="never"' in confs
+        assert 'mcp_servers.unit.default_tools_approval_mode="approve"' in confs
         assert "mcp_servers.unit.required=true" in confs
         assert f'mcp_servers.unit.command="{sys.executable}"' in confs
         assert argv[1].startswith("Correctly label one location")  # prompt first, before -i

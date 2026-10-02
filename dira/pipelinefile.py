@@ -69,9 +69,9 @@ from dira import (
     Pipeline,
     PixelStatsEncoder,
     RandomForestTrainer,
+    TiledDataset,
     UncertaintySampler,
-    {dataset_cls},
-)
+){source}
 
 
 def build(cfg) -> Pipeline:
@@ -98,6 +98,12 @@ def build(cfg) -> Pipeline:
         samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
     )
 '''
+TILED_SOURCE = '''
+from dira import {base}
+
+
+class {base}Tiles(TiledDataset, {base}):
+    """{base} bands, read tile by tile."""'''
 ENCODERS = {
     "pixels": ("PixelStatsEncoder", "PixelStatsEncoder(data, cache_dir=cfg.cache_dir)"),
 }  # `render` raises KeyError for another `[project] encoder`
@@ -121,13 +127,11 @@ def render(cfg: Config) -> str:
         if str(cfg.project.get("encoder", "pixels")) != "pixels":
             raise ValueError("a folder of tiles takes the pixels encoder (per-tile encoding)")
         name = cfg.project.get("dataset")
-        from dira.datasets.sow import TILED
-
-        key = name if name in TILED else f"sow_{name}"
-        if name and key not in TILED:
-            raise ValueError(f"tiled dataset must be one of {list(TILED)}, not {name!r}")
-        cls = TILED[key].__name__ if name else "TiledDataset"
-        return TEMPLATE_TILED.format(dataset_cls=cls)
+        if not name:
+            return TEMPLATE_TILED.format(dataset_cls="TiledDataset", source="")
+        base = dataset_class(name)
+        source = TILED_SOURCE.format(base=base)
+        return TEMPLATE_TILED.format(dataset_cls=f"{base}Tiles", source=source)
     cls, expr = ENCODERS[str(cfg.project.get("encoder", "pixels"))]
     data = dataset_class(cfg.project.get("dataset"))
     return TEMPLATE.format(dataset_cls=data, encoder_cls=cls, encoder=expr)

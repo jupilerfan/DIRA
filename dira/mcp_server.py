@@ -220,8 +220,8 @@ run on threads, and GDAL handles are not thread-safe.
 ### Tiled datasets
 
 For areas too large for one GeoTIFF, `dira.TiledDataset` reads tiles on one pixel lattice
-(sentinel-cli's `cells/{id}/<key>.tif`; `dira.SowSentinel2Tiles`, `SowSentinel1Tiles` and
-`SowDEMTiles` decode its scaling) through a tile source: `dira.FolderTiles(folder or pattern
+(`cells/{id}/<key>.tif`; subclass it with a source, `class S2Tiles(TiledDataset, Sentinel2)`,
+to decode that source's bands) through a tile source: `dira.FolderTiles(folder or pattern
 with {id})`, or any
 object with `tiles()` and `fetch(tile_id) -> local path`. One global unit grid covers every
 planned tile; `grid=` (the `grid_spec()` saved in `[project] grid`) pins it, so unit ids never
@@ -244,7 +244,7 @@ On a tiled dataset the encoder implements, besides or instead of `encode_all`:
   version of what the box and a one-unit margin read (tile ids and their versions).
 
 Features are cached per cell under `cache/cells/`, keyed by `version`. The same encoder object
-runs on a remote node for large-scale inference: it must not rely on files outside the map's
+runs on a cluster node for large-scale inference: it must not rely on files outside the map's
 folder, and must pickle (keep open handles out of its state). `dira.PixelStatsEncoder` and
 `dira.StackEncoder([...])` (features of several encoders side by side) do both.
 
@@ -319,7 +319,7 @@ One paragraph about the region's landscape, season, and land use when the imager
 One line per class: how it looks in these bands at this resolution, and similar-looking classes.
 ```
 """
-JOB_USD = {"gpt-6-astra": (0.17, 0.40)}  # (labeler job, judge job) from the 2026-09 runs
+JOB_USD = {"gpt-6-astra": (0.17, 0.40)}  # (labeler job, judge job): typical cost, varies by image
 
 server = MCPServer("dira", instructions=INSTRUCTIONS)
 
@@ -356,7 +356,7 @@ def inspect(image: str) -> dict:
     if not path.exists() and not is_tiled:
         raise ToolError(f"{path} does not exist")
     try:
-        if is_tiled:  # tiles: a folder, or sow's cells/{id}/<key>.tif
+        if is_tiled:  # tiles: a folder, or a pattern like cells/{id}/<key>.tif
             facts = tiles.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
         else:
             facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))

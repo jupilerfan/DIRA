@@ -158,3 +158,18 @@ def test_transports_produce_the_same_artifacts(tmp_path, world, monkeypatch):
                 np.testing.assert_array_equal(src.read(), dst.read())
         else:
             assert json.loads(a.read_text()) == json.loads(b.read_text())
+
+
+def test_permission_requests_are_refused(monkeypatch):
+    """The unit server's tools are allowed up front; any other tool the agent asks for is not."""
+    proc, sent = acp.Process.__new__(acp.Process), []
+    monkeypatch.setattr(proc, "_send", sent.append)
+    opts = [{"optionId": k, "kind": k} for k in ("allow_once", "allow_always", "reject_once")]
+    proc._answer({"id": 7, "method": "session/request_permission", "params": {"options": opts}})
+    assert sent == [
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "result": {"outcome": {"outcome": "selected", "optionId": "reject_once"}},
+        }
+    ]

@@ -19,8 +19,6 @@ from tests.fixtures import rasters
 from tests.fixtures.rasters import S2_KEYS as KEYS
 from tests.fixtures.rasters import s2_stack as s2
 
-BUNGOMA = Path(__file__).resolve().parents[1] / "experiments" / "data" / "bungoma" / "_raw" / "cogs"
-
 
 def landsat(path: Path, names, n_times=1) -> Path:
     rng = np.random.default_rng(6)
@@ -148,17 +146,17 @@ def test_setup_renders_the_source_class(tmp_path, monkeypatch):
     assert "nope" not in (home / "config.toml").read_text()  # a failed setup saves nothing
 
 
-@pytest.mark.skipif(not (BUNGOMA / "s2").exists(), reason="the Bungoma stacks are not staged")
-def test_bungoma_stacks_are_recognised(tmp_path):
-    from dira.datasets.sentinel import S2
+def test_setup_renders_a_tiled_source_class(tmp_path):
+    from dira.tiles import TiledDataset
+    from tests.fixtures.tiles import cut_world
 
-    s2_cog = BUNGOMA / "s2" / "r000_c003.tif"
-    s1_cog = BUNGOMA / "s1_asc" / "r000_c003.tif"
-    assert raster.inspect(s2_cog)["suggest"]["dataset"] == "sentinel2"
-    assert raster.inspect(s1_cog)["suggest"]["dataset"] == "sentinel1"
-    ds = Sentinel2(s2_cog, cache_dir=tmp_path / "cache")  # layout only: the planes are uint8
-    assert ds.times is not None and len(ds.times) == 25
-    assert set(ds.bands) <= set(S2) and len(ds.bands) == 9
-    assert "scenes" in (ds.quality(0) or {})
-    s1 = Sentinel1(s1_cog, cache_dir=tmp_path / "cache")
-    assert list(s1.bands) == ["vv", "vh"] and s1.times is not None and len(s1.times) == 25
+    pattern = cut_world(s2(tmp_path / "s2.tif"), tmp_path / "tiles")
+    home = tmp_path / "dira"
+    config.save(home, project={"image": pattern, "classes": ["a", "b"], "dataset": "sentinel2"})
+    cfg = config.load(home)
+    cfg.pipeline_path.write_text(pipelinefile.render(cfg))
+    ds = load_pipeline(cfg).dataset
+    assert isinstance(ds, TiledDataset) and isinstance(ds, Sentinel2) and ds.times == KEYS
+    one = Sentinel2(tmp_path / "s2.tif", cache_dir=tmp_path / "cache")
+    raw = np.arange(1, 13, dtype=np.float32).reshape(12, 1, 1) * 500
+    np.testing.assert_allclose(ds.planes(raw), one.planes(raw))  # Sentinel-2 reflectance

@@ -1,9 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The demo world cut into sow-like tiles: n x n GeoTIFFs on the world's pixel lattice at
-`cells/<id>/img.tif`, neighbours overlapping by a pixel as sow's envelopes do, and a
-`.sow/grid.geojson` plan."""
+"""The demo world cut into tiles: n x n GeoTIFFs on the world's pixel lattice at
+`cells/<id>/img.tif`, neighbours overlapping by a pixel, and a `grid.geojson` plan."""
 
 from __future__ import annotations
 
@@ -17,7 +16,7 @@ from rasterio.windows import bounds as window_bounds
 
 
 def cut_world(world: Path, root: Path, n: int = 2, overlap: int = 1) -> str:
-    """Tiles at `root/cells/<id>/img.tif`, the plan under `root/.sow/`; returns the pattern."""
+    """Tiles at `root/cells/<id>/img.tif`, the plan at `root/grid.geojson`; returns the pattern."""
     pattern = str(Path(root) / "cells" / "{id}" / "img.tif")
     feats = []
     with rasterio.open(world) as src:
@@ -30,7 +29,7 @@ def cut_world(world: Path, root: Path, n: int = 2, overlap: int = 1) -> str:
                     min((c + 1) * step + overlap, src.width),
                 )
                 win = Window.from_slices((r0, r1), (c0, c1))
-                tid = f"r{n - 1 - r:03d}_c{c:03d}"  # sow counts rows from the south
+                tid = f"r{n - 1 - r:03d}_c{c:03d}"  # rows count from the south
                 profile = src.profile | {
                     "width": c1 - c0,
                     "height": r1 - r0,
@@ -57,7 +56,6 @@ def cut_world(world: Path, root: Path, n: int = 2, overlap: int = 1) -> str:
                         "properties": {"id": tid, "row": n - 1 - r, "col": c},
                     }
                 )
-    plan = Path(root) / ".sow" / "grid.geojson"
-    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan = Path(root) / "grid.geojson"
     plan.write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
     return pattern

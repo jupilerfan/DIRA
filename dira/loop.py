@@ -23,9 +23,8 @@ train = timed(_train.train, "train")
 sample = timed(_sample.sample, "sample")
 seed = _label.seed  # label runs it itself on a project without tasks; here for tests and tools
 STAGES = (("label", label), ("train", train), ("sample", sample))
-# The Copilot process keeps every session it served in memory (gigabytes per iteration), while
-# every new process asks GitHub's API for its MCP policy (an hourly quota shared by the account).
-# Replacing the process every few iterations bounds the memory without burning the quota.
+# One Copilot process serves many sessions, and each new process makes startup calls of its own.
+# Replacing the process every few iterations bounds its memory and keeps startups few.
 RECYCLE_EVERY = 3
 
 

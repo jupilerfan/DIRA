@@ -26,7 +26,7 @@ from tests.fixtures.tiles import cut_world
 
 @pytest.fixture
 def tiles(tmp_path, world) -> str:
-    return cut_world(world, tmp_path / "sow")
+    return cut_world(world, tmp_path / "tiles")
 
 
 def pair(world, tiles):
@@ -164,7 +164,7 @@ def test_tiled_all_matches_dense_map_and_predict_tiles(world, tiles, tmp_path):
 
 def test_cells_straddling_tiles_are_available(world, tmp_path):
     dense = RasterDataset(world, 10.0)
-    ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "sow", n=3)), 10.0)
+    ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "tiles", n=3)), 10.0)
     have = [c for c in range(dense.n_cells) if len(dense.units_in(c))]
     assert ds.available_cells().tolist() == have  # tile edges cut through cells here
     tiles = ds.arrived_tiles()
@@ -176,7 +176,7 @@ def test_cells_straddling_tiles_are_available(world, tmp_path):
 
 def test_a_tile_maps_whole_cells_on_its_edges_included(world, tmp_path):
     dense = RasterDataset(world, 10.0)
-    ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "sow", n=3)), 10.0)
+    ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "tiles", n=3)), 10.0)
     tid = "r000_c000"  # a third of the world across, in a grid of quarters
     bounds = next(t.bounds for t in ds.tile_source.tiles() if t.id == tid)
     r0, c0, r1, c1 = unit_boxes(np.array([bounds]), ds.grid_spec())[0]
@@ -191,7 +191,7 @@ def test_a_tile_maps_whole_cells_on_its_edges_included(world, tmp_path):
 
 
 def test_cells_along_a_missing_tile_map_their_arrived_part(world, tmp_path):
-    tiles = cut_world(world, tmp_path / "sow", n=3)
+    tiles = cut_world(world, tmp_path / "tiles", n=3)
     full = TiledDataset(FolderTiles(tiles), 10.0)
     cells = np.unique(full.cell_of(full.units_of_tiles(["r001_c001"])))
     whole = {int(c): full.cell_valid(c) for c in cells}
@@ -260,7 +260,7 @@ def test_max_tiles_domain_keeps_labeled_then_last_tiles(world, tiles, tmp_path):
 
 
 def test_the_seed_maps_whole_cells_then_every_arrived_tile(tiles, tmp_path):
-    grid = Path(tiles.split("{id}")[0]).parent / ".sow" / "grid.geojson"
+    grid = Path(tiles.split("{id}")[0]).parent / "grid.geojson"
     g = json.loads(grid.read_text())
     ring = g["features"][0]["geometry"]["coordinates"][0]
     mid = (ring[0][0] + ring[1][0]) / 2

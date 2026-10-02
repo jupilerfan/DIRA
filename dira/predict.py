@@ -5,7 +5,7 @@
 that any machine loads without the run, and `predict_tiles`, which maps every unit of whole
 tiles, strip by strip, into one class and confidence COG per tile on the run's unit grid.
 
-    python -m dira.predict BUNDLE --tiles sow_sentinel2='cells/{id}/s2.tif' --out predictions \\
+    python -m dira.predict BUNDLE --tiles sentinel2='cells/{id}/s2.tif' --out predictions \\
         [--shard 0/4]
 """
 
@@ -83,7 +83,8 @@ def save_bundle(project, t: int | None = None, out: Path | None = None) -> Path:
 
 
 def load_bundle(path: Path, sources: dict | None = None) -> Bundle:
-    """A saved bundle, each of its datasets reading from `sources[name]`."""
+    """A saved bundle, each of its datasets reading from `sources[name]`. Loading runs the
+    bundle's pipeline.py and unpickles its encoder and model: load only bundles you trust."""
     path = Path(path)
     meta = json.loads((path / "bundle.json").read_text())
     have = versions()
@@ -213,7 +214,11 @@ def shard(items: list[str], spec: str | None) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     from dira.tiles import FolderTiles
 
-    ap = argparse.ArgumentParser(prog="python -m dira.predict")
+    ap = argparse.ArgumentParser(
+        prog="python -m dira.predict",
+        description="Map whole tiles with a saved bundle. A bundle holds code that runs on load: "
+        "use only bundles you trust.",
+    )
     ap.add_argument("bundle", type=Path)
     ap.add_argument("--tiles", action="append", required=True, help="DATASET=DIR or {id} pattern")
     ap.add_argument("--out", type=Path, required=True)

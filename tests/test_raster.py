@@ -62,7 +62,7 @@ def test_lattice_geometry():
     assert raster.cell_units_from(None, 2.5) is None and raster.cell_units_from(100, 2.5) == 40
     grid = raster.grid_for(256, 256, 1, 40)  # a 100 m cell of 2.5 m pixels
     assert (grid.side, grid.cells_side, grid.cell_units, grid.n_cells) == (280, 7, 40, 49)
-    grid = raster.grid_for(4480, 4480, 14)  # the Easton NAIP stack
+    grid = raster.grid_for(4480, 4480, 14)  # a 4480 px NAIP scene in 14 px units
     assert (grid.side, grid.cells_side, grid.cell_units, grid.n_cells) == (320, 10, 32, 100)
     assert grid.h_units == grid.w_units == 320 and grid.n_units == 102_400
     grid = raster.grid_for(300, 200, 4)

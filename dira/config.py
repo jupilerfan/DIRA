@@ -53,7 +53,7 @@ ABLATION: dict[str, Any] = {
 ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
 BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed
 BRIEF = "BRIEF.md"
-MAX_WORKERS = 24
+MAX_WORKERS = 48
 EPOCH_ITERS = 3  # the judge reviews the map every this many iterations, at most max_iters
 
 

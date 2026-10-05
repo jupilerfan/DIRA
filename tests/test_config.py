@@ -63,12 +63,12 @@ def test_constants_for(tmp_path, monkeypatch):
     assert k["iters_per_epoch"] == 3  # min(max_iters, 3)
     config.save(
         home,
-        project={"budget_usd": 8.0, "labelers": 30, "max_iters": 2},
+        project={"budget_usd": 8.0, "labelers": 60, "max_iters": 2},
         runner={"judge_model": "gpt-x"},
         advanced={"effort": "medium"},
     )
     k = config.constants_for(config.load(home))
-    assert k["usd_max"] == 8.0 and k["workers"] == 24 and k["new_cells_per_iter"] == 3
+    assert k["usd_max"] == 8.0 and k["workers"] == config.MAX_WORKERS and k["new_cells_per_iter"] == 6
     assert k["judge_model"] == "gpt-x" and k["effort"] == "medium" and k["iters_per_epoch"] == 2
     config.save(home, project={"iters_per_epoch": 0})
     assert config.constants_for(config.load(home))["iters_per_epoch"] == 0

@@ -38,7 +38,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 # `timeseries` prune the `read` tool's options; `notes` and `history` prune the shared memory;
 # `mistakes` false posts no mistake reviews;
 # `holdout_cells` are never sampled but still mapped; `patch_units` is the fixed image's
-# half-width in units.
+# half-width in units; `web` false keeps every agent (labelers and judge) off the web.
 ABLATION: dict[str, Any] = {
     "tools": True,
     "zoom": True,
@@ -49,6 +49,7 @@ ABLATION: dict[str, Any] = {
     "mistakes": True,
     "holdout_cells": [],
     "patch_units": 8,
+    "web": True,
 }
 ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
 BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed

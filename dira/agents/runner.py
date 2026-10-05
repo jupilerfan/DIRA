@@ -78,6 +78,7 @@ class Job:
     mcp: McpSpec | None = None
     tools: tuple[str, ...] = ()
     image: Path | None = None  # the judge's one sheet
+    web: bool = False  # the CLI's own web search and page fetch
 
 
 @dataclass

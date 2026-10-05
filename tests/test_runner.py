@@ -120,7 +120,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         for flag in ("--ignore-user-config", "--ephemeral", "--skip-git-repo-check"):
             assert flag in argv
         confs = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
-        assert "features.shell_tool=false" in confs
+        assert "features.shell_tool=false" in confs and 'web_search="disabled"' in confs
         assert 'approval_policy="never"' in confs
         assert 'mcp_servers.unit.default_tools_approval_mode="approve"' in confs
         assert "mcp_servers.unit.required=true" in confs
@@ -159,6 +159,30 @@ def test_judge_gets_its_one_image(cli, tmp_path, monkeypatch):
     else:
         assert after(argv, "-i") == image and not any(a.startswith("mcp_servers") for a in argv)
         assert 'model_reasoning_effort="xhigh"' in argv
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_web_jobs_get_the_clis_web_tools(cli, tmp_path, monkeypatch):
+    install(tmp_path, monkeypatch.setenv, cli)
+    lab, jud = labeler(tmp_path), judge(tmp_path)
+    lab.web = jud.web = True
+    assert run_job(lab, runners.get(cli)).ok and run_job(jud, runners.get(cli)).ok
+    for job in (lab, jud):
+        argv = argv_of(job)
+        if cli == "copilot":
+            i = argv.index("--available-tools")
+            assert {"web_search", "web_fetch"} <= set(argv[i + 1 :])
+            assert "--allow-all-urls" in argv and "--disable-builtin-mcps" not in argv
+            assert "--allow-all-tools" not in argv
+        elif cli == "claude":
+            want = "WebSearch,WebFetch" if job is lab else "Read,WebSearch,WebFetch"
+            assert after(argv, "--tools") == want
+            assert after(argv, "--allowedTools").startswith("WebSearch,WebFetch")
+        else:
+            assert 'web_search="live"' in argv and "features.shell_tool=false" in argv
+    if cli == "claude":
+        assert after(argv_of(lab), "--allowedTools") == "WebSearch,WebFetch,mcp__unit__*"
+        assert "only evidence" not in (jud.run_dir / "prompt.md").read_text()
 
 
 def test_claude_bare_only_with_api_key(tmp_path, monkeypatch):

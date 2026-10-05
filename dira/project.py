@@ -36,12 +36,14 @@ LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS)
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
+# ablation switches that runs created before them lack, at the value those runs had
+LEGACY_ABLATION = {"web": False}
 # constants that runs created before them lack
 LEGACY = {
     "iters_per_epoch": 1,
     "transport": "acp",
     "early_stop": True,
-    "ablation": dict(config.ABLATION),
+    "ablation": config.ABLATION | LEGACY_ABLATION,
     "max_tiles": 0,
 }
 _PIPELINES: dict[tuple, Pipeline] = {}
@@ -179,7 +181,12 @@ class Project:
     @property
     def ablation(self) -> dict:
         """The run's `[ablation]` switches, frozen at creation (`dira.config.ABLATION`)."""
-        return dict(self.k["ablation"])
+        return LEGACY_ABLATION | self.k["ablation"]
+
+    @property
+    def web(self) -> bool:
+        """Whether this run's agents may search and fetch the web."""
+        return bool(self.ablation["web"])
 
     @property
     def judged(self) -> bool:
@@ -508,7 +515,7 @@ class Project:
         fixed-image labeler (role `patch`), get their one image and no tools."""
         tools = self.labeler_tools() if role == "labeler" else ()
         mcp = self.unit_job_mcp(run_dir) if tools else None
-        return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
+        return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image, web=self.web)
 
     def rng(self, salt: int = 0, t: int | None = None) -> np.random.Generator:
         it = self.iteration if t is None else int(t)

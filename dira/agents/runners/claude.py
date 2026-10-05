@@ -2,7 +2,8 @@
 # Licensed under the MIT License.
 
 """Claude Code: `claude -p` with a stream-json transcript, native structured output through
-`--json-schema`, MCP tools named `mcp__<server>__<tool>`; the judge reads its sheet with `Read`."""
+`--json-schema`, MCP tools named `mcp__<server>__<tool>`; the judge reads its sheet with `Read`;
+`WebSearch` and `WebFetch` when the job may use the web."""
 
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ from dira.agents.runner import (
 )
 from dira.agents.runners.base import Runner, effort_level, write_mcp_json
 
+WEB_TOOLS = ("WebSearch", "WebFetch")
+
 
 class ClaudeRunner(Runner):
     name = "claude"
@@ -35,7 +38,8 @@ class ClaudeRunner(Runner):
         body = compose_prompt(job.prompt, job.schema)
         if job.image is None:
             return body
-        return f"Read {job.image} first; it is the only evidence.\n\n{body}"
+        tail = "" if job.web else "; it is the only evidence"
+        return f"Read {job.image} first{tail}.\n\n{body}"
 
     def prepare(self, job: Job) -> None:
         write_mcp_json(job, "stdio")
@@ -53,13 +57,17 @@ class ClaudeRunner(Runner):
         if os.environ.get("ANTHROPIC_API_KEY"):  # --bare reads only the API key, never OAuth
             cmd += ["--bare"]
         cmd += ["--strict-mcp-config"]
+        web = list(WEB_TOOLS) if job.web else []
+        tools, allowed = web, web
         if job.mcp is not None:
             cmd += ["--mcp-config", str(run / "mcp.json")]
-            cmd += ["--tools", "", "--allowedTools", f"mcp__{MCP_NAME}__*"]
+            allowed = [*web, f"mcp__{MCP_NAME}__*"]
         elif job.image is not None:
-            cmd += ["--tools", "Read", "--add-dir", str(Path(job.image).parent)]
-        else:
-            cmd += ["--tools", ""]
+            tools = ["Read", *web]
+            cmd += ["--add-dir", str(Path(job.image).parent)]
+        cmd += ["--tools", ",".join(tools)]
+        if allowed:
+            cmd += ["--allowedTools", ",".join(allowed)]
         return cmd
 
     def env(self, job: Job) -> dict[str, str]:

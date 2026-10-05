@@ -68,7 +68,8 @@ def test_constants_for(tmp_path, monkeypatch):
         advanced={"effort": "medium"},
     )
     k = config.constants_for(config.load(home))
-    assert k["usd_max"] == 8.0 and k["workers"] == config.MAX_WORKERS and k["new_cells_per_iter"] == 6
+    assert k["usd_max"] == 8.0 and k["workers"] == config.MAX_WORKERS
+    assert k["new_cells_per_iter"] == 6
     assert k["judge_model"] == "gpt-x" and k["effort"] == "medium" and k["iters_per_epoch"] == 2
     config.save(home, project={"iters_per_epoch": 0})
     assert config.constants_for(config.load(home))["iters_per_epoch"] == 0

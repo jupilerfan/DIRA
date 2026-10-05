@@ -157,7 +157,7 @@ def patch_job(project: Project, mem: Memory, rec: Record, job: str, run_dir: Pat
     brief = mem.brief()
     text = brief.text if brief else "No brief: work from the imagery."
     site = pipeline.site(int(rec.unit)) | {"unit": int(rec.unit)}
-    prompt = prompts.labeler_patch(pipeline, text, caption, site)
+    prompt = prompts.labeler_patch(pipeline, text, caption, site, web=project.web)
     return project.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA, "patch", image=image)
 
 
@@ -186,6 +186,7 @@ def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result
         "judge": project.judged,
         "notes": bool(a["notes"]),
         "history": bool(a["history"]),
+        "web": project.web,
     }
     jobs = []
     for i, rec in enumerate(due, start):

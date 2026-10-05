@@ -6,6 +6,12 @@ All notable changes to DIRA are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Labelers and the judge can search and fetch the web through their CLI (Claude Code, Codex,
+  Copilot CLI), on by default; `[ablation] web = false` turns it off. Runs created before this
+  stay off the web.
+
 ## [0.1.0] - Unreleased
 
 First public release.

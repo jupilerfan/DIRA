@@ -200,24 +200,30 @@ shipped; a run freezes the section it was created with.
 | `mistakes` | `true` | The mistake sampler posts nothing; `review_mistake` is not offered. |
 | `holdout_cells` | `[]` | Cell ids the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
+| `web` | `true` | No agent, labeler or judge, can search or fetch the web. |
 
 ## Security
 
-DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools:
-`read`, `claim_task`, `read_memory` and the others in the tables above. DIRA's unit server
-serves them, over stdio or over HTTP on `127.0.0.1` with a token for each job. No job gets a
-shell, file edits, or the web:
+DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools,
+`read`, `claim_task`, `read_memory` and the others in the tables above, plus the CLI's web
+search and page fetch. DIRA's unit server serves its tools, over stdio or over HTTP on
+`127.0.0.1` with a token for each job. No job gets a shell or file edits:
 
 | CLI | How |
 | --- | --- |
-| Claude Code | Built-in tools off (`--tools ""`); only the unit server's tools allowed. A job without tools (`tools = false`) may `Read` only its image's folder. |
-| Codex | `--sandbox read-only`, shell and web search off, approvals never asked; only the unit server's tools approved. |
-| Copilot CLI | Only the unit server's tools available (`--available-tools`) and allowed (`--allow-tool unit`); DIRA refuses any other permission request. |
+| Claude Code | Built-in tools off but `WebSearch` and `WebFetch` (`--tools`); only those and the unit server's tools allowed. A job without tools (`tools = false`) may `Read` only its image's folder. |
+| Codex | `--sandbox read-only`, shell off, live web search on, approvals never asked; only the unit server's tools approved. |
+| Copilot CLI | Only the unit server's tools, `web_search` and `web_fetch` available (`--available-tools`) and allowed (`--allow-tool unit`, the built-in GitHub server that serves `web_search`, `web_fetch`, `--allow-all-urls`); DIRA refuses any other permission request. |
+
+Set `[ablation] web = false` to keep every job off the web; the CLIs then get only the unit
+server's tools.
 
 The labelers still read text you and other agents write: `BRIEF.md`, `JUDGE.md`, notes and
 task lines. A job can only read imagery and DIRA's memory and write labels, notes and tasks,
 so text that misleads an agent can at worst cost labels, not files or secrets. Review briefs and notes from sources you do not
-trust.
+trust. With the web on, agents also read pages they find, and a fetch can carry a site's
+coordinates or the brief's text to the page's server; turn `web` off for imagery or briefs
+that must stay private.
 
 DIRA runs `dira/pipeline.py` as Python, and run folders and model bundles hold pickled models
 that run code when loaded. Open only projects, runs and bundles you trust.

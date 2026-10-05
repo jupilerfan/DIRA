@@ -233,7 +233,8 @@ class Pool:
     def _spawn(self) -> Process:
         cwd = _runner.scratch_cwd(self.root)
         cwd.mkdir(parents=True, exist_ok=True)
-        cmd = self.runner.acp_command(self.root, self.model, self.effort, self.tools)
+        web = self.project.web
+        cmd = self.runner.acp_command(self.root, self.model, self.effort, self.tools, web)
         env = {**os.environ, **self.runner.env(Job("", self.root, {}))}
         return Process(cmd, cwd, env, self.root / "acp.err")
 

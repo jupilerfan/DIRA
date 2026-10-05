@@ -55,15 +55,17 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         assert [r["tool"] for r in tools[:2]] == ["claim_task", "read"]  # no read_memory first
     argv = json.loads((p.root / "acp" / "argv.json").read_text())  # the run's one Copilot process
     avail = argv[argv.index("--available-tools") + 1 :]
-    assert MEMORY <= set(avail) and "web_search" not in avail
-    assert "--disable-builtin-mcps" in argv and "--allow-all-urls" not in argv
+    assert MEMORY <= set(avail) and {"web_search", "web_fetch"} <= set(avail)  # web by default
+    assert "--disable-builtin-mcps" not in argv and "--allow-all-urls" in argv
     sent = [json.loads(f.read_text()) for f in (p.root / "acp").glob("prompt-*.json")]
     labelers = [x for x in sent if "label one location" in x["prompt"]]
     assert len(labelers) >= 2 * k["batch_size"]
     assert all("# Open tasks" in x["prompt"] and "# Brief" in x["prompt"] for x in labelers)
+    assert all("search and fetch the web" in x["prompt"] for x in labelers)
     assert all(x["mcp"] and not x["image"] for x in labelers)  # the unit server, no attachment
     judges = [x for x in sent if "You judge a map" in x["prompt"]]
     assert len(judges) == 2 and all(x["image"] and not x["mcp"] for x in judges)  # the sheet only
+    assert all("You may search the web" in x["prompt"] for x in judges)
     assert not (it / "runs" / "judge" / "tools.jsonl").exists()  # no unit server, no tools
     m = Memory(p.root)
     st = m.state()

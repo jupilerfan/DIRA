@@ -22,6 +22,16 @@ from dira.agents.runner import (
 )
 from dira.agents.runners.base import Runner, effort_level, write_mcp_json
 
+# web search is the built-in GitHub MCP server's one tool; web_fetch is the CLI's own
+WEB_TOOLS = ("web_search", "web_fetch")
+
+
+def web_flags(web: bool) -> list[str]:
+    """Built-in MCPs stay on for `web_search`; `--available-tools` hides the rest of them."""
+    if not web:
+        return ["--disable-builtin-mcps"]
+    return ["--allow-tool", "github-mcp-server", "--allow-tool", "web_fetch", "--allow-all-urls"]
+
 
 class CopilotRunner(Runner):
     name = "copilot"
@@ -44,11 +54,10 @@ class CopilotRunner(Runner):
         # only the unit server's tools run unasked; anything else is denied, nobody to ask
         cmd += ["--output-format", "json", "--allow-tool", MCP_NAME, "--no-ask-user"]
         # the head-agent server from the user's .mcp.json: sub-agents never need it
-        cmd += ["--disable-builtin-mcps", "--disable-mcp-server", "dira"]
+        cmd += [*web_flags(job.web), "--disable-mcp-server", "dira"]
         cmd += ["--no-custom-instructions", "--no-auto-update"]
         cmd += ["--log-dir", str(run), "--usage-output-file", str(run / "usage.json")]
-        tools = [self.namespaced(t) for t in job.tools] or ["none"]
-        cmd += ["--available-tools", *tools]
+        cmd += ["--available-tools", *self.tool_list(job.tools, job.web)]
         if job.mcp is not None:
             cmd += ["--additional-mcp-config", f"@{run / 'mcp.json'}"]
         if job.image is not None:
@@ -56,17 +65,26 @@ class CopilotRunner(Runner):
         return cmd
 
     def acp_command(
-        self, log_dir: Path, model: str | None, effort: str, tools: tuple[str, ...] = ()
+        self,
+        log_dir: Path,
+        model: str | None,
+        effort: str,
+        tools: tuple[str, ...] = (),
+        web: bool = False,
     ) -> list[str]:
         """The run's one process; model and effort are set again per session."""
         cmd = ["copilot", "--acp", "--allow-tool", MCP_NAME]
         if model:
             cmd += ["--model", model]
         cmd += ["--reasoning-effort", effort_level(effort)]
-        cmd += ["--disable-builtin-mcps", "--disable-mcp-server", "dira"]
+        cmd += [*web_flags(web), "--disable-mcp-server", "dira"]
         cmd += ["--no-custom-instructions", "--no-auto-update", "--log-dir", str(log_dir)]
-        cmd += ["--available-tools", *([self.namespaced(t) for t in tools] or ["none"])]
+        cmd += ["--available-tools", *self.tool_list(tools, web)]
         return cmd
+
+    def tool_list(self, tools: tuple[str, ...], web: bool) -> list[str]:
+        out = [self.namespaced(t) for t in tools] + (list(WEB_TOOLS) if web else [])
+        return out or ["none"]
 
     def env(self, job: Job) -> dict[str, str]:
         return {"COPILOT_AUTO_UPDATE": "false", "USE_TGREP": "false"}

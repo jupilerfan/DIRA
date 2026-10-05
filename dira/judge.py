@@ -158,7 +158,7 @@ def judge(project: Project, t: int | None = None) -> dict:
     ds = project.pipeline.dataset
     extra = instructions(project.project_dir)
     units = [quadtree.units_across(ds, p) for p in panels]
-    prompt = prompts.judge(project.pipeline, panels, units, extra)
+    prompt = prompts.judge(project.pipeline, panels, units, extra, web=project.web)
     job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, "judge", sheet)
     res = project.run(job, model=project.k.get("judge_model"))
     data = res.data or {}

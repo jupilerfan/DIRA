@@ -209,16 +209,18 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
     p = make(
         tmp_path,
         world,
-        ablation={"notes": False, "mistakes": False},
+        ablation={"notes": False, "mistakes": False, "web": False},
         advanced={"iters_per_epoch": 0},
     )
     assert p.labeler_tools() == ("read", "read_memory", "claim_task")
-    assert p.unit_job("x", p.root / "j", {}, "labeler").tools == p.labeler_tools()
+    job = p.unit_job("x", p.root / "j", {}, "labeler")
+    assert job.tools == p.labeler_tools() and not job.web and not p.web
     assert set(job_tools(p, None, None)) == set(p.labeler_tools())
     assert "path" not in inspect.signature(job_tools(p, None, None)["read"]).parameters  # no judge
     text = prompts.labeler(p.pipeline, "B", mistakes=False, judge=False, notes=False, history=False)
-    full = prompts.labeler(p.pipeline, "B")
+    full = prompts.labeler(p.pipeline, "B", web=True)
     for rule in (
+        "the web",
         "review_mistake",
         "`explore` task",
         "write_memory",
@@ -228,11 +230,21 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
         assert rule not in text and rule in full, rule
     patch = prompts.labeler_patch(p.pipeline, "brief", "cap", {"unit": 5, "lat": 1.0, "lon": 2.0})
     assert "label one location" in patch and "Attached is one image: cap" in patch
-    assert "claim_task" not in patch and "1.00000, 2.00000" in patch
+    assert "claim_task" not in patch and "1.00000, 2.00000" in patch and "the web" not in patch
     cfg = config.load(p.project_dir)
     assert p.drift(cfg) == []
     config.save(p.project_dir, ablation={"notes": True})
     assert p.drift(config.load(p.project_dir)) == ["ablation"]
+
+
+def test_runs_created_before_the_web_switch_stay_off_the_web(tmp_path, world):
+    p = make(tmp_path, world)
+    assert p.web and p.unit_job("x", p.root / "j", {}, "judge").web
+    constants = p.meta["constants"]
+    del constants["ablation"]["web"]
+    assert not p.web
+    del constants["ablation"]
+    assert not p.web
 
 
 def test_price_table_covers_the_experiment_models():

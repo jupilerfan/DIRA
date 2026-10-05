@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dira import quadtree
 from dira.core import Pipeline
 
 LABEL_SCHEMA = {
@@ -83,6 +84,10 @@ LABEL_RULE = (
     "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
     "Give a reason naming what you saw.\n"
 )
+WEB_RULE = (
+    "You may search and fetch the web for context: the region, the season, crop calendars, and "
+    "how each class looks here. The imagery decides the label; never label from the web alone.\n"
+)
 MEMORY_RULE = (
     "Whenever you need more context, `read_memory` with a `path` shows every note, judge "
     "finding and task at that view, above it and inside it; plain, it refreshes the brief, "
@@ -119,9 +124,10 @@ def labeler(
     judge: bool = True,
     notes: bool = True,
     history: bool = True,
+    web: bool = False,
 ) -> str:
     """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
-    turned off (mistake reviews, judge explore tasks, notes, task history)."""
+    turned off (mistake reviews, judge explore tasks, notes, task history, the web)."""
     target = " (a judge score of 10 out of 10)" if judge else ""
     rules = CLAIM_RULE
     if history:
@@ -131,6 +137,8 @@ def labeler(
     if judge:
         rules += EXPLORE_RULE
     rules += LABEL_RULE
+    if web:
+        rules += WEB_RULE
     rules += MEMORY_RULE if notes else MEMORY_RULE_NO_NOTES
     if notes:
         rules += NOTE_RULE
@@ -143,7 +151,9 @@ def labeler(
     )
 
 
-def labeler_patch(pipeline: Pipeline, brief: str, caption: str, site: dict) -> str:
+def labeler_patch(
+    pipeline: Pipeline, brief: str, caption: str, site: dict, web: bool = False
+) -> str:
     """The prompt of a labeler without tools: the brief, the site and its one attached image."""
     where = f"unit {site.get('unit')}"
     if site.get("lat") is not None and site.get("lon") is not None:
@@ -155,11 +165,17 @@ def labeler_patch(pipeline: Pipeline, brief: str, caption: str, site: dict) -> s
         f"# Brief\n{brief.strip()}\n\n"
         f"# Location\n{where}.\n"
         f"Attached is one image: {caption}\n\n"
-        "# Task\n" + LABEL_RULE
+        "# Task\n" + LABEL_RULE + (WEB_RULE if web else "")
     )
 
 
-def judge(pipeline: Pipeline, paths: list[str], units: list[int], instructions: str = "") -> str:
+def judge(
+    pipeline: Pipeline,
+    paths: list[str],
+    units: list[int],
+    instructions: str = "",
+    web: bool = False,
+) -> str:
     legend = "; ".join(f"{c}" for c in pipeline.classes)
     owner = instructions.strip()
     owner = f"\n\n# The map owner's instructions\n{owner}" if owner else ""
@@ -181,12 +197,20 @@ def judge(pipeline: Pipeline, paths: list[str], units: list[int], instructions: 
         )
     elif pipeline.dataset.valid is not None:
         where += "Black on both sides is ground without imagery and without map; do not score it. "
+    own = "Score what you see on its own; you have no tools and see no earlier verdict. "
+    if web:
+        c = pipeline.site(quadtree.center_unit(pipeline.dataset, ""))
+        at = "" if c["lat"] is None else f" (center {c['lat']}, {c['lon']}, latitude, longitude)"
+        own = (
+            "Score what you see on its own; you see no earlier verdict. You may search the web "
+            f"for context on the region{at} and season, but score what the image shows. "
+        )
     return (
         f"You judge a map of {pipeline.name}.\n\n"
         f"Attached is one image: {where}"
         f"Classes: {legend}.\n\n"
         "# Task\n"
-        "Score what you see on its own; you have no tools and see no earlier verdict. "
+        f"{own}"
         "Rate the map from 1 (unusable) to 10 (indistinguishable from an expert map) on four "
         "criteria weighed together: spatial coherence (do mapped regions follow real boundaries), "
         "noisiness (salt-and-pepper speckle, isolated wrong units), detail (are features at least "

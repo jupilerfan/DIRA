@@ -113,7 +113,7 @@ def render_panels(
     paths = []
     for i, (path, m) in enumerate(zip(panels, metas)):
         title = f'panel {i + 1} · path "{path}" · zoom {m["zoom"]} of {m["depth"]}'
-        rows = read.default_rows(ds, m["unit"])
+        rows = read.default_rows(ds, ds.center(m["unit"]))
         exprs = read.default_exprs(ds)
         img = spatial.view_image(pipeline, path, rows, exprs, map_class, None, title=title)
         paths.append(out_dir / f"panel_{i + 1}.png")

@@ -39,7 +39,9 @@ def test_tiled_grid_and_windows_match_the_raster(world, tiles):
     assert tuple(tiled.unit_transform) == pytest.approx(tuple(dense.unit_transform))
     side = int(dense.side)
     for u in (0, 31 * side + 31, 32 * side + 32, 31 * side + 32, side * side - 1):
-        np.testing.assert_array_equal(tiled.window(u, 70.0, None), dense.window(u, 70.0, None))
+        np.testing.assert_array_equal(
+            tiled.read(*tiled.center(u), 70.0, None), dense.read(*dense.center(u), 70.0, None)
+        )
     assert tiled.region(0.4, 0.4, 0.6, 0.6, 32, [0]).shape == (1, 3, 32, 32)
     np.testing.assert_array_equal(tiled.xy_of([5, 70]), dense.unit_xy[[5, 70]])
 

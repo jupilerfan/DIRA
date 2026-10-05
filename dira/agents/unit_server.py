@@ -71,6 +71,7 @@ def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
         zoom=a["zoom"],
         bands=a["bands"],
         timeseries=a["timeseries"],
+        at=a["at"],
         patch_units=a["patch_units"],
     )
     bind = fns["read"].bind

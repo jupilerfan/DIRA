@@ -237,12 +237,14 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
     assert p.drift(config.load(p.project_dir)) == ["ablation"]
 
 
-def test_runs_created_before_the_web_switch_stay_off_the_web(tmp_path, world):
+def test_runs_created_before_a_switch_keep_what_they_had(tmp_path, world):
     p = make(tmp_path, world)
     assert p.web and p.unit_job("x", p.root / "j", {}, "judge").web
+    assert "at" in inspect.signature(job_tools(p, None, None)["read"]).parameters
     constants = p.meta["constants"]
-    del constants["ablation"]["web"]
+    del constants["ablation"]["web"], constants["ablation"]["at"]
     assert not p.web
+    assert "at" not in inspect.signature(job_tools(p, None, None)["read"]).parameters
     del constants["ablation"]
     assert not p.web
 

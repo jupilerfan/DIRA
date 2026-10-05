@@ -46,11 +46,11 @@ def test_stack_dataset_reads_per_step(stack):
     assert ds.times == ["d0", "d1", "d2"] and list(ds.bands) == ["b0", "b1", "b2", "b3"]
     assert "4 bands (b0, b1, b2, b3) x 3 time steps (d0 to d2)" in ds.description
     u = _unit(ds)
-    arr = ds.window(u, 7 * ds.unit_m, None)
+    arr = ds.read(*ds.center(u), 7 * ds.unit_m, None)
     assert arr.shape == (3, 4, 7, 7) and arr.dtype == np.float32
     means = np.nanmean(arr, axis=(1, 2, 3))
     assert np.all(np.diff(means) > 50)  # values grow by 100 per step
-    assert np.allclose(ds.window(u, 7 * ds.unit_m, [2])[0], arr[2], equal_nan=True)
+    assert np.allclose(ds.read(*ds.center(u), 7 * ds.unit_m, [2])[0], arr[2], equal_nan=True)
     reg = ds.region(0.0, 0.0, 1.0, 1.0, 32, [0, 2])
     assert reg.shape == (2, 4, 32, 32)
     assert np.isnan(reg[0, 0]).mean() == pytest.approx(0.25, abs=0.02)  # step 0's quarter
@@ -59,8 +59,9 @@ def test_stack_dataset_reads_per_step(stack):
 
 def test_clearest_step_is_the_default_view(stack):
     ds = stack
-    assert ds.default_times(_unit(ds)) == [1]
-    q = ds.quality(_unit(ds))
+    ll = ds.center(_unit(ds))
+    assert ds.default_times(*ll) == [1]
+    q = ds.quality(*ll)
     assert q is not None and len(q["valid"]) == 3 and q["valid"][1] == 1.0
     assert q["valid"][0] < q["valid"][2] < q["valid"][1]
     assert ds.valid is None  # the view step is fully imaged
@@ -83,8 +84,9 @@ def test_plane_order_hook(stack, tmp_path):
             return (len(self.times or []) - 1 - t) * self.n_bands + b + 1
 
     rev = Reversed(stack.source, cache_dir=tmp_path)
-    u = _unit(stack)
-    a, b = stack.window(u, 3 * stack.unit_m, [0]), rev.window(u, 3 * rev.unit_m, [2])
+    lon, lat = stack.center(_unit(stack))
+    a = stack.read(lon, lat, 3 * stack.unit_m, [0])
+    b = rev.read(lon, lat, 3 * rev.unit_m, [2])
     assert np.allclose(a, b, equal_nan=True)
 
 

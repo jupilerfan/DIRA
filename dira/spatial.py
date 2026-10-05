@@ -269,7 +269,7 @@ class Explorer:
         if len(q) < ds.min_zoom:
             raise ToolError(f"views start at zoom {ds.min_zoom}: start from your task's path")
         unit = center_unit(ds, q)
-        exprs, rows = read.image_args(ds, unit, bands, expression, period)
+        exprs, rows = read.image_args(ds, ds.center(unit), bands, expression, period)
         map_class, _ = self.current_map()
         img = view_image(self.pipeline, q, rows, exprs, map_class, unit)
         self.path, self.views = join(q), self.views + 1

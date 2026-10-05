@@ -1,14 +1,15 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The `Dataset` contract: declare the grid and the bands, implement two reads.
+"""The `Dataset` contract: declare the bands, implement one read at a WGS84 point.
 
-Mapping units form a square grid, `side` x `side` units of `unit_m` meters, grouped in
-`cells_side` x `cells_side` square cells; a unit's id is `row * side + col`, row 0 at the top.
-A dataset declares that grid, its bands and where it sits (`crs`, `unit_transform`), and reads
-`window`s and `region`s from it; unit cells, centres and WGS84 positions derive here once.
-`dira.read` turns the declaration into the one `read` MCP tool the sub-agents call. A pipeline
-lists further datasets (a basemap, say) in `Pipeline.datasets`; the agent picks one with `type`.
+Every dataset reads a square around a longitude and latitude, so datasets need not share a grid:
+a basemap, another period or another region read the same way. The pipeline's own imagery (the
+first dataset) also declares the map's grid: `side` x `side` units of `unit_m` meters, grouped in
+`cells_side` x `cells_side` square cells; a unit's id is `row * side + col`, row 0 at the top. It
+declares where the grid sits (`crs`, `unit_transform`) and reads `region`s from it; unit cells,
+centres and WGS84 positions derive here once. `dira.read` turns the declarations into the one
+`read` MCP tool the sub-agents call; the agent picks a dataset with `type`.
 """
 
 from __future__ import annotations
@@ -29,12 +30,13 @@ class Dataset(ABC):
     description: str  # one sentence the agent reads first: sensor, period, resolution, place
     bands: dict[str, str]  # band name -> short description, in the order `window` returns them
     unit_m: float  # side of the square the agent labels, averaged for numbers, outlined in red
-    side: int  # units per side of the square grid
-    cells_side: int  # cells per side; `side` is a multiple of it
     name: str  # the `type` a read call may name; the first class's lower-case name unless set
     times: list[str] | None = None  # labels of the time axis; None for static data
     true_color: tuple[str, str, str] | None = None  # bands of the default image; None: first band
     stretch: tuple | None = None  # (lo, hi) of the true-color image; None: 2..98 percentiles
+    # ---- the pipeline's own imagery declares the map's grid; other datasets need not
+    side: int  # units per side of the square grid
+    cells_side: int  # cells per side; `side` is a multiple of it
     valid: np.ndarray | None = None  # (n_units,) bool: units with imagery, the only ones the loop
     # samples, maps or scores; None when every unit is valid
     crs: Any = None  # the CRS the map is written in; the primary dataset sets it
@@ -49,8 +51,10 @@ class Dataset(ABC):
 
     # ---- implement
     @abstractmethod
-    def window(self, unit: int, width_m: float, times: Sequence[int] | None) -> np.ndarray:
-        """(T, B, H, W) float32 window `width_m` across, centered on the unit's center, every
+    def read(
+        self, lon: float, lat: float, width_m: float, times: Sequence[int] | None
+    ) -> np.ndarray:
+        """(T, B, H, W) float32 square `width_m` across, centered on the WGS84 point, every
         band in `bands` order, NaN where there is no data. `times` are indices into `times`
         (None = all; static data returns T = 1)."""
 
@@ -67,12 +71,12 @@ class Dataset(ABC):
         """(rows, cols) of units that carry data, from the top-left; the rest is padding."""
         return int(self.side), int(self.side)
 
-    def default_times(self, unit: int) -> list[int]:
-        """Time indices shown when the agent asks for an image without `period`."""
+    def default_times(self, lon: float, lat: float) -> list[int]:
+        """Time indices shown at the point when the agent asks for an image without `period`."""
         return [len(self.times) - 1] if self.times else []
 
-    def quality(self, unit: int) -> Mapping[str, Sequence] | None:
-        """Extra per-time table columns, name -> length-T values (e.g. scenes, valid)."""
+    def quality(self, lon: float, lat: float) -> Mapping[str, Sequence] | None:
+        """Extra per-time table columns at the point, name -> length-T values (e.g. scenes)."""
         return None
 
     # ---- derived from the declaration
@@ -121,6 +125,13 @@ class Dataset(ABC):
         x, y = self.unit_transform * (col + 0.5, row + 0.5)
         lon, lat = transform(self.crs, "EPSG:4326", [float(x)], [float(y)])
         return float(lon[0]), float(lat[0])
+
+    def center(self, unit: int) -> tuple[float, float]:
+        """WGS84 center (lon, lat) of the unit: the point a read at the unit goes to."""
+        ll = self.lonlat(unit)
+        if ll is None:
+            raise ValueError(f"{self.name} is not georeferenced: set crs and unit_transform")
+        return ll
 
     @property
     def valid_units(self) -> np.ndarray:

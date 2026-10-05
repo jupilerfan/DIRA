@@ -18,8 +18,8 @@ def test_demo_pipeline_passes_with_timings(project_dir):
     o = out["sampler"]  # the loop's spacing rule keeps picks 140 m apart inside four cells
     assert o["names"] == ["JudgeSampler", "MistakeSampler", "UncertaintySampler"]
     assert 1 <= o["picked"] <= o["asked"] == 10
-    assert {"window_s", "region_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
-    assert out["timings"]["window_s"] < 0.5
+    assert {"read_s", "region_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
+    assert out["timings"]["read_s"] < 0.5
 
 
 def test_wrong_encoder_shape_is_named(project_dir):

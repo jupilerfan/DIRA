@@ -115,20 +115,24 @@ def build(cfg) -> Pipeline:
 
 ## Dataset (`dira.Dataset`, abstract)
 
-A dataset declares the imagery and reads from it. Mapping units form a square grid, `side` rows
-by `side` columns of `unit_m` meters, grouped in `cells_side` x `cells_side` square cells. A
-unit's id is `row * side + col`, with row 0 at the top.
+A dataset declares the imagery and reads it around a WGS84 point, so datasets need not share a
+grid: a basemap, another period or another region read the same way. The pipeline's own imagery
+(the first dataset) also defines the map: mapping units form a square grid, `side` rows by
+`side` columns of `unit_m` meters, grouped in `cells_side` x `cells_side` square cells. A unit's
+id is `row * side + col`, with row 0 at the top.
 
-Declare these attributes:
+Every dataset declares these attributes:
 
 - `description`: the first sentence agents read about the imagery.
-- `bands: dict[str, str]`: band names and their descriptions, in the order `window` returns them.
-- `unit_m: float`: the width of a mapping unit in meters.
+- `bands: dict[str, str]`: band names and their descriptions, in the order `read` returns them.
+- `unit_m: float`: the width of the square a read averages and outlines, in meters.
+
+The pipeline's own imagery also declares the grid:
+
 - `side: int`, `cells_side: int`: units per side of the grid and cells per side; `side` is a
   multiple of `cells_side`.
 - `crs` and `unit_transform`: the coordinate reference system and the affine transform of the
-  unit grid (one pixel per unit), used to write the map and locate units. The pipeline's own
-  imagery sets both; secondary datasets leave them `None`.
+  unit grid (one pixel per unit), used to write the map and locate units.
 
 Optional, with defaults: `name` (the `type` a read call names; the lower-case class name),
 `times: list[str] | None` (labels of the time axis; when set, the `read` tool gains `period`
@@ -140,24 +144,28 @@ stretches each image to its 2..98 percentiles), and `valid` (a Boolean array of 
 
 Implement these methods:
 
-- `window(unit, width_m, times) -> (T, B, H, W) float32`: a square window centered on the
-  unit, `width_m` meters across, bands in `bands` order, NaN where data is missing. `times`
+- `read(lon, lat, width_m, times) -> (T, B, H, W) float32`: a square centered on the WGS84
+  point, `width_m` meters across, bands in `bands` order, NaN where data is missing. `times`
   holds 0-based indices into `times`, or `None` for every step; static data returns `T = 1`.
 - `region(fx0, fy0, fx1, fy1, out_px, times) -> (T, B, out_px, out_px) float32`: a box given
   as fractions of the grid (x right, y down), resized to `out_px` pixels per side through
   overviews. Only the pipeline's own imagery needs it.
 
 Override when the data has more to say: `grid_shape() -> (rows, cols)` of units that carry
-data (the rest is padding), `default_times(unit) -> list[int]` (the steps an image shows
-without `period`; the judge and region views use them too), and `quality(unit) -> dict[str,
-Sequence] | None` (extra per-step table columns of length `T`, such as scene counts).
+data (the rest is padding), `default_times(lon, lat) -> list[int]` (the steps an image there
+shows without `period`; the judge and region views use them too), and `quality(lon, lat) ->
+dict[str, Sequence] | None` (extra per-step table columns of length `T`, such as scene counts).
 
 Everything else derives from the declaration: `n_units`, `n_cells`, `cell_m`, `unit_cell`
-(cell id per unit), `unit_xy` (unit centers), `lonlat(unit)`, and `units_in(cells)`.
+(cell id per unit), `unit_xy` (unit centers), `lonlat(unit)` and `center(unit)` (its WGS84
+point, where reads at the unit go), and `units_in(cells)`.
 
 ```python
+import math
+
 import numpy as np
 from rasterio.transform import from_origin
+from rasterio.warp import transform
 from dira import Dataset
 
 
@@ -172,9 +180,12 @@ class Noise(Dataset):
     def __init__(self):
         self.img = np.random.default_rng(0).random((3, self.side, self.side), dtype=np.float32)
 
-    def window(self, unit, width_m, times):
-        row, col = divmod(int(unit), self.side)
+    def read(self, lon, lat, width_m, times):
+        (x,), (y,) = transform("EPSG:4326", self.crs, [lon], [lat])
+        col, row = (math.floor(v) for v in ~self.unit_transform * (x, y))
         half = int(round(width_m / self.unit_m)) // 2
+        if not (0 <= row < self.side and 0 <= col < self.side):
+            return np.full((1, 3, 2 * half + 1, 2 * half + 1), np.nan, np.float32)
         pad = np.pad(self.img, ((0, 0), (half, half), (half, half)), constant_values=np.nan)
         return pad[None, :, row : row + 2 * half + 1, col : col + 2 * half + 1]
 
@@ -192,7 +203,7 @@ band suffixes repeat for each time; `times=` and `bands=` override that. For a s
 picks the most imaged step as the default view, reports each step's imaged share in a
 `valid` column, and reads the view step's true color for the judge. Override `plane_index(t, b)`
 for another plane order, `step_shares()` to rank the steps from a quality tag instead of the
-mask, `planes(arr)` to scale raw values, and `quality(unit)` for other columns.
+mask, `planes(arr)` to scale raw values, and `quality(lon, lat)` for other columns.
 A JSON tag `qc` of the form `{time: {"valid_frac": share, "n_scenes": count}}` ranks the steps
 and adds a `scenes` column. `PixelStatsEncoder` uses every plane, so a stack's features hold
 the whole series. A Sentinel-2 stack quantized to uint8 (reflectance `(q - 1) / 254`, 0 for no

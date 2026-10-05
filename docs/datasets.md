@@ -67,5 +67,7 @@ class S2Stack(dira.Sentinel2):
 Sentinel-1 shows the false-colour option: set `true_color = ("vv", "vh", "vv")`.
 
 For data that is not one GeoTIFF, subclass `dira.Dataset` directly: declare `description`,
-`bands`, `unit_m`, `side`, `cells_side`, `crs` and `unit_transform`, and implement `window`
-and `region`. The `dira://contracts` resource has a complete 25-line example.
+`bands` and `unit_m`, and implement `read(lon, lat, width_m, times)`. A secondary dataset (a
+basemap, another period or region) needs nothing more; the pipeline's own imagery also declares
+`side`, `cells_side`, `crs` and `unit_transform` and implements `region`. The `dira://contracts`
+resource has a complete example.

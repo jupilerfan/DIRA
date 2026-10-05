@@ -16,7 +16,7 @@ from dira.config import Config
 from dira.core import Pipeline
 from dira.dataset import Dataset
 
-BUDGET = {"window_s": 0.5, "region_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
+BUDGET = {"read_s": 0.5, "region_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
 
 
 def _median(fn, n: int = 3) -> float:
@@ -28,8 +28,8 @@ def _median(fn, n: int = 3) -> float:
     return float(np.median(ts))
 
 
-def _declared(ds: Dataset, u: int, widths: tuple[float, ...]) -> None:
-    """What every dataset the `read` tool serves must declare and read."""
+def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -> None:
+    """What every dataset the `read` tool serves must declare and read at the WGS84 point."""
     if not isinstance(ds, Dataset):
         raise TypeError(f"{type(ds).__name__} is not a dira.Dataset")
     if ds.true_color is not None and not (
@@ -42,14 +42,14 @@ def _declared(ds: Dataset, u: int, widths: tuple[float, ...]) -> None:
         raise ValueError(f"{ds.name}: stretch {ds.stretch} is not (lo, hi)")
     b = len(ds.bands)
     for w in widths:
-        arr = ds.window(u, w, None)
+        arr = ds.read(*ll, w, None)
         if arr.ndim != 4 or arr.shape[1] != b or arr.dtype != np.float32:
             raise ValueError(
-                f"{ds.name}.window({u}, {w}) -> {arr.shape} {arr.dtype}, "
+                f"{ds.name}.read({ll[0]:.5f}, {ll[1]:.5f}, {w}) -> {arr.shape} {arr.dtype}, "
                 f"expected (T, {b}, H, W) float32"
             )
         if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
-            raise ValueError(f"{ds.name}.window({u}, {w}) is not a square: {arr.shape}")
+            raise ValueError(f"{ds.name}.read at {ll}, {w} m is not a square: {arr.shape}")
 
 
 TILED_CELLS = 2  # cells a tiled check encodes: the contract, not the whole area
@@ -95,16 +95,16 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
         raise ValueError("no valid unit")
     u = int(units[len(units) // 2])
     b = len(ds.bands)
-    _declared(ds, u, (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m))
+    ll = ds.center(u)
+    if not all(np.isfinite(ll)):
+        raise ValueError(f"center({u}) -> {ll}")
+    _declared(ds, ll, (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m))
     for d in pipeline.datasets[1:]:
-        _declared(d, u, (7 * d.unit_m,))
+        _declared(d, ll, (7 * d.unit_m,))
     box = _box(ds, u)
     reg = ds.region(*box, 64, [0])
     if reg.shape != (1, b, 64, 64):
         raise ValueError(f"region({box}, 64) -> {reg.shape}, expected (1, {b}, 64, 64)")
-    ll = ds.lonlat(u)
-    if ll is None or not all(np.isfinite(ll)):
-        raise ValueError(f"lonlat({u}) -> {ll}")
     tools = read.tools(pipeline.datasets, u)
     img = tools["read"](buffer=4 * ds.unit_m)
     if not (isinstance(img, list) and len(img) == 2 and isinstance(img[0], str)):
@@ -123,7 +123,7 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
         out["dataset"] |= {"tiled": True, "checked_units": int(len(units))}
     else:
         out["dataset"]["valid_share"] = 1.0 if valid is None else round(float(valid.mean()), 3)
-    out["timings"]["window_s"] = round(_median(lambda: ds.window(u, 7 * ds.unit_m, None)), 4)
+    out["timings"]["read_s"] = round(_median(lambda: ds.read(*ll, 7 * ds.unit_m, None)), 4)
     out["timings"]["region_s"] = round(_median(lambda: ds.region(*box, 448, [0])), 4)
     return u
 

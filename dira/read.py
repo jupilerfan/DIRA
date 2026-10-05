@@ -6,14 +6,16 @@
 One API for every pipeline: `type` names the dataset (the pipeline's imagery first, then any extra
 such as a basemap), `bands` or an `expression` choose what to read, `buffer` turns the answer from
 numbers at the location into an image around it, `period` and `stat` select and collapse time
-steps. The location is fixed to the unit, so it is stated in the description and is not an
-argument. Parameters no dataset of the pipeline can serve (one dataset, no time axis), or that the
-run's `[ablation]` withholds (`zoom`: one fixed image instead of `buffer`; `bands`: true color
-only; `timeseries`: the clearest step only), are left out of the tool's signature and its
-description. With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree
-view of the whole region beside the map, for the holder of an explore task. Datasets return arrays
-through `window`; this module validates, renders, formats and writes the description. Building
-the tool does no I/O. `patch` renders the one image a labeler without tools receives.
+steps. The location is fixed to the unit, so it is stated in the description; `at` reads the same
+way at another WGS84 point instead. Parameters no dataset of the pipeline can serve (one dataset,
+no time axis), or that the run's `[ablation]` withholds (`zoom`: one fixed image instead of
+`buffer`; `bands`: true color only; `timeseries`: the clearest step only; `at`: the site only),
+are left out of the tool's signature and its description. With a `view`
+(`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree view of the whole region
+beside the map, for the holder of an explore task. Datasets return arrays through
+`Dataset.read` at a WGS84 point (a unit's center for the site); this module validates, renders,
+formats and writes the description. Building the tool does no I/O. `patch` renders the one image
+a labeler without tools receives.
 """
 
 from __future__ import annotations
@@ -46,12 +48,14 @@ def describe(
     zoom: bool = True,
     bands: bool = True,
     timeseries: bool = True,
+    at: bool = True,
     patch_m: float | None = None,
 ) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
     `view_doc` describes the `path` mode when the tool has one. With `zoom` off the only image
     is `patch_m` wide (`image: true`); with `bands` off there is no band choice; with
-    `timeseries` off a stack reads at its clearest step only."""
+    `timeseries` off a stack reads at its clearest step only; with `at` off every call reads at
+    the site."""
     ds, *others = datasets
     names = list(ds.bands)
     rgb_names = list(ds.true_color or names[:3])
@@ -70,12 +74,13 @@ def describe(
     if ll is not None:
         lines.append(
             f"location: fixed at {ll[1]:.5f}, {ll[0]:.5f} (latitude, longitude); every call "
-            "reads there."
+            + ("without `at` " if at else "")
+            + "reads there."
         )
     elif unit is None:
         lines.append(
             "location: the unit of the task you claim with `claim_task` (its line gives the "
-            "coordinates); every call reads there."
+            "coordinates); every call " + ("without `at` " if at else "") + "reads there."
         )
     if bands:
         lines.append("Bands: " + "; ".join(f"{k} {v}" for k, v in ds.bands.items()) + ".")
@@ -125,6 +130,11 @@ def describe(
             "stat: collapse the table over the period to one number per band or expression: "
             f"{', '.join(ex.STATS)} (peak and trough give the step of the max and min)."
         )
+    if at:
+        lines.append(
+            "at: [latitude, longitude] reads there instead, the same way, e.g. to compare with a "
+            "place whose class you are sure of; any dataset whose imagery covers it."
+        )
     if view_doc:
         lines.append(view_doc)
     return "\n".join(lines)
@@ -132,29 +142,33 @@ def describe(
 
 def reader(
     ds: Dataset,
-    unit: int,
+    ll: tuple[float, float],
     side_map: Callable | None = None,
     *,
+    site: bool = True,
     zoom: bool = True,
     bands: bool = True,
     timeseries: bool = True,
     patch_m: float | None = None,
 ) -> Callable:
-    """The read of one dataset at one unit. The keyword flags are the `[ablation]` switches:
-    with `zoom` off `image=True` reads the one `patch_m`-wide image and `buffer` is ignored; with
-    `bands` off every read is true color; with `timeseries` off every read is the clearest step."""
-    unit = int(unit)
+    """The read of one dataset at one WGS84 point `ll` (lon, lat): the labeler's site, or with
+    `site` off a point named by `at`, which must have data. `side_map(width_m)` may return the
+    map beside a single-step image. The keyword flags are the `[ablation]` switches: with `zoom`
+    off `image=True` reads the one `patch_m`-wide image and `buffer` is ignored; with `bands` off
+    every read is true color; with `timeseries` off every read is the clearest step."""
     box_m = float(ds.unit_m)
     n_t = len(ds.times) if ds.times else 1
     use_zoom, use_bands, use_series = zoom, bands, timeseries
 
     @functools.lru_cache(maxsize=4)
-    def window(width_m: float, rows: tuple[int, ...]) -> np.ndarray:
+    def pixels(width_m: float, rows: tuple[int, ...]) -> np.ndarray:
         with IO_LOCK:  # GDAL handles are not thread-safe; tool calls run on threads
-            arr = np.asarray(ds.window(unit, width_m, list(rows)), dtype=np.float32)
+            arr = np.asarray(ds.read(*ll, width_m, list(rows)), dtype=np.float32)
         want = (len(rows), len(ds.bands))
         if arr.ndim != 4 or arr.shape[:2] != want:
-            raise ValueError(f"window returned shape {arr.shape}, expected {want} + (H, W)")
+            raise ValueError(f"read returned shape {arr.shape}, expected {want} + (H, W)")
+        if not site and not np.isfinite(arr).any():
+            raise ValueError(f"no {ds.name} data at {ll[1]:.5f}, {ll[0]:.5f}")
         return arr
 
     def width(buffer) -> float:
@@ -164,7 +178,7 @@ def reader(
         return 2.0 * b
 
     def table(exprs: tuple[str, ...], rows: list[int], stat: str | None) -> str:
-        arr = window(box_m, tuple(rows))
+        arr = pixels(box_m, tuple(rows))
         means = ex.nan_reduce(np.nanmean, arr, axis=(2, 3))
         series = {name: means[:, i] for i, name in enumerate(ds.bands)}
         values = {e: ex.evaluate(e, series) for e in exprs}
@@ -185,15 +199,16 @@ def reader(
         steps = None
         if ds.times:
             steps = [(t + 1, ds.times[t]) for t in rows]
-            for k, v in (ds.quality(unit) or {}).items():
+            for k, v in (ds.quality(*ll) or {}).items():
                 extra[k] = [v[t] for t in rows]
         return ex.series_table(values, steps, ex.fmt_value, extra)
 
     def images(exprs: tuple[str, ...], rows: list[int], w: float) -> list:
         from mcp.server.mcpserver import Image  # the server's only mcp import; `dira` stays light
 
-        tiles = tiles_of(ds, window(w, tuple(rows)), rows, exprs)
-        box = f"the {box_m:g} m square to label is outlined in red"
+        tiles = tiles_of(ds, pixels(w, tuple(rows)), rows, exprs)
+        what = "to label" if site else f"at {ll[1]:.5f}, {ll[0]:.5f}"
+        box = f"the {box_m:g} m square {what} is outlined in red"
         cap = f"{ds.name}, {w:g} m across, {how(ds, exprs)}; {box}."
         if len(tiles) > 1:
             steps = ", ".join(lab for lab, _ in tiles)
@@ -201,7 +216,7 @@ def reader(
         elif ds.times:
             cap = f"{tiles[0][0]}, {cap}"
             tiles = [("", tiles[0][1])]
-        beside = side_map(unit, w) if side_map is not None and len(tiles) == 1 else None
+        beside = side_map(w) if side_map is not None and len(tiles) == 1 else None
         if beside is not None:
             cls, classes, pal = beside
             left = chips.chip(tiles[0][1], OUT_PX, box_m / w)
@@ -217,7 +232,7 @@ def reader(
         if not use_bands:
             bands, expression = (list(ds.true_color) if ds.true_color else None), None
         if not use_series:
-            period = [r + 1 for r in default_rows(ds, unit)] if ds.times else None
+            period = [r + 1 for r in default_rows(ds, ll)] if ds.times else None
             stat = None
         stat = (stat or "").strip() or None
         if buffer is None:
@@ -225,14 +240,25 @@ def reader(
             return table(what, rows_of(ds, period) or list(range(n_t)), stat)
         if stat:
             raise ValueError("stat collapses a table; omit buffer")
-        exprs, rows = image_args(ds, unit, bands, expression, period)
+        exprs, rows = image_args(ds, ll, bands, expression, period)
         return images(exprs, rows, width(buffer))
 
     return read
 
 
+def point(at) -> tuple[float, float]:
+    """`at`, given as [latitude, longitude], as (lon, lat); or a ValueError naming the form."""
+    try:
+        lat, lon = (float(x) for x in at)
+    except (TypeError, ValueError):
+        raise ValueError("at must be [latitude, longitude]") from None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError(f"at {[lat, lon]} is not [latitude, longitude]")
+    return lon, lat
+
+
 def image_args(
-    ds: Dataset, unit: int, bands, expression, period
+    ds: Dataset, ll: tuple[float, float], bands, expression, period
 ) -> tuple[tuple[str, ...], list[int]]:
     """The expressions and time rows of an image read, defaults filled in and bounds checked;
     shared by `read` with a buffer and the region views."""
@@ -240,7 +266,7 @@ def image_args(
     if len(exprs) not in (1, 3):
         raise ValueError("bands must be one name (grayscale) or three (RGB)")
     rows = rows_of(ds, period)
-    rows = rows if rows is not None else default_rows(ds, unit)
+    rows = rows if rows is not None else default_rows(ds, ll)
     if len(rows) > MAX_IMAGES:
         raise ValueError(f"at most {MAX_IMAGES} images per call")
     return exprs, rows
@@ -268,8 +294,9 @@ def rows_of(ds: Dataset, period) -> list[int] | None:
     return [t - 1 for t in rows]
 
 
-def default_rows(ds: Dataset, unit: int) -> list[int]:
-    return list(ds.default_times(unit)) if ds.times else [0]
+def default_rows(ds: Dataset, ll: tuple[float, float]) -> list[int]:
+    """The time rows an image at the WGS84 point (lon, lat) shows without `period`."""
+    return list(ds.default_times(*ll)) if ds.times else [0]
 
 
 def default_exprs(ds: Dataset) -> tuple[str, ...]:
@@ -296,14 +323,14 @@ def tiles_of(
     return tiles
 
 
-def patch_rows(ds: Dataset, unit: int) -> list[int]:
+def patch_rows(ds: Dataset, ll: tuple[float, float]) -> list[int]:
     """The time steps a labeler without tools sees: for a stack, `MAX_IMAGES` steps spread evenly
     over the series, the default view step among them; one step for a static image."""
     if not ds.times or len(ds.times) <= MAX_IMAGES:
-        return default_rows(ds, unit) if not ds.times else list(range(len(ds.times)))
+        return default_rows(ds, ll) if not ds.times else list(range(len(ds.times)))
     n = len(ds.times)
     picks = [int(round(x)) for x in np.linspace(0, n - 1, MAX_IMAGES)]
-    view = default_rows(ds, unit)[0]
+    view = default_rows(ds, ll)[0]
     if view not in picks:
         picks[int(np.argmin([abs(p - view) for p in picks]))] = view
     return sorted(set(picks))
@@ -313,12 +340,12 @@ def patch(ds: Dataset, unit: int, buffer_m: float) -> tuple[str, bytes]:
     """The one image a labeler without tools receives: true color, `2 * buffer_m` across, the
     unit outlined in red; for a stack, `patch_rows` steps side by side in one sheet. The caption
     and the PNG."""
-    unit = int(unit)
+    ll = ds.center(unit)
     w = 2.0 * float(buffer_m)
     exprs = default_exprs(ds)
-    rows = patch_rows(ds, unit)
+    rows = patch_rows(ds, ll)
     with IO_LOCK:
-        arr = np.asarray(ds.window(unit, w, rows), dtype=np.float32)
+        arr = np.asarray(ds.read(*ll, w, rows), dtype=np.float32)
     tiles = tiles_of(ds, arr, rows, exprs)
     cap = (
         f"{ds.name}, {w:g} m across, {how(ds, exprs)}; the {ds.unit_m:g} m square to label is "
@@ -341,6 +368,7 @@ def tools(
     zoom: bool = True,
     bands: bool = True,
     timeseries: bool = True,
+    at: bool = True,
     patch_units: int = 8,
 ) -> dict[str, Callable]:
     """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first), bound to
@@ -348,27 +376,31 @@ def tools(
     adds the explore holder's extras: `beside(unit, width_m)` may return `(class grid, classes,
     palette)` so the image shows the map beside the imagery (single-step images only), and
     `view(path, bands, expression, period)` serves the `path` mode that `doc()` describes.
-    Without one the tool has no `path`. The keyword flags are the `[ablation]` switches: a
-    parameter they withhold leaves the signature, so the schema the model sees has no trace of
-    it; `patch_units` is the half-width, in units, of the one image `zoom` off allows."""
+    Without one the tool has no `path`. `at` reads any dataset at another WGS84 point, before a
+    claim too. The keyword flags are the `[ablation]` switches: a parameter they withhold leaves
+    the signature, so the schema the model sees has no trace of it; `patch_units` is the
+    half-width, in units, of the one image `zoom` off allows."""
     ds = datasets[0]
-    use_zoom, use_bands, use_series = zoom, bands, timeseries
+    by_name = {d.name: d for d in datasets}
+    use_zoom, use_bands, use_series, use_at = zoom, bands, timeseries, at
     patch_m = float(patch_units) * float(ds.unit_m)
     readers: dict[str, Callable] = {}
     beside = explorer.beside if explorer is not None else None
 
+    make = functools.partial(
+        reader, zoom=use_zoom, bands=use_bands, timeseries=use_series, patch_m=patch_m
+    )
+
+    @functools.lru_cache(maxsize=4)  # each reader keeps up to four arrays
+    def away(name: str, ll: tuple[float, float]) -> Callable:
+        return make(by_name[name], ll, site=False)
+
     def bind(u: int) -> None:
         readers.clear()
+        ll = ds.center(u)
         for d in datasets:
-            readers[d.name] = reader(
-                d,
-                int(u),
-                beside if d is ds else None,
-                zoom=use_zoom,
-                bands=use_bands,
-                timeseries=use_series,
-                patch_m=patch_m,
-            )
+            side = functools.partial(beside, int(u)) if d is ds and beside is not None else None
+            readers[d.name] = make(d, ll, side)
 
     if unit is not None:
         bind(unit)
@@ -382,18 +414,25 @@ def tools(
         period: list[int] | None = None,
         expression: str | None = None,
         stat: str | None = None,
+        at: list[float] | None = None,
     ) -> str | list:
         if not use_bands:
             bands, expression = None, None
         if not use_series:
             period = None
+        if not use_at:
+            at = None
+        if at is not None and path is not None:
+            raise ValueError("give path or at, not both")
         if path is not None and explorer is not None:
             return explorer.view(path, bands, expression, period)
+        name = type or ds.name
+        if name not in by_name:
+            raise ValueError(f"type must be one of {list(by_name)}")
+        if at is not None:
+            return away(name, point(at))(bands, buffer, period, expression, stat, image)
         if not readers:
             raise ValueError("no location yet: claim a task with `claim_task` first")
-        name = type or ds.name
-        if name not in readers:
-            raise ValueError(f"type must be one of {list(readers)}")
         return readers[name](bands, buffer, period, expression, stat, image)
 
     view_doc = ""
@@ -406,6 +445,7 @@ def tools(
         zoom=use_zoom,
         bands=use_bands,
         timeseries=use_series,
+        at=use_at,
         patch_m=2 * patch_m,
     )
     read.bind = bind  # type: ignore
@@ -418,6 +458,8 @@ def tools(
         drop |= {"period", "stat"}
     if not use_bands:
         drop |= {"bands", "expression"}
+    if not use_at:
+        drop.add("at")
     sig = inspect.signature(read)  # the MCP schema is built from __signature__
     read.__signature__ = sig.replace(  # type: ignore
         parameters=[p for n, p in sig.parameters.items() if n not in drop]

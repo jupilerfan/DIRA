@@ -85,7 +85,7 @@ def test_non_square_raster_pads_to_a_square_with_invalid_units(tmp_path):
     assert np.isnan(reg[0, :, 60:, :]).all() and np.isnan(reg[0, :, :, 76:]).all()
     assert np.isfinite(reg[0, :, 20:50, 20:75]).all()
     u = int(ds.units_in([0])[0])
-    win = ds.window(u, 3 * ds.unit_m, None)
+    win = ds.read(*ds.center(u), 3 * ds.unit_m, None)
     assert win.shape == (1, 4, 12, 12) and win.dtype == np.float32
 
 
@@ -101,7 +101,7 @@ def test_region_is_the_block_average(world, tmp_path):
     assert np.abs(quarter - means[:, : ds.side // 2, : ds.side // 2]).max() <= 1.0
 
 
-def test_region_scales_planes_like_window(tmp_path):
+def test_region_scales_planes_like_read(tmp_path):
     class Scaled(raster.RasterDataset):
         def planes(self, arr):
             return super().planes(arr) * 10
@@ -112,8 +112,42 @@ def test_region_scales_planes_like_window(tmp_path):
     reg = ds.region(0, 0, 1, 1, ds.side, [1])[0]
     assert reg.shape == raw.shape and np.allclose(reg, raw * 10, atol=1e-3)
     mid = ds.side // 2
-    win = ds.window(ds.side * mid + mid, ds.unit_m, [1])[0]
+    win = ds.read(*ds.center(ds.side * mid + mid), ds.unit_m, [1])[0]
     assert np.allclose(win, reg[:, mid : mid + 1, mid : mid + 1])
+
+
+def test_read_at_a_unit_center_is_the_units_pixels(world, tmp_path):
+    ds = raster.RasterDataset(world, 10.0, cache_dir=tmp_path)
+    with rasterio.open(world) as src:
+        raw = src.read().astype(np.float32)
+    px = ds.unit_px
+    for size in (px, px + 1, 3 * px, 3 * px + 1):
+        off = (size - px) // 2
+        pad = np.pad(raw, ((0, 0), (size, size), (size, size)), constant_values=np.nan)
+        for u in (0, ds.side - 1, ds.side * 31 + 17, ds.n_units - 1):
+            row, col = divmod(u, ds.side)
+            r0, c0 = row * px - off + size, col * px - off + size
+            got = ds.read(*ds.center(u), size * ds.unit_m / px, None)[0]
+            np.testing.assert_array_equal(got, pad[:, r0 : r0 + size, c0 : c0 + size])
+
+
+def test_a_dataset_on_another_grid_reads_the_same_ground(world, tmp_path):
+    ds = raster.RasterDataset(world, 10.0, cache_dir=tmp_path)
+    with rasterio.open(world) as src:
+        raw, t, epsg = src.read(), src.transform, src.crs.to_epsg()
+    crop = rasters.write(
+        tmp_path / "crop.tif",
+        raw[:, 7:200, 5:230].copy(),
+        epsg=epsg,
+        res=t.a,
+        origin=(t.c + 5 * t.a, t.f - 7 * t.a),
+    )
+    other = raster.RasterDataset(crop, 10.0, cache_dir=tmp_path)
+    assert other.unit_transform != ds.unit_transform  # its own grid, shifted by 7 and 5 pixels
+    ll = ds.center(ds.side * 20 + 30)
+    np.testing.assert_array_equal(
+        other.read(*ll, 3 * ds.unit_m, None), ds.read(*ll, 3 * ds.unit_m, None)
+    )
 
 
 def test_lonlat_and_unit_transform(world, tmp_path):
@@ -183,9 +217,9 @@ def test_default_unit_is_one_pixel(world, tmp_path, monkeypatch):
 
     ds = raster.RasterDataset(world, cache_dir=tmp_path)
     assert (ds.unit_px, ds.unit_m, ds.side, ds.n_units) == (1, 2.5, 256, 65_536)
-    assert "(one pixel)" in ds.description and ds.window(ds.side + 1, 3 * ds.unit_m, None).shape[
-        -2:
-    ] == (3, 3)
+    assert "(one pixel)" in ds.description and ds.read(
+        *ds.center(ds.side + 1), 3 * ds.unit_m, None
+    ).shape[-2:] == (3, 3)
     monkeypatch.setattr(config, "USER_PATH", tmp_path / "user.toml")
     home = tmp_path / "dira"
     config.save(

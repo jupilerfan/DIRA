@@ -27,6 +27,7 @@ import numpy as np
 import rasterio
 from rasterio.enums import Resampling
 from rasterio.transform import Affine
+from rasterio.warp import transform as reproject_points
 from rasterio.windows import Window
 
 from dira import config
@@ -615,7 +616,7 @@ class RasterDataset(Dataset):
     def view_time(self) -> int:
         return self._view_t
 
-    def default_times(self, unit: int) -> list[int]:
+    def default_times(self, lon: float, lat: float) -> list[int]:
         return [self._view_t] if self.times else []
 
     def _rows(self, times: Sequence[int] | None) -> list[int]:
@@ -623,7 +624,7 @@ class RasterDataset(Dataset):
             return [int(t) for t in times]
         return list(range(len(self.times))) if self.times else [0]
 
-    def quality(self, unit: int) -> dict[str, list] | None:
+    def quality(self, lon: float, lat: float) -> dict[str, list] | None:
         if not self.times:
             return None
         cols = {"valid": [round(float(v), 2) for v in self._step_share]}
@@ -663,11 +664,15 @@ class RasterDataset(Dataset):
         out[np.ma.getmaskarray(arr)] = np.nan
         return out
 
-    def window(self, unit: int, width_m: float, times: Sequence[int] | None) -> np.ndarray:
+    def read(
+        self, lon: float, lat: float, width_m: float, times: Sequence[int] | None
+    ) -> np.ndarray:
         size = int(round(width_m * self.unit_px / self.unit_m))
-        row, col = divmod(int(unit), self.side)
-        off = (size - self.unit_px) // 2
-        return self.window_planes(row * self.unit_px - off, col * self.unit_px - off, size, times)
+        xs, ys = reproject_points("EPSG:4326", self.crs, [float(lon)], [float(lat)])
+        cx, cy = ~self.transform * (xs[0], ys[0])
+        # at a unit center the square's rows and columns line up with the unit's pixels
+        row0, col0 = (math.floor(c - size / 2 + 0.5 + 1e-6) for c in (cy, cx))
+        return self.window_planes(row0, col0, size, times)
 
     def read_px(
         self, row0: int, col0: int, h: int, w: int, indexes: Sequence[int]

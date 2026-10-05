@@ -121,7 +121,7 @@ def build(cfg) -> Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands, the unit size, the square grid (`side`, `cells_side`), and where it sits (`crs`, `unit_transform`), then implements `window` and `region`. Cell ids, unit centers, and coordinates derive from the declaration. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, times)`: a square of imagery around a WGS84 point. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and a labeler reads any of them at another place with `read(at=[lat, lon])`. The pipeline's own imagery also declares the map's square grid (`side`, `cells_side`) and where it sits (`crs`, `unit_transform`), and implements `region`; cell ids, unit centers, and coordinates derive from that declaration. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
 
 Built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`, `Landsat5`, `Landsat4`) subclass `RasterDataset` and declare only what their bands mean: names, physical units, true color, and stretch. `inspect` suggests one from the band descriptions and `setup(dataset=...)` builds it. See [docs/datasets.md](docs/datasets.md) to use or add one.
 
@@ -195,6 +195,7 @@ shipped; a run freezes the section it was created with.
 | `zoom` | `true` | `read` serves one image size (`image = true`) instead of a `buffer`. |
 | `bands` | `true` | `read` serves true color only: no `bands`, no `expression`. |
 | `timeseries` | `true` | `read` serves the clearest time step only: no `period`, no `stat`. |
+| `at` | `true` | `read` reads only at the labeler's site: no `at`. |
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
 | `mistakes` | `true` | The mistake sampler posts nothing; `review_mistake` is not offered. |

@@ -50,10 +50,11 @@ def test_sentinel2_declares_bands_units_and_quality(tmp_path):
     with rasterio.open(ds.path) as src:
         row, col = divmod(u, ds.side)
         px = src.read(ds._indexes(1), window=((row, row + 1), (col, col + 1)))[:, 0, 0]
-    win = ds.window(u, ds.unit_m, [1])
+    ll = ds.center(u)
+    win = ds.read(*ll, ds.unit_m, [1])
     assert win.shape == (1, 4, 1, 1) and np.allclose(win[0, :, 0, 0], px * 1e-4)
-    assert ds.default_times(u) == [1]  # the highest valid_frac, not the mask's share
-    assert ds.quality(u) == {"scenes": [2, 4, 1], "valid": [0.8, 0.97, 0.5]}
+    assert ds.default_times(*ll) == [1]  # the highest valid_frac, not the mask's share
+    assert ds.quality(*ll) == {"scenes": [2, 4, 1], "valid": [0.8, 0.97, 0.5]}
     table = read.tools([ds], u)["read"]()
     assert "scenes" in table.splitlines()[0] and re.search(r"\b0\.\d{3}\b", table)
 
@@ -102,7 +103,7 @@ def test_sentinel1_shows_backscatter_in_db(tmp_path):
     assert np.isnan(out[0]) and np.isclose(out[1], -10.0)
     with rasterio.open(ds.path) as src:
         px = src.read(ds._indexes(0), window=((10, 11), (10, 11)))[:, 0, 0]
-    win = ds.window(10 * ds.side + 10, ds.unit_m, [0])
+    win = ds.read(*ds.center(10 * ds.side + 10), ds.unit_m, [0])
     assert np.allclose(win[0, :, 0, 0], 10 * np.log10(px))
     false = Sentinel1(ds.path, true_color=("vv", "vh", "vv"))
     assert false.true_color == ("vv", "vh", "vv")

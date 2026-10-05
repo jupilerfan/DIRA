@@ -11,6 +11,17 @@ All notable changes to DIRA are listed here. The format follows
 - Labelers and the judge can search and fetch the web through their CLI (Claude Code, Codex,
   Copilot CLI), on by default; `[ablation] web = false` turns it off. Runs created before this
   stay off the web.
+- `read(at=[lat, lon])` reads any dataset at another place, the same way as at the site, e.g. to
+  compare with a place whose class is known; `[ablation] at = false` turns it off. Runs created
+  before this read only at their site.
+
+### Changed
+
+- `Dataset.window(unit, width_m, times)` is now `Dataset.read(lon, lat, width_m, times)`, a read
+  around a WGS84 point, and `default_times` and `quality` take `(lon, lat)`. Only the pipeline's
+  own imagery declares a grid; a secondary dataset declares `description`, `bands` and `unit_m`
+  and reads at the point, so it no longer has to share the primary grid.
+- `check` reports `read_s` instead of `window_s`.
 
 ## [0.1.0] - Unreleased
 

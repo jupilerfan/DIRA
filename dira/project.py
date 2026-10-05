@@ -37,7 +37,7 @@ LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped"
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
 # ablation switches that runs created before them lack, at the value those runs had
-LEGACY_ABLATION = {"web": False}
+LEGACY_ABLATION = {"web": False, "at": False}
 # constants that runs created before them lack
 LEGACY = {
     "iters_per_epoch": 1,

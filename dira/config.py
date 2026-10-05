@@ -35,8 +35,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 # and classes whose active labels, notes and latest judge findings this run starts from.
 # [ablation]: switches for controlled experiments; the defaults are DIRA as shipped. `tools`
 # false gives every labeler one fixed image of its site and no tools; `zoom`, `bands` and
-# `timeseries` prune the `read` tool's options; `notes` and `history` prune the shared memory;
-# `mistakes` false posts no mistake reviews;
+# `timeseries` prune the `read` tool's options, and `at` false keeps every read at the site;
+# `notes` and `history` prune the shared memory; `mistakes` false posts no mistake reviews;
 # `holdout_cells` are never sampled but still mapped; `patch_units` is the fixed image's
 # half-width in units; `web` false keeps every agent (labelers and judge) off the web.
 ABLATION: dict[str, Any] = {
@@ -50,6 +50,7 @@ ABLATION: dict[str, Any] = {
     "holdout_cells": [],
     "patch_units": 8,
     "web": True,
+    "at": True,
 }
 ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
 BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed

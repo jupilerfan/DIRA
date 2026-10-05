@@ -79,7 +79,8 @@ def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
     path = rasters.stack(tmp_path / "st.tif", n_times=8, tags={"view": "d4"})
     ds = RasterDataset(path, cache_dir=tmp_path / "cache")
     u = int(ds.valid_units[50])
-    assert read.patch_rows(ds, u) == [0, 2, 4, 7]  # four steps over the series, the view kept
+    ll = ds.center(u)
+    assert read.patch_rows(ds, ll) == [0, 2, 4, 7]  # four steps over the series, the view kept
     caption, png = read.patch(ds, u, 4 * ds.unit_m)
     assert "steps left to right" in caption and "Step 5 (d4)" in caption
     import io
@@ -89,4 +90,4 @@ def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
     im = Image.open(io.BytesIO(png))
     assert im.width > read.OUT_PX and im.height > read.OUT_PX  # a 2 x 2 sheet
     short = RasterDataset(rasters.stack(tmp_path / "s3.tif"), cache_dir=tmp_path / "cache")
-    assert read.patch_rows(short, u) == [0, 1, 2]  # every step of a short series
+    assert read.patch_rows(short, ll) == [0, 1, 2]  # every step of a short series

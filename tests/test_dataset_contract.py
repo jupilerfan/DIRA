@@ -57,11 +57,11 @@ def test_declaration(pipeline):
     assert h <= ds.side and w <= ds.side and ds.unit_transform is not None
 
 
-def test_window_shapes(pipeline):
+def test_read_shapes(pipeline):
     ds = pipeline.dataset
     u = _unit(ds)
     for w in (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m):
-        arr = ds.window(u, w, None)
+        arr = ds.read(*ds.center(u), w, None)
         assert arr.dtype == np.float32 and arr.shape[:2] == (_steps(ds), len(ds.bands))
         assert arr.shape[2] == arr.shape[3] > 0
 
@@ -82,7 +82,7 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
     assert ys.max() - ys.min() >= 8  # a hollow frame the fake labeler can sample inside
     for b in (2 * ds.unit_m, 50 * ds.unit_m):
         assert f"{2 * b:g} m across" in read_(buffer=b)[0]
-    params = {"bands", "buffer", "expression"} | ({"period", "stat"} if ds.times else set())
+    params = {"bands", "buffer", "expression", "at"} | ({"period", "stat"} if ds.times else set())
     assert set(inspect.signature(read_).parameters) == params
 
 
@@ -116,24 +116,39 @@ def test_read_images_and_tables(pipeline):
             read_(**bad)
 
 
+def test_at_reads_another_place_like_a_labeler_there(pipeline):
+    ds = pipeline.dataset
+    u, v = int(ds.valid_units[0]), int(ds.valid_units[-1])
+    lon, lat = ds.lonlat(v)
+    read_ = read.tools(pipeline.datasets, u)["read"]
+    assert read_(at=[lat, lon]) == read.tools(pipeline.datasets, v)["read"]()
+    cap = read_(at=[lat, lon], buffer=4 * ds.unit_m)[0]
+    assert f"at {lat:.5f}, {lon:.5f} is outlined" in cap and "to label" not in cap
+    with pytest.raises(ValueError, match="no .* data at"):
+        read_(at=[lat + 1, lon])
+    assert read.tools(pipeline.datasets)["read"](at=[lat, lon]) == read_(at=[lat, lon])
+    off = read.tools(pipeline.datasets, u, at=False)["read"]
+    assert "at" not in inspect.signature(off).parameters and "at: [" not in (off.__doc__ or "")
+
+
 def test_dataset_reads_never_overlap(pipeline, monkeypatch):
     """The model may issue two `read` calls in one turn; GDAL handles are not thread-safe."""
     ds = pipeline.dataset
     state = {"active": 0, "peak": 0}
     lock = threading.Lock()
-    original = type(ds).window
+    original = type(ds).read
 
-    def slow(self, unit, width_m, times):
+    def slow(self, lon, lat, width_m, times):
         with lock:
             state["active"] += 1
             state["peak"] = max(state["peak"], state["active"])
         time.sleep(0.02)
-        out = original(self, unit, width_m, times)
+        out = original(self, lon, lat, width_m, times)
         with lock:
             state["active"] -= 1
         return out
 
-    monkeypatch.setattr(type(ds), "window", slow)
+    monkeypatch.setattr(type(ds), "read", slow)
     tool = read.tools(pipeline.datasets, _unit(ds))["read"]
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda i: tool(buffer=8.0 + i), range(8)))
@@ -158,7 +173,7 @@ def test_sheet_grid_is_near_square():
 def documented_example() -> type[Dataset]:
     """The `Noise` class from the dira://contracts resource, so the doc stays runnable."""
     fence = "`" * 3
-    pattern = rf"{fence}python\n(import numpy as np\n.*?class Noise\(Dataset\).*?){fence}"
+    pattern = rf"{fence}python\n(import .*?class Noise\(Dataset\).*?){fence}"
     block = re.search(pattern, CONTRACTS, re.S)
     assert block, "the contracts resource lost its Dataset example"
     ns: dict = {}

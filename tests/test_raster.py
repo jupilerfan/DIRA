@@ -8,6 +8,7 @@ import pytest
 import rasterio
 
 from dira import raster
+from dira.spatial import square_of
 from tests.fixtures import rasters
 
 
@@ -80,28 +81,28 @@ def test_non_square_raster_pads_to_a_square_with_invalid_units(tmp_path):
     assert not valid[50:].any() and not valid[:, 75:].any()  # padding
     assert not valid[:5, :5].any() and valid[20:50, 20:75].all()  # the nodata block, the rest
     assert ds.valid[ds.valid_units].all()
-    reg = ds.region(0, 0, 1, 1, 80, [0])
+    reg = ds.read(*square_of(ds, ""), None, [0], 80)
     assert reg.shape == (1, 4, 80, 80)
     assert np.isnan(reg[0, :, 60:, :]).all() and np.isnan(reg[0, :, :, 76:]).all()
     assert np.isfinite(reg[0, :, 20:50, 20:75]).all()
     u = int(ds.units_in([0])[0])
-    win = ds.read(*ds.center(u), 3 * ds.unit_m, None)
+    win = ds.read(*ds.center(u), 3 * ds.unit_m)
     assert win.shape == (1, 4, 12, 12) and win.dtype == np.float32
 
 
-def test_region_is_the_block_average(world, tmp_path):
+def test_a_wide_read_at_px_is_the_block_average(world, tmp_path):
     ds = raster.RasterDataset(world, 10.0, stretch=(0, 255), cache_dir=tmp_path)
     with rasterio.open(world) as src:
         raw = src.read().astype(np.float32)
     px = ds.unit_px
     means = raw.reshape(3, ds.side, px, ds.side, px).mean(axis=(2, 4))
-    reg = ds.region(0, 0, 1, 1, ds.side, [0])[0]
+    reg = ds.read(*square_of(ds, ""), None, [0], ds.side)[0]
     assert reg.shape == means.shape and np.abs(reg - means).max() <= 1.0
-    quarter = ds.region(0, 0, 0.5, 0.5, ds.side // 2, [0])[0]
+    quarter = ds.read(*square_of(ds, "1"), None, [0], ds.side // 2)[0]
     assert np.abs(quarter - means[:, : ds.side // 2, : ds.side // 2]).max() <= 1.0
 
 
-def test_region_scales_planes_like_read(tmp_path):
+def test_a_read_at_px_scales_planes_like_a_native_read(tmp_path):
     class Scaled(raster.RasterDataset):
         def planes(self, arr):
             return super().planes(arr) * 10
@@ -109,10 +110,10 @@ def test_region_scales_planes_like_read(tmp_path):
     ds = Scaled(rasters.stack(tmp_path / "st.tif"), cache_dir=tmp_path)
     with rasterio.open(ds.path) as src:
         raw = src.read(ds._indexes(1)).astype(np.float32)
-    reg = ds.region(0, 0, 1, 1, ds.side, [1])[0]
+    reg = ds.read(*square_of(ds, ""), None, [1], ds.side)[0]
     assert reg.shape == raw.shape and np.allclose(reg, raw * 10, atol=1e-3)
     mid = ds.side // 2
-    win = ds.read(*ds.center(ds.side * mid + mid), ds.unit_m, [1])[0]
+    win = ds.read(*ds.center(ds.side * mid + mid), ds.unit_m, times=[1])[0]
     assert np.allclose(win, reg[:, mid : mid + 1, mid : mid + 1])
 
 
@@ -203,7 +204,7 @@ def test_inspect_reports_facts_and_a_suggestion(world, tmp_path):
     assert (s["cell_m"], s["cell_units"], s["n_cells"]) == (200.0, 20, 16)
     assert s["cell_source"] == "given" and s["side"] == 80  # padded to whole cells
     ds = raster.RasterDataset(world, 10.0, cell_m=200.0, cache_dir=tmp_path)
-    assert ds.cell_m == 200.0 and ds.n_cells == 16 and ds.cell_units == 20
+    assert ds.cell_units * ds.unit_m == 200.0 and ds.n_cells == 16 and ds.cell_units == 20
     geo = raster.inspect(rasters.geographic(tmp_path / "geo.tif"))
     assert geo["geographic"] and geo["needs_prepare"] and 2.0 < geo["res_m"] < 4.0
     assert raster.inspect(tmp_path / "missing.tif") == {

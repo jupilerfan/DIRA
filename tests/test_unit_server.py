@@ -85,7 +85,7 @@ def test_memory_tools_over_stdio(synthetic_project, tmp_path):
 
     early, idx, c, rd = _call(env_a, fa)
     assert early.is_error and "`claim_task`" in _text(early)
-    assert f"\n{t1} · seed · unit: 7 · cell: 0" in _text(idx)
+    assert f"\n{t1} · label · unit: 7 · cell: 0" in _text(idx)
     assert "claim with `claim_task`, ids in order of preference" in _text(idx)
     assert not c.is_error and "unit: 7" in _text(c) and not rd.is_error
     assert _text(c).startswith(f"granted {t1}\n# {t1} ")
@@ -130,12 +130,12 @@ def test_review_moves_a_defender_to_the_fill_samplers_site_and_leaves_a_correcto
     p.save()
     spare = [int(u) for u in p.candidates() if u not in set(units)][:8]
     (p.it_dir(0) / "next.json").write_text(
-        json.dumps({"spare": {"kind": "uncertain", "units": spare}})
+        json.dumps({"spare": {"sampler": "UncertaintySampler", "units": spare}})
     )
     m = Memory(p.root)
     mistake = {"label": pipeline.classes[labels[0]], "model": pipeline.classes[(labels[0] + 1) % 4]}
-    a = m.add("mistake", "1/1/1", "system", 1, unit=int(units[0]), meta=mistake)
-    b = m.add("mistake", "1/1/1", "system", 1, unit=int(units[1]), meta=mistake)
+    a = m.add("review", "1/1/1", "system", 1, unit=int(units[0]), meta=mistake)
+    b = m.add("review", "1/1/1", "system", 1, unit=int(units[1]), meta=mistake)
     ra, rb = tmp_path / "j1_00", tmp_path / "j1_01"
     ra.mkdir()
     rb.mkdir()
@@ -152,16 +152,16 @@ def test_review_moves_a_defender_to_the_fill_samplers_site_and_leaves_a_correcto
         return out
 
     o = _call(env_a, fa)
-    assert o["early"].is_error and "claim a mistake task" in _text(o["early"])
+    assert o["early"].is_error and "claim a review task" in _text(o["early"])
     assert o["bad"].is_error and "correct or defend" in _text(o["bad"])
     text = _text(o["ok"])
     st = m.state()
     sim = m.claims(st)["j1_00"]  # the job's answer labels the fill sampler's site
-    assert sim.kind == "uncertain"
-    head = f"{a}: defended; the label stays.\n# {sim.id} · uncertain"
+    assert sim.kind == "label"
+    head = f"{a}: defended; the label stays.\n# {sim.id} · label"
     assert not o["ok"].is_error and text.startswith(head)
     assert "`read` now serves unit" in text and "map says" not in text
-    assert o["again"].is_error and "claim a mistake task" in _text(o["again"])  # it is done
+    assert o["again"].is_error and "claim a review task" in _text(o["again"])  # it is done
     assert not o["read"].is_error
     assert sim.status == "claimed" and sim.by == "j1_00" and sim.creator == "j1_00"
     assert sim.unit not in set(units) and sim.iteration == 1 and sim.meta["mistake"] == a

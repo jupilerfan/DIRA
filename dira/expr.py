@@ -54,6 +54,16 @@ def _eval(node: ast.AST, bands: dict[str, np.ndarray]):
     raise ValueError(f"unsupported syntax {type(node).__name__}; use + - * / ** ( ) and bands")
 
 
+def names(expr: str) -> set[str]:
+    """The band names `expr` uses (function names aside); none when it does not parse."""
+    try:
+        tree = ast.parse(expr.strip(), mode="eval")
+    except SyntaxError:
+        return set()
+    funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and id(n) not in funcs}
+
+
 def evaluate(expr: str, bands: dict[str, np.ndarray]) -> np.ndarray:
     """Evaluate `expr` over band arrays of one shape. Division by ~0 gives NaN."""
     try:

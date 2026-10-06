@@ -70,7 +70,8 @@ def events(rec: Record, side: int, runs: dict) -> list[dict]:
             it, kind = int(e["iteration"]), e["kind"]
         meta = e.get("meta") or {}
         by = e.get("by") or meta.get("found_by") or (rec.creator if e["op"] == "add" else None)
-        job = f"judge{it - (1 if kind in TASK_KINDS else 0)}" if by == "judge" else by
+        judged = by in ("judge", "JudgeSampler")  # a finding, or a task the judge posted
+        job = f"judge{it - (1 if kind in TASK_KINDS else 0)}" if judged else by
         ev = {"n": e["n"], "t": e["t"], "op": e["op"], "id": rec.id, "it": it, "by": by}
         ev |= {"job": job if job in runs else None, "kind": kind}
         ev |= {k: e[k] for k in ("reason", "decision", "next", "similar") if e.get(k)}

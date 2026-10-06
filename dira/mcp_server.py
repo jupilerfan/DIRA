@@ -116,55 +116,49 @@ def build(cfg) -> Pipeline:
 ## Dataset (`dira.Dataset`, abstract)
 
 A dataset declares the imagery and reads it around a WGS84 point, so datasets need not share a
-grid: a basemap, another period or another region read the same way. The pipeline's own imagery
-(the first dataset) also defines the map: mapping units form a square grid, `side` rows by
-`side` columns of `unit_m` meters, grouped in `cells_side` x `cells_side` square cells. A unit's
-id is `row * side + col`, with row 0 at the top.
+grid: a basemap, another period or another region read the same way. Every point is longitude
+first.
 
 Every dataset declares these attributes:
 
 - `description`: the first sentence agents read about the imagery.
 - `bands: dict[str, str]`: band names and their descriptions, in the order `read` returns them.
-- `unit_m: float`: the width of the square a read averages and outlines, in meters.
+- `unit_m: float`: the width of the square a read averages and outlines, in meters. For the
+  pipeline's own imagery it is also the map's pixel.
 
-The pipeline's own imagery also declares the grid:
+The pipeline's own imagery (the first dataset) also says where the map lies:
 
-- `side: int`, `cells_side: int`: units per side of the grid and cells per side; `side` is a
-  multiple of `cells_side`.
-- `crs` and `unit_transform`: the coordinate reference system and the affine transform of the
-  unit grid (one pixel per unit), used to write the map and locate units.
+- `crs`: the coordinate reference system the map is written in.
+- `bounds: (west, south, east, north)`: the area to map, in `crs` units.
 
-Optional, with defaults: `name` (the `type` a read call names; the lower-case class name),
+Optional, with defaults: `name` (the `dataset` a read call names; the lower-case class name),
 `times: list[str] | None` (labels of the time axis; when set, the `read` tool gains `period`
-and `stat`, tables show one row per step, and images default to `default_times`),
+and `stat`, and tables and images show every step unless the agent picks some),
 `true_color: tuple[str, str, str] | None` (bands of the default image; `None` shows the first
 band in grayscale), `stretch: (lo, hi) | None` (the fixed display range of true color; `None`
-stretches each image to its 2..98 percentiles), and `valid` (a Boolean array of shape
-`(n_units,)`; the loop only samples, maps, and scores units that have imagery).
+stretches each image to its 2..98 percentiles), and `cell_m: float` (the width of the blocks
+cross-validation holds out; about a quarter of the map by default).
 
-Implement these methods:
+Implement one method:
 
-- `read(lon, lat, width_m, times) -> (T, B, H, W) float32`: a square centered on the WGS84
-  point, `width_m` meters across, bands in `bands` order, NaN where data is missing. `times`
-  holds 0-based indices into `times`, or `None` for every step; static data returns `T = 1`.
-- `region(fx0, fy0, fx1, fy1, out_px, times) -> (T, B, out_px, out_px) float32`: a box given
-  as fractions of the grid (x right, y down), resized to `out_px` pixels per side through
-  overviews. Only the pipeline's own imagery needs it.
+- `read(lon, lat, width_m, bands=None, times=None, px=None) -> (T, len(bands), H, W) float32`: a
+  square centered on the WGS84 point, `width_m` meters across, NaN where data is missing.
+  `bands` names the bands to return, in that order (`None`: every band). `times` holds 0-based
+  indices into `times` (`None`: every step; static data returns `T = 1`). `px` is the pixels
+  per side of the result (`None`: the native resolution); the judge's views and the explore
+  views ask for wide squares at `px` = 448, so serve them from overviews.
 
-Override when the data has more to say: `grid_shape() -> (rows, cols)` of units that carry
-data (the rest is padding), `default_times(lon, lat) -> list[int]` (the steps an image there
-shows without `period`; the judge and region views use them too), and `quality(lon, lat) ->
-dict[str, Sequence] | None` (extra per-step table columns of length `T`, such as scene counts).
-
-Everything else derives from the declaration: `n_units`, `n_cells`, `cell_m`, `unit_cell`
-(cell id per unit), `unit_xy` (unit centers), `lonlat(unit)` and `center(unit)` (its WGS84
-point, where reads at the unit go), and `units_in(cells)`.
+DIRA does the rest. It evaluates formulas such as NDVI, asking `read` only for the bands they
+use. It lays the map's grid over `bounds`: units of `unit_m`, `grid_shape() -> (rows, cols)`
+of them, padded to a square of whole cells. It finds the units with imagery with one
+low-resolution read per cell, and it gives `n_units`, `n_cells`, `cell_units`, `unit_cell` (cell
+id per unit), `unit_xy` (unit centers), `center(unit)` (its WGS84 point, where reads at the unit
+go), and `units_in(cells)`. A dataset can add methods of its own; DIRA does not call them.
 
 ```python
 import math
 
 import numpy as np
-from rasterio.transform import from_origin
 from rasterio.warp import transform
 from dira import Dataset
 
@@ -172,40 +166,37 @@ from dira import Dataset
 class Noise(Dataset):
     description = "Synthetic three-band noise, 10 m units, UTM zone 18N."
     bands = {"r": "red", "g": "green", "b": "blue"}
-    unit_m, side, cells_side = 10.0, 64, 4
+    unit_m = 10.0
     true_color = ("r", "g", "b")
     crs = "EPSG:32618"
-    unit_transform = from_origin(400000.0, 4300000.0, 10.0, 10.0)
+    bounds = (400000.0, 4299360.0, 400640.0, 4300000.0)
 
     def __init__(self):
-        self.img = np.random.default_rng(0).random((3, self.side, self.side), dtype=np.float32)
+        self.img = np.random.default_rng(0).random((3, 64, 64), dtype=np.float32)
 
-    def read(self, lon, lat, width_m, times):
+    def read(self, lon, lat, width_m, bands=None, times=None, px=None):
         (x,), (y,) = transform("EPSG:4326", self.crs, [lon], [lat])
-        col, row = (math.floor(v) for v in ~self.unit_transform * (x, y))
-        half = int(round(width_m / self.unit_m)) // 2
-        if not (0 <= row < self.side and 0 <= col < self.side):
-            return np.full((1, 3, 2 * half + 1, 2 * half + 1), np.nan, np.float32)
-        pad = np.pad(self.img, ((0, 0), (half, half), (half, half)), constant_values=np.nan)
-        return pad[None, :, row : row + 2 * half + 1, col : col + 2 * half + 1]
-
-    def region(self, fx0, fy0, fx1, fy1, out_px, times):
-        f = (np.arange(out_px) + 0.5) / out_px
-        r = np.clip((fy0 + (fy1 - fy0) * f) * self.side, 0, self.side - 1).astype(int)
-        c = np.clip((fx0 + (fx1 - fx0) * f) * self.side, 0, self.side - 1).astype(int)
-        return self.img[None][:, :, r][:, :, :, c]
+        west, _, _, north = self.bounds
+        n = max(1, round(width_m / self.unit_m))  # pixels across
+        col0 = math.floor((x - west) / self.unit_m - n / 2 + 0.5)
+        row0 = math.floor((north - y) / self.unit_m - n / 2 + 0.5)
+        img = self.img[[list(self.bands).index(b) for b in bands or self.bands]]
+        out = np.full((len(img), n, n), np.nan, np.float32)
+        r = slice(max(row0, 0), min(row0 + n, 64))
+        c = slice(max(col0, 0), min(col0 + n, 64))
+        out[:, r.start - row0 : r.stop - row0, c.start - col0 : c.stop - col0] = img[:, r, c]
+        if px:  # nearest neighbour to px x px
+            i = np.arange(px) * n // px
+            out = out[:, i][:, :, i]
+        return out[None]
 ```
 
 The built-in `dira.RasterDataset` reads one GeoTIFF, static or a time-major stack: T time
-steps x B bands, plane `t * B + b + 1`. It detects a stack from the JSON tags `times` (or
-`biweeks`) and `bands`, or from band descriptions named `"{time}_{band}"` where the same B
-band suffixes repeat for each time; `times=` and `bands=` override that. For a stack it
-picks the most imaged step as the default view, reports each step's imaged share in a
-`valid` column, and reads the view step's true color for the judge. Override `plane_index(t, b)`
-for another plane order, `step_shares()` to rank the steps from a quality tag instead of the
-mask, `planes(arr)` to scale raw values, and `quality(lon, lat)` for other columns.
-A JSON tag `qc` of the form `{time: {"valid_frac": share, "n_scenes": count}}` ranks the steps
-and adds a `scenes` column. `PixelStatsEncoder` uses every plane, so a stack's features hold
+steps x B bands, plane `t * B + b + 1`. It takes `bounds` from the file. It detects a stack
+from the JSON tags `times` (or `biweeks`) and `bands`, or from band descriptions named
+`"{time}_{band}"` where the same B band suffixes repeat for each time; `times=` and `bands=`
+override that. Override `plane_index(t, b)` for another plane order and `planes(arr)` to scale
+raw values. `PixelStatsEncoder` uses every plane, so a stack's features hold
 the whole series. A Sentinel-2 stack quantized to uint8 (reflectance `(q - 1) / 254`, 0 for no
 data) needs only `planes`; build it in place of `dira.Sentinel2`:
 
@@ -284,19 +275,41 @@ accepts `sample_weight`.
 
 ## Sampler
 
-Provide `pick(ctx, candidates, n) -> list[int] | list[Pick]`. Return up to `n` picks. A plain
-`int` is a unit ID from `candidates`, which contains valid, unlabeled units that are not already
-queued; it becomes a task of the sampler's `kind` attribute (default `uncertain`). A `dira.Pick`
-names a unit (`unit=`) or a sub-region of the quadtree (`path=`, such as `"3/1/4"`; `""` is the
-whole region) and may carry a `hint`, a sentence the labeler reads with the task, plus `kind` and
-`meta`. A labeler who claims a sub-region task navigates the quadtree from that region and pins
-one unit with `claim_task`.
+Provide `pick(ctx, n) -> list[Pick]`: places to label next, best first. Return `n` or more;
+DIRA keeps the first `n` it can use and skips the rest: a unit without imagery, in a held-out
+cell, already queued or picked, or already labeled (unless the pick asks for a review).
 
-The `ctx` argument is a `dira.SampleContext` object with these fields: `map_class` (-1 means
-unmapped), `uncertainty` (1 minus the highest class probability), `features`, `unit_xy`,
-`min_sep_m`, `rng` (a random number generator seeded for each iteration), and `project` (the run:
-its files, memory, and agents; `None` inside `check`, where a sampler that needs it returns
-nothing).
+A `dira.Pick` is one task:
+
+- `location`: a unit id, the row of `ctx.predicted_probs` and `ctx.features`, to label there.
+- `path`: with no location, an area to search, as quadrant digits from the whole region
+  (1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; `"2/4"`; `""` is the whole region).
+  The labeler zooms in and pins one unit with `claim_task`.
+- `meta`: extra fields of the task line. An area needs `meta["hint"]`, the sentence the labeler
+  reads; `meta["review"] = True` asks the labeler to review the label at the location.
+
+Every task names the sampler that posted it (its class name).
+
+The `ctx` argument is a `dira.SampleContext` with `predicted_probs` (`(n_units, n_classes)`, NaN
+where nothing is mapped: argmax is the class, 1 minus the max the uncertainty), `features`, `rng`
+(seeded for each iteration), `labels` (every label so far, one row each: `unit`, `label`,
+`confidence`, `reason`, `iteration`, ...), and `project`: the whole run, for anything else
+(config `project.k`, the dataset `project.pipeline.dataset`, memory, files). `project` is `None`
+inside `check`, where a sampler that needs it returns nothing. Put a sampler's own settings, such
+as a minimum distance, in its constructor. `dira.samplers.open_units(ctx)` lists the mapped units
+a new task can go to.
+
+```python
+from dira import Pick
+from dira.samplers import open_units
+
+
+class MostConfidentWater:
+    def pick(self, ctx, n):
+        units = open_units(ctx)
+        p = ctx.predicted_probs[units][:, 0]  # class 0: water
+        return [Pick(int(u)) for u in units[(-p).argsort()][: 2 * n]]
+```
 
 `Pipeline.samplers` is a list. After each training step the loop asks each sampler in order for
 the batch slots that remain. The default is `[JudgeSampler(), MistakeSampler(),
@@ -305,20 +318,20 @@ UncertaintySampler()]`:
 - `dira.JudgeSampler` runs on the iteration that closes an epoch (`[project] iters_per_epoch`,
   default `min(max_iters, 3)`; 0 turns it off). A sub-agent using `[runner] judge_model` scores
   `n_panels` paired imagery-and-map views from 1 to 10, writes judge.json, saves its findings to
-  memory, and posts up to three sub-region tasks whose hint says which class to look for and how.
-- `dira.MistakeSampler` posts a review task at each labeled unit whose label the cross-validated
+  memory, and posts up to three areas whose hint says which class to look for and how.
+- `dira.MistakeSampler` posts a review at each labeled unit whose label the cross-validated
   model disputes with high confidence, the most confident first, up to
   `[advanced] similarity_uncertainty_split` of the batch. The reviewer either corrects the label
   (its answer replaces it; an unknown answer keeps it) or defends it (the label stays and the
-  reviewer labels the fill sampler's next unlabeled site instead). `[ablation] mistakes = false`
+  reviewer labels the last sampler's next unlabeled site instead). `[ablation] mistakes = false`
   turns it off.
-- `dira.UncertaintySampler` fills the remaining slots with the least certain units of each
-  predicted class, `min_sep_m` apart. `dira.DiversitySampler` instead takes the unit nearest each
-  cluster centre of the candidates' features.
+- `dira.UncertaintySampler(min_sep_m=None)` fills the remaining slots with the least certain
+  units of each predicted class, `min_sep_m` apart (None: `[advanced] min_sep_m`).
+  `dira.DiversitySampler()` instead takes the unit nearest each cluster centre of the open units'
+  features.
 
 Replace the last entry to change how the batch is filled (`sampler=` does the same), drop an
-entry to remove that mechanism, or add your own sampler anywhere in the list. A pick that repeats
-a unit or a plain unit outside `candidates` raises an error.
+entry to remove that mechanism, or add your own sampler anywhere in the list.
 
 ## Brief (dira/BRIEF.md)
 
@@ -482,7 +495,7 @@ def setup(
             "side": int(ds.side),
             "unit_m": float(ds.unit_m),
             "n_units": int(ds.n_units),
-            "cell_m": float(ds.cell_m),
+            "cell_m": float(ds.cell_units * ds.unit_m),
             "n_cells": ds.n_cells,
         }
         if ds.tiled:  # the grid never moves once a run exists: pin it

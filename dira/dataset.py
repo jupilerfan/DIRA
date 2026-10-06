@@ -5,18 +5,19 @@
 
 Every dataset reads a square around a longitude and latitude, so datasets need not share a grid:
 a basemap, another period or another region read the same way. The pipeline's own imagery (the
-first dataset) also declares the map's grid: `side` x `side` units of `unit_m` meters, grouped in
-`cells_side` x `cells_side` square cells; a unit's id is `row * side + col`, row 0 at the top. It
-declares where the grid sits (`crs`, `unit_transform`) and reads `region`s from it; unit cells,
-centres and WGS84 positions derive here once. `dira.read` turns the declarations into the one
-`read` MCP tool the sub-agents call; the agent picks a dataset with `type`.
+first dataset) also says where the map lies: its `crs` and `bounds`. DIRA lays the map's grid
+over the bounds from there: units of `unit_m` meters, grouped in cells about `cell_m` wide,
+padded to a square; a unit's id is `row * side + col`, row 0 at the top. Which units hold
+imagery, unit cells, centres and WGS84 positions derive here once. `dira.read` turns the
+declarations into the one `read` MCP tool the sub-agents call; the agent picks a dataset by name.
 """
 
 from __future__ import annotations
 
+import math
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from functools import cached_property
 from typing import Any
 
@@ -28,21 +29,18 @@ IO_LOCK = threading.Lock()  # around every dataset read from the unit server's t
 class Dataset(ABC):
     # ---- declare
     description: str  # one sentence the agent reads first: sensor, period, resolution, place
-    bands: dict[str, str]  # band name -> short description, in the order `window` returns them
+    bands: dict[str, str]  # band name -> short description, in the order `read` returns them
     unit_m: float  # side of the square the agent labels, averaged for numbers, outlined in red
-    name: str  # the `type` a read call may name; the first class's lower-case name unless set
+    name: str  # the `dataset` a read call may name; the first class's lower-case name unless set
     times: list[str] | None = None  # labels of the time axis; None for static data
     true_color: tuple[str, str, str] | None = None  # bands of the default image; None: first band
     stretch: tuple | None = None  # (lo, hi) of the true-color image; None: 2..98 percentiles
-    # ---- the pipeline's own imagery declares the map's grid; other datasets need not
-    side: int  # units per side of the square grid
-    cells_side: int  # cells per side; `side` is a multiple of it
-    valid: np.ndarray | None = None  # (n_units,) bool: units with imagery, the only ones the loop
-    # samples, maps or scores; None when every unit is valid
-    crs: Any = None  # the CRS the map is written in; the primary dataset sets it
-    unit_transform: Any = None  # Affine of the unit grid, one pixel per unit; the primary sets it
+    # ---- the pipeline's own imagery says where the map lies; other datasets need not
+    crs: Any = None  # the CRS the map is written in
+    bounds: tuple[float, float, float, float] | None = None  # west, south, east, north in `crs`
+    cell_m: float | None = None  # blocks cross-validation holds out; None: about a quarter
     tiled: bool = False  # True: read from tiles (`dira.tiles`); no array over every unit exists
-    min_zoom: int = 0  # the widest quadtree view a region read serves
+    min_zoom: int = 0  # the widest quadtree view a tiled read serves
 
     def __init_subclass__(cls, **kw):
         super().__init_subclass__(**kw)
@@ -52,32 +50,81 @@ class Dataset(ABC):
     # ---- implement
     @abstractmethod
     def read(
-        self, lon: float, lat: float, width_m: float, times: Sequence[int] | None
+        self,
+        lon: float,
+        lat: float,
+        width_m: float,
+        bands: Sequence[str] | None = None,
+        times: Sequence[int] | None = None,
+        px: int | None = None,
     ) -> np.ndarray:
-        """(T, B, H, W) float32 square `width_m` across, centered on the WGS84 point, every
-        band in `bands` order, NaN where there is no data. `times` are indices into `times`
-        (None = all; static data returns T = 1)."""
+        """(T, len(bands), H, W) float32: a square `width_m` across, centered on the WGS84
+        point, NaN where there is no data. `bands` names the bands to return, in that order (None:
+        every band, in `bands` order); `times` are indices into `times` (None: every step; static
+        data returns T = 1); `px` is the pixels per side (None: the native resolution)."""
 
-    def region(
-        self, fx0: float, fy0: float, fx1: float, fy1: float, out_px: int, times: Sequence[int]
-    ) -> np.ndarray:
-        """(T, B, out_px, out_px) float32 of the grid box given as fractions of the grid (x right,
-        y down), decimated or enlarged to `out_px`, one step per index in `times` (static data
-        returns T = 1). The pipeline's own imagery implements it; secondary datasets need not."""
-        raise NotImplementedError(f"{self.name} has no region read")
-
-    # ---- override when the data has more to say
+    # ---- the grid DIRA maps on, from `crs`, `bounds`, `unit_m` and `cell_m`
     def grid_shape(self) -> tuple[int, int]:
-        """(rows, cols) of units that carry data, from the top-left; the rest is padding."""
-        return int(self.side), int(self.side)
+        """(rows, cols) of units that cover `bounds`, from the top-left; the rest is padding."""
+        if self.bounds is None:
+            raise ValueError(
+                f"{self.name} declares no bounds: the map's dataset needs crs and bounds"
+            )
+        west, south, east, north = (float(v) for v in self.bounds)
+        u = float(self.unit_m)
+        return max(1, math.ceil((north - south) / u - 1e-9)), max(
+            1, math.ceil((east - west) / u - 1e-9)
+        )
 
-    def default_times(self, lon: float, lat: float) -> list[int]:
-        """Time indices shown at the point when the agent asks for an image without `period`."""
-        return [len(self.times) - 1] if self.times else []
+    @cached_property
+    def _layout(self) -> tuple[int, int]:
+        """(side, cells_side): `grid_shape()` padded to a square of whole cells."""
+        from dira.raster import cell_units_from, grid_for
 
-    def quality(self, lon: float, lat: float) -> Mapping[str, Sequence] | None:
-        """Extra per-time table columns at the point, name -> length-T values (e.g. scenes)."""
-        return None
+        rows, cols = self.grid_shape()
+        g = grid_for(cols, rows, 1, cell_units_from(self.cell_m, float(self.unit_m)))
+        return g.side, g.cells_side
+
+    @cached_property
+    def side(self) -> int:
+        """Units per side of the square grid."""
+        return self._layout[0]
+
+    @cached_property
+    def cells_side(self) -> int:
+        """Cells per side of the square grid."""
+        return self._layout[1]
+
+    @cached_property
+    def unit_transform(self) -> Any:
+        """Affine of the unit grid, one pixel per unit, from the top-left of `bounds`."""
+        if self.bounds is None:
+            return None
+        from rasterio.transform import from_origin
+
+        u = float(self.unit_m)
+        return from_origin(float(self.bounds[0]), float(self.bounds[3]), u, u)
+
+    @cached_property
+    def valid(self) -> np.ndarray | None:
+        """(n_units,) bool: units where any time step of the first band holds data, from one
+        low-resolution read per cell; None when every unit does."""
+        cu, n_side, side = int(self.cell_units), int(self.cells_side), int(self.side)
+        first = [next(iter(self.bands))]
+        out = np.zeros(self.n_units, dtype=bool)
+        for cell in range(self.n_cells):
+            cr, cc = divmod(cell, n_side)
+            lon, lat = self.point((cr + 0.5) * cu, (cc + 0.5) * cu)
+            with IO_LOCK:
+                arr = np.asarray(self.read(lon, lat, cu * float(self.unit_m), first, None, cu))
+            if arr.shape[-2:] != (cu, cu):
+                raise ValueError(
+                    f"{self.name}.read(px={cu}) returned {arr.shape}, expected {cu} x {cu}"
+                )
+            rows = np.arange(cr * cu, (cr + 1) * cu)[:, None]
+            cols = np.arange(cc * cu, (cc + 1) * cu)[None, :]
+            out[(rows * side + cols).ravel()] = np.isfinite(arr).any(axis=(0, 1)).ravel()
+        return None if out.all() else out
 
     # ---- derived from the declaration
     @property
@@ -91,10 +138,6 @@ class Dataset(ABC):
     @property
     def cell_units(self) -> int:
         return int(self.side) // int(self.cells_side)
-
-    @property
-    def cell_m(self) -> float:
-        return self.cell_units * float(self.unit_m)
 
     @cached_property
     def unit_cell(self) -> np.ndarray:
@@ -115,16 +158,20 @@ class Dataset(ABC):
         x, y = xy(self.unit_transform, rows, cols)
         return np.stack([x, y], axis=1).astype(np.float32)
 
+    def point(self, row: float, col: float) -> tuple[float, float]:
+        """WGS84 (lon, lat) of a point of the grid in units, (0, 0) its top-left corner."""
+        from rasterio.warp import transform
+
+        x, y = self.unit_transform * (float(col), float(row))
+        (lon,), (lat,) = transform(self.crs, "EPSG:4326", [float(x)], [float(y)])
+        return float(lon), float(lat)
+
     def lonlat(self, unit: int) -> tuple[float, float] | None:
         """WGS84 center of the unit, for the location line; None when not georeferenced."""
         if self.crs is None or self.unit_transform is None:
             return None
-        from rasterio.warp import transform
-
         row, col = divmod(int(unit), int(self.side))
-        x, y = self.unit_transform * (col + 0.5, row + 0.5)
-        lon, lat = transform(self.crs, "EPSG:4326", [float(x)], [float(y)])
-        return float(lon[0]), float(lat[0])
+        return self.point(row + 0.5, col + 0.5)
 
     def center(self, unit: int) -> tuple[float, float]:
         """WGS84 center (lon, lat) of the unit: the point a read at the unit goes to."""

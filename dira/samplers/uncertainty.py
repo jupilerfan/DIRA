@@ -77,3 +77,20 @@ def top_n_per_class(
         rest = ~np.isin(units, out)
         out += top_n(units[rest], scores[rest], n - len(out), xy, min_sep, picked)
     return out
+
+
+def with_spares(
+    units: np.ndarray,
+    scores: np.ndarray,
+    classes: np.ndarray,
+    n: int,
+    xy: np.ndarray | None = None,
+    min_sep: float = 0.0,
+) -> list[int]:
+    """`top_n_per_class` for `n`, then up to `n` more, spaced from them: the batch first, and
+    spares for the places DIRA cannot use."""
+    units, scores, classes = (np.asarray(x) for x in (units, scores, classes))
+    first = top_n_per_class(units, scores, classes, n, None, xy, min_sep)
+    rest = ~np.isin(units, first)
+    spare = top_n_per_class(units[rest], scores[rest], classes[rest], n, None, xy, min_sep, first)
+    return first + spare

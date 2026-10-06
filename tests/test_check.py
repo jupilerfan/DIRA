@@ -18,7 +18,7 @@ def test_demo_pipeline_passes_with_timings(project_dir):
     o = out["sampler"]  # the loop's spacing rule keeps picks 140 m apart inside four cells
     assert o["names"] == ["JudgeSampler", "MistakeSampler", "UncertaintySampler"]
     assert 1 <= o["picked"] <= o["asked"] == 10
-    assert {"read_s", "region_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
+    assert {"read_s", "view_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
     assert out["timings"]["read_s"] < 0.5
 
 
@@ -54,6 +54,8 @@ import numpy as np
 import pytest
 from sklearn.neighbors import KNeighborsClassifier
 
+import dira.samplers
+
 
 class Means:
     def __init__(self, data):
@@ -71,8 +73,9 @@ class Nearest:
 
 
 class Random:
-    def pick(self, ctx, candidates, n):
-        return ctx.rng.choice(candidates, size=min(n, len(candidates)), replace=False).tolist()
+    def pick(self, ctx, n):
+        units = dira.samplers.open_units(ctx)
+        return [dira.samplers.Pick(int(u)) for u in ctx.rng.permutation(units)]
 """
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))

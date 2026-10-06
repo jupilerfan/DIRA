@@ -52,7 +52,9 @@ def test_declaration(pipeline):
     assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
     doc = read.describe(pipeline.datasets, _unit(ds))
     assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
-    assert ds.region(0, 0, 1, 1, 32, [0]).shape == (1, len(ds.bands), 32, 32)
+    ll = ds.center(_unit(ds))
+    assert ds.read(*ll, ds.side * ds.unit_m, None, [0], 32).shape == (1, len(ds.bands), 32, 32)
+    assert ds.read(*ll, 7 * ds.unit_m, [list(ds.bands)[-1]]).shape[:2] == (_steps(ds), 1)
     h, w = ds.grid_shape()
     assert h <= ds.side and w <= ds.side and ds.unit_transform is not None
 
@@ -70,7 +72,8 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
     ds = pipeline.dataset
     u = _unit(ds)
     read_ = read.tools(pipeline.datasets, u)["read"]
-    out = read_(buffer=4 * ds.unit_m)
+    one = {"period": [1]} if ds.times else {}  # without period a stack shows every step
+    out = read_(buffer=4 * ds.unit_m, **one)
     assert len(out) == 2 and isinstance(out[0], str) and "outlined in red" in out[0]
     arr = png_array(out[1].data)
     assert arr.shape == (read.OUT_PX, read.OUT_PX, 3)
@@ -81,8 +84,9 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
     assert abs((xs.min() + xs.max()) / 2 - mid) <= 1.5
     assert ys.max() - ys.min() >= 8  # a hollow frame the fake labeler can sample inside
     for b in (2 * ds.unit_m, 50 * ds.unit_m):
-        assert f"{2 * b:g} m across" in read_(buffer=b)[0]
-    params = {"bands", "buffer", "expression", "at"} | ({"period", "stat"} if ds.times else set())
+        assert f"{2 * b:g} m across" in read_(buffer=b, **one)[0]
+    params = {"bands", "buffer", "expression", "lon", "lat"}
+    params |= {"period", "stat"} if ds.times else set()
     assert set(inspect.signature(read_).parameters) == params
 
 
@@ -109,7 +113,7 @@ def test_read_images_and_tables(pipeline):
         {"bands": [names[0], names[0]], "buffer": b},
         {"buffer": 0},
         {"buffer": 101 * ds.unit_m},
-        {"type": "csv"},
+        {"dataset": "csv"},
         {"stat": "argmax"},
     ):
         with pytest.raises(ValueError):
@@ -121,14 +125,17 @@ def test_at_reads_another_place_like_a_labeler_there(pipeline):
     u, v = int(ds.valid_units[0]), int(ds.valid_units[-1])
     lon, lat = ds.lonlat(v)
     read_ = read.tools(pipeline.datasets, u)["read"]
-    assert read_(at=[lat, lon]) == read.tools(pipeline.datasets, v)["read"]()
-    cap = read_(at=[lat, lon], buffer=4 * ds.unit_m)[0]
-    assert f"at {lat:.5f}, {lon:.5f} is outlined" in cap and "to label" not in cap
+    assert read_(lon=lon, lat=lat) == read.tools(pipeline.datasets, v)["read"]()
+    cap = read_(lon=lon, lat=lat, buffer=4 * ds.unit_m)[0]
+    assert f"at lon {lon:.5f}, lat {lat:.5f}" in cap and "to label" not in cap
     with pytest.raises(ValueError, match="no .* data at"):
-        read_(at=[lat + 1, lon])
-    assert read.tools(pipeline.datasets)["read"](at=[lat, lon]) == read_(at=[lat, lon])
+        read_(lon=lon, lat=lat + 1)
+    with pytest.raises(ValueError, match="both"):
+        read_(lon=lon)
+    assert read.tools(pipeline.datasets)["read"](lon=lon, lat=lat) == read_(lon=lon, lat=lat)
     off = read.tools(pipeline.datasets, u, at=False)["read"]
-    assert "at" not in inspect.signature(off).parameters and "at: [" not in (off.__doc__ or "")
+    assert not {"lon", "lat"} & set(inspect.signature(off).parameters)
+    assert "lon, lat:" not in (off.__doc__ or "")
 
 
 def test_dataset_reads_never_overlap(pipeline, monkeypatch):
@@ -138,12 +145,12 @@ def test_dataset_reads_never_overlap(pipeline, monkeypatch):
     lock = threading.Lock()
     original = type(ds).read
 
-    def slow(self, lon, lat, width_m, times):
+    def slow(self, lon, lat, width_m, bands=None, times=None, px=None):
         with lock:
             state["active"] += 1
             state["peak"] = max(state["peak"], state["active"])
         time.sleep(0.02)
-        out = original(self, lon, lat, width_m, times)
+        out = original(self, lon, lat, width_m, bands, times, px)
         with lock:
             state["active"] -= 1
         return out
@@ -192,7 +199,8 @@ Basemap = type("Basemap", (Noise,), {"name": "basemap", "stretch": None})
 def test_minimal_custom_dataset_passes_check():
     ds, base = Noise(), Basemap()
     assert (ds.name, base.name) == ("noise", "basemap")
-    assert ds.n_units == 4096 and ds.n_cells == 16 and ds.cell_m == 160.0
+    assert ds.n_units == 4096 and ds.n_cells == 16 and ds.cell_units * ds.unit_m == 160.0
+    assert ds.grid_shape() == (64, 64) and ds.valid is None
     xy, ll = ds.unit_xy, ds.lonlat(0)
     assert ds.unit_cell[0] == 0 and ds.unit_cell[-1] == 15 and xy is not None and ll is not None
     assert xy.shape == (4096, 2) and xy[0].tolist() == [400005.0, 4299995.0]
@@ -205,6 +213,6 @@ def test_minimal_custom_dataset_passes_check():
     u = check._dataset(pipeline, out)
     assert out["dataset"]["n_cells"] == 16 and out["dataset"]["crs"] == "EPSG:32618"
     read_ = read.tools(pipeline.datasets, u)["read"]
-    img = read_(type="basemap", buffer=4 * ds.unit_m)
+    img = read_(dataset="basemap", buffer=4 * ds.unit_m)
     assert len(img) == 2 and "true color" in img[0]
     assert len(read_().splitlines()) == 2

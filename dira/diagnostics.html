@@ -177,11 +177,8 @@ if (typeof L === 'undefined') {
 // every kind of record, in legend order, on a flat palette of five colors
 const C = {unsure: '#1e8bff', pick: '#9a9a96', wrong: '#e5322d', note: '#f5a300', judge: '#8b5cf6', doc: '#3d3d3b'};
 const KIND = {
-  uncertain: {act: 'Uncertain', c: C.unsure, g: '?'},
-  seed:      {act: 'Seed',      c: C.pick,   g: '·'},
-  random:    {act: 'Random',    c: C.pick,   g: '·'},
-  mistake:   {act: 'Mistake',   c: C.wrong,  g: '!'},
-  similar:   {act: 'Similar',   c: C.wrong,  g: '≈'},
+  label:     {act: 'Label',     c: C.unsure, g: '?'},
+  review:    {act: 'Review',    c: C.wrong,  g: '!'},
   note:      {act: 'Note',      c: C.note,   g: '✎'},
   judge:     {act: 'Finding',   c: C.judge,  g: '★'},
   explore:   {act: 'Explore',   c: C.judge,  g: '◎'},
@@ -194,7 +191,7 @@ const TASKS = new Set(D.task_kinds);
 const COLOR = Object.fromEntries(KINDS.map(k => [k, KIND[k].c]));
 const RGB = Object.fromEntries(KINDS.map(k => [k, [1, 3, 5].map(i => parseInt(COLOR[k].slice(i, i + 2), 16))]));
 const rgba = (k, a) => `rgba(${RGB[k][0]},${RGB[k][1]},${RGB[k][2]},${a})`;
-const BASE_R = {seed: 9.5, uncertain: 9.5, random: 9.5, explore: 11, mistake: 10, similar: 9.5};
+const BASE_R = {label: 9.5, explore: 11, review: 10};
 const STICKER = 26;  // px at the fitted zoom
 const REC = Object.fromEntries(D.records.map(r => [r.id, r]));
 const EV_OF = {};

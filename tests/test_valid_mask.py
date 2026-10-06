@@ -35,7 +35,7 @@ def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     assert p.k["seed_cells"] > len(imaged) and set(out["cells"]) == imaged  # capped, none empty
     fabricate(p, n_mistakes=5)
     res = sample.sample(p)
-    picks = np.array(res["uncertain"], int)
+    picks = np.array(res["new_sites"], int)
     assert len(picks) and valid[picks].all()
 
 
@@ -93,8 +93,8 @@ def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     pipeline = p.pipeline
     _mask(pipeline, lambda r, c: (r >= 32) | (c >= 32))
     m = Memory(p.root)
-    pick = Pick("explore", hint="water", creator="judge", meta={"view": None})
-    (gid,) = meta.post(p, m, [pick], 0)
+    pick = Pick(meta={"hint": "water", "view": None})
+    (gid,) = meta.post(p, m, [("JudgeSampler", pick)], 0)
     m.pick([gid], "j0_00")
     ex = spatial.Explorer(p, pipeline, m, "j0_00")
     cap, _ = ex.view()

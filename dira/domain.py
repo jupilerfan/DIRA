@@ -19,6 +19,7 @@ DOMAIN = "domain.npy"
 TILES = "domain_tiles.json"
 MAP = "map_class.npy"
 UNC = "uncertainty.npy"
+PROBS = "probs.npy"
 
 
 def positions(sorted_units: np.ndarray, units) -> tuple[np.ndarray, np.ndarray]:
@@ -72,9 +73,11 @@ def save(
     map_class: np.ndarray,
     unc: np.ndarray,
     tiles: list[str] | None = None,
+    probs: np.ndarray | None = None,
 ) -> None:
-    """An iteration's map: dense when `units` is None, else aligned to the domain's units. Each
-    file lands whole, map_class.npy last: a reader that sees it sees the rest."""
+    """An iteration's map: dense when `units` is None, else aligned to the domain's units, with
+    the class probabilities behind it (`probs`, float16). Each file lands whole, map_class.npy
+    last: a reader that sees it sees the rest."""
     from dira.core import part_path, write_atomic
 
     def put(name: str, a: np.ndarray) -> None:
@@ -86,6 +89,8 @@ def save(
         put(DOMAIN, np.asarray(units, dtype=np.int64))
     if tiles is not None:
         write_atomic(it / TILES, json.dumps(sorted(tiles)))
+    if probs is not None:
+        put(PROBS, np.asarray(probs, dtype=np.float16))
     put(UNC, np.asarray(unc, dtype=np.float32))
     put(MAP, np.asarray(map_class, dtype=np.int16))
 
@@ -93,26 +98,45 @@ def save(
 def drop(it: Path) -> None:
     """Delete an iteration's map, map_class.npy first: a reader that sees it sees the rest. The
     list of tiles it mapped stays."""
-    for name in (MAP, UNC, DOMAIN):
+    for name in (MAP, UNC, PROBS, DOMAIN):
         (it / name).unlink(missing_ok=True)
+
+
+def _over_domain(it: Path, values: np.ndarray, fill):
+    """`values` as saved: over every unit, or aligned to the domain beside them."""
+    if not (it / DOMAIN).exists():
+        return values
+    return UnitMap(np.load(it / DOMAIN), values, fill)
 
 
 def load_map(it: Path):
     """An iteration's class map alone, dense or over the domain."""
-    mc = np.load(it / "map_class.npy")
-    if not (it / DOMAIN).exists():
-        return mc
-    return UnitMap(np.load(it / DOMAIN), mc, -1)
+    return _over_domain(it, np.load(it / MAP), -1)
 
 
 def load(it: Path) -> tuple:
     """(map_class, uncertainty) of an iteration: arrays over every unit, or `UnitMap`s over the
     domain (-1 and NaN outside it)."""
-    mc, unc = np.load(it / "map_class.npy"), np.load(it / "uncertainty.npy")
-    if not (it / DOMAIN).exists():
-        return mc, unc
-    units = np.load(it / DOMAIN)
-    return UnitMap(units, mc, -1), UnitMap(units, unc, np.nan)
+    unc = _over_domain(it, np.load(it / UNC), np.nan)
+    return load_map(it), unc
+
+
+def load_probs(it: Path, k: int):
+    """(units, k) class probabilities of an iteration, NaN where nothing is mapped: an array over
+    every unit, or a `UnitMap` over the domain. Runs from before Oct 2026 kept no probs.npy; for
+    them the map's class gets 1 - uncertainty and the others share the rest, so argmax and
+    1 - max give back the map and its uncertainty."""
+    if (it / PROBS).exists():
+        P = np.load(it / PROBS)
+    else:
+        mc, unc = np.load(it / MAP), np.load(it / UNC)
+        top = (1.0 - unc).astype(np.float32)
+        rest = np.minimum(unc / max(k - 1, 1), np.maximum(top - 1e-3, 0.0))
+        P = np.repeat(rest[:, None], k, axis=1).astype(np.float32)
+        on = mc >= 0
+        P[np.flatnonzero(on), mc[on]] = top[on]
+        P[~on] = np.nan
+    return _over_domain(it, P, np.nan)
 
 
 def tiles(it: Path) -> list[str] | None:

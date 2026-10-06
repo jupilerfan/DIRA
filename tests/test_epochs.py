@@ -5,8 +5,6 @@
 and uncertain picks still happen every iteration, and the stop rule reads the judge's verdicts
 wherever they fall."""
 
-import numpy as np
-
 from dira import export, loop, sample, stop
 from dira.judge import due
 from dira.samplers.judge import JudgeSampler
@@ -34,7 +32,7 @@ def test_zero_disables_the_judge(synthetic_project):
     p.meta["constants"]["iters_per_epoch"] = 0
     fabricate(p, n_mistakes=0)
     assert not due(p) and not p.judged
-    assert JudgeSampler().pick(sample.context(p), np.array([], dtype=int), 3) == []
+    assert JudgeSampler().pick(sample.context(p), 3) == []
     assert not (p.it_dir(0) / "judge.json").exists()
     assert "no judge" in open(export.export(p, 0)["report"]).read()
 

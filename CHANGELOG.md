@@ -27,6 +27,26 @@ All notable changes to DIRA are listed here. The format follows
   own imagery declares a grid; a secondary dataset declares `description`, `bands` and `unit_m`
   and reads at the point, so it no longer has to share the primary grid.
 - `check` reports `read_s` instead of `window_s`.
+- The `Dataset` contract is smaller. `read(lon, lat, width_m, bands=None, times=None, px=None)`
+  takes the bands to return and an output size; the judge's and explore views use it, so
+  `region` is gone. The map's dataset declares `crs` and `bounds` (west, south, east, north) and
+  optionally `cell_m`; DIRA lays out the grid and finds the units with imagery, so `side`,
+  `cells_side`, `unit_transform` and `valid` are no longer declared. `default_times` and
+  `quality` are gone: a read without `period` returns every time step, images included, and
+  the table has no `valid` or `scenes` columns.
+- The `read` tool's `type` is now `dataset`, and `at=[lat, lon]` is now `lon=` and `lat=`. Every
+  point DIRA writes is longitude first, task lines included.
+- `check` reports `view_s` instead of `region_s`.
+- The `Sampler` contract is smaller. `pick(ctx, n)` returns `Pick`s best first, and DIRA keeps
+  the first `n` it can use, so `candidates` is gone. A `Pick` is a `location` (a unit id) or a
+  `path`, plus `meta`; `hint` moved into `meta`, and `meta["review"]` asks for a review. `ctx`
+  holds `predicted_probs`, `features`, `rng`, `labels` and `project`; `map_class`,
+  `uncertainty`, `unit_xy`, `min_sep_m` and `queued` are gone, and `UncertaintySampler` and
+  `DiversitySampler` take `min_sep_m`. A sampler's old `pick(ctx, candidates, n)` fails with the
+  fix. Each iteration saves `probs.npy`.
+- Tasks name the sampler that posted them, and `kind` is gone: a task is `label`, `review` or
+  `explore`, read off the pick. Memory logs from older runs read in the new names. `next.json`
+  reports `n_reviews`, `new_sites`, `new_by_class` and `tasks` by sampler.
 
 ## [0.1.0] - Unreleased
 

@@ -399,6 +399,7 @@ class TiledDataset(RasterDataset):
         self.transform = Affine(self.res, 0.0, x0, 0.0, -self.res, y0)
         self.unit_transform = self.transform @ Affine.scale(self.unit_px)
         self.width = self.height = side * self.unit_px
+        self.bounds = (x0, y0 - self.height * self.res, x0 + self.width * self.res, y0)
         self.grid = Grid(self.unit_px, side, side // cell_units, cell_units, side, side)
         self.side, self.cells_side = side, side // cell_units
         self._spec = json.dumps([self.grid_spec(), type(self).__name__])
@@ -515,10 +516,9 @@ class TiledDataset(RasterDataset):
                 covered[ys, xs] = True
         return raw, covered
 
-    def region(self, fx0, fy0, fx1, fy1, out_px: int, times: Sequence[int]) -> np.ndarray:
-        n = self.side * self.unit_px
-        r0, r1 = int(round(fy0 * n)), int(round(fy1 * n))
-        c0, c1 = int(round(fx0 * n)), int(round(fx1 * n))
+    def resampled(
+        self, r0: int, c0: int, r1: int, c1: int, out_px: int, times: Sequence[int] | None
+    ) -> np.ndarray:
         if max(r1 - r0, c1 - c0) > VIEW_UNITS * self.unit_px * 1.01:
             raise ValueError(f"views on a tiled grid are at most {VIEW_UNITS} units wide")
         idx = [i for t in self._rows(times) for i in self._indexes(t)]
@@ -961,7 +961,7 @@ def inspect(root: Path | str, unit_m: float | None = None, cell_m: float | None 
             "unit_source": "pixel" if unit_m is None else "given",
             "side": int(ds.side),
             "n_units": int(ds.side) ** 2,
-            "cell_m": ds.cell_m,
+            "cell_m": ds.cell_units * ds.unit_m,
             "cell_units": int(ds.cell_units),
             "cell_source": "auto" if cell_m is None else "given",
             "n_cells": int(ds.n_cells),

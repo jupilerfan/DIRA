@@ -195,11 +195,11 @@ class Project:
     @property
     def judged(self) -> bool:
         """A judge reviews this run's map once per epoch and posts explore tasks: the cadence is
-        on and a sampler of that kind is in the pipeline."""
-        from dira.samplers import kind_of
+        on and a `JudgeSampler` is in the pipeline."""
+        from dira.samplers.judge import JudgeSampler
 
         return int(self.k["iters_per_epoch"]) > 0 and any(
-            kind_of(s) == "explore" for s in self.pipeline.samplers
+            isinstance(s, JudgeSampler) for s in self.pipeline.samplers
         )
 
     @property

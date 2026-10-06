@@ -16,7 +16,7 @@ from dira.config import Config
 from dira.core import Pipeline
 from dira.dataset import Dataset
 
-BUDGET = {"read_s": 0.5, "region_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
+BUDGET = {"read_s": 0.5, "view_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
 
 
 def _median(fn, n: int = 3) -> float:
@@ -50,6 +50,10 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
             )
         if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
             raise ValueError(f"{ds.name}.read at {ll}, {w} m is not a square: {arr.shape}")
+    first = next(iter(ds.bands))
+    one = ds.read(*ll, widths[-1], [first], None)
+    if one.ndim != 4 or one.shape[1] != 1:
+        raise ValueError(f"{ds.name}.read(bands=[{first!r}]) -> {one.shape}, expected (T, 1, H, W)")
 
 
 TILED_CELLS = 2  # cells a tiled check encodes: the contract, not the whole area
@@ -69,25 +73,24 @@ def _pool(pipeline: Pipeline) -> np.ndarray:
     return tds.units_in(cells)
 
 
-def _box(ds: Dataset, u: int) -> tuple[float, float, float, float]:
-    """The whole grid, or on a tiled grid two cells around `u`, as region fractions."""
-    if not ds.tiled:
-        return 0.0, 0.0, 1.0, 1.0
-    side, half = int(ds.side), int(ds.cell_units)
-    row, col = divmod(int(u), side)
-    r0, c0 = max(row - half, 0), max(col - half, 0)
-    return c0 / side, r0 / side, min(c0 + 2 * half, side) / side, min(r0 + 2 * half, side) / side
+def _view(ds: Dataset, u: int) -> tuple[tuple[float, float], float]:
+    """A wide view the judge could ask for, as a WGS84 point and a width: the whole grid, or on
+    a tiled grid two cells around `u`."""
+    if ds.tiled:
+        return ds.center(u), 2 * int(ds.cell_units) * float(ds.unit_m)
+    from dira.spatial import square_of
+
+    lon, lat, width_m = square_of(ds, "")
+    return (lon, lat), width_m
 
 
 def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> int:
     ds = pipeline.dataset
     if not isinstance(ds, Dataset):
         raise TypeError(f"datasets[0] is {type(ds).__name__}, not a dira.Dataset")
-    side, n = int(ds.side), int(ds.n_units)
-    if side % int(ds.cells_side):
-        raise ValueError(f"side {side} is not a multiple of cells_side {ds.cells_side}")
     if ds.crs is None or ds.unit_transform is None:
-        raise ValueError("datasets[0] must be georeferenced: set crs and unit_transform")
+        raise ValueError("datasets[0] must be georeferenced: set crs and bounds")
+    side, n = int(ds.side), int(ds.n_units)
     if not ds.tiled and ds.valid is not None and ds.valid.shape != (n,):
         raise ValueError(f"valid has shape {ds.valid.shape}, expected ({n},)")
     units = _pool(pipeline) if units is None else units
@@ -101,10 +104,12 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
     _declared(ds, ll, (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m))
     for d in pipeline.datasets[1:]:
         _declared(d, ll, (7 * d.unit_m,))
-    box = _box(ds, u)
-    reg = ds.region(*box, 64, [0])
+    view, view_m = _view(ds, u)
+    reg = ds.read(*view, view_m, None, [0], 64)
     if reg.shape != (1, b, 64, 64):
-        raise ValueError(f"region({box}, 64) -> {reg.shape}, expected (1, {b}, 64, 64)")
+        raise ValueError(
+            f"read(width_m={view_m:g}, px=64) -> {reg.shape}, expected (1, {b}, 64, 64)"
+        )
     tools = read.tools(pipeline.datasets, u)
     img = tools["read"](buffer=4 * ds.unit_m)
     if not (isinstance(img, list) and len(img) == 2 and isinstance(img[0], str)):
@@ -124,7 +129,7 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
     else:
         out["dataset"]["valid_share"] = 1.0 if valid is None else round(float(valid.mean()), 3)
     out["timings"]["read_s"] = round(_median(lambda: ds.read(*ll, 7 * ds.unit_m, None)), 4)
-    out["timings"]["region_s"] = round(_median(lambda: ds.region(*box, 448, [0])), 4)
+    out["timings"]["view_s"] = round(_median(lambda: ds.read(*view, view_m, None, [0], 448)), 4)
     return u
 
 
@@ -193,25 +198,24 @@ def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) ->
 
 
 def _sampler(pipeline: Pipeline, X, out: dict, cfg: Config, pool: np.ndarray) -> None:
-    from dira.config import constants_for
+    import pandas as pd
+
     from dira.domain import UnitMap
-    from dira.samplers import SampleContext, fill
+    from dira.project import LABEL_COLUMNS
+    from dira.samplers import SampleContext, fill, name_of
 
     ds = pipeline.dataset
     rng = np.random.default_rng(0)
+    k = len(pipeline.classes)
     if ds.tiled:
-        cand = pool
-        map_class = UnitMap(cand, rng.integers(0, len(pipeline.classes), size=len(cand)), -1)
-        unc = UnitMap(cand, rng.random(len(cand)).astype(np.float32), np.nan)
+        cand = np.asarray(pool, dtype=np.int64)
+        probs = UnitMap(cand, rng.dirichlet(np.ones(k), size=len(cand)), np.nan)
     else:
         cand = pipeline.units_in(pipeline.cell_ids[:4])  # a few cells: enough for the contract
-        map_class = np.full(pipeline.n_units, -1, dtype=np.int16)
-        map_class[cand] = rng.integers(0, len(pipeline.classes), size=len(cand))
-        unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
-        unc[cand] = rng.random(len(cand))
-    sep = float(constants_for(cfg, ds.unit_m)["min_sep_m"]) if ds.unit_xy is not None else 0.0
+        probs = np.full((pipeline.n_units, k), np.nan, dtype=np.float32)
+        probs[cand] = rng.dirichlet(np.ones(k), size=len(cand))
     ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out
-        map_class=map_class, uncertainty=unc, features=X, unit_xy=ds.unit_xy, min_sep_m=sep, rng=rng
+        predicted_probs=probs, features=X, rng=rng, labels=pd.DataFrame(columns=LABEL_COLUMNS)
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
@@ -219,7 +223,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, cfg: Config, pool: np.ndarray) ->
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
     if n and not picked:
         raise ValueError("no sampler picked a unit")
-    names = [type(s).__name__ for s in pipeline.samplers]
+    names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
 
 

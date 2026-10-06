@@ -507,6 +507,8 @@ class RasterDataset(Dataset):
         self._src = None
         src = self.src
         self.crs, self.transform = src.crs, src.transform
+        b = src.bounds
+        self.bounds = (float(b.left), float(b.bottom), float(b.right), float(b.top))
         self.width, self.height = int(src.width), int(src.height)
         res = res_m(src)
         self.unit_px = unit_px_for(res, unit_m)
@@ -554,7 +556,6 @@ class RasterDataset(Dataset):
             self.true_color = None
         else:
             self.true_color = (rgb[0], rgb[1], rgb[2])
-        self._step_share = np.asarray(self.step_shares(), dtype=np.float32)
         return names
 
     def _set_stretch(self, stretch) -> None:
@@ -610,26 +611,13 @@ class RasterDataset(Dataset):
         view = user_tags(self.src).get("view")
         if view and self.times and view in self.times:
             return self.times.index(view)
-        shares = self._step_share
+        shares = np.asarray(self.step_shares(), dtype=np.float32)
         return int(np.flatnonzero(shares == shares.max())[-1])
-
-    def view_time(self) -> int:
-        return self._view_t
-
-    def default_times(self, lon: float, lat: float) -> list[int]:
-        return [self._view_t] if self.times else []
 
     def _rows(self, times: Sequence[int] | None) -> list[int]:
         if times is not None:
             return [int(t) for t in times]
         return list(range(len(self.times))) if self.times else [0]
-
-    def quality(self, lon: float, lat: float) -> dict[str, list] | None:
-        if not self.times:
-            return None
-        cols = {"valid": [round(float(v), 2) for v in self._step_share]}
-        scenes = self._qc("n_scenes")
-        return ({"scenes": [int(v) for v in scenes]} | cols) if scenes else cols
 
     @property
     def src(self):
@@ -665,14 +653,38 @@ class RasterDataset(Dataset):
         return out
 
     def read(
-        self, lon: float, lat: float, width_m: float, times: Sequence[int] | None
+        self,
+        lon: float,
+        lat: float,
+        width_m: float,
+        bands: Sequence[str] | None = None,
+        times: Sequence[int] | None = None,
+        px: int | None = None,
     ) -> np.ndarray:
-        size = int(round(width_m * self.unit_px / self.unit_m))
+        pos = self._band_positions(bands)
+        steps = self._rows(times)
         xs, ys = reproject_points("EPSG:4326", self.crs, [float(lon)], [float(lat)])
         cx, cy = ~self.transform * (xs[0], ys[0])
-        # at a unit center the square's rows and columns line up with the unit's pixels
-        row0, col0 = (math.floor(c - size / 2 + 0.5 + 1e-6) for c in (cy, cx))
-        return self.window_planes(row0, col0, size, times)
+        size = width_m * self.unit_px / self.unit_m
+        if px is None:
+            n = int(round(size))
+            # at a unit center the square's rows and columns line up with the unit's pixels
+            row0, col0 = (math.floor(c - n / 2 + 0.5 + 1e-6) for c in (cy, cx))
+            out = self.window_planes(row0, col0, n, steps)
+        else:
+            r0, r1 = int(round(cy - size / 2)), int(round(cy + size / 2))
+            c0, c1 = int(round(cx - size / 2)), int(round(cx + size / 2))
+            out = self.resampled(r0, c0, r1, c1, int(px), steps)
+        return out if pos is None else out[:, pos]
+
+    def _band_positions(self, bands: Sequence[str] | None) -> list[int] | None:
+        if bands is None:
+            return None
+        names = list(self.bands)
+        unknown = [b for b in bands if b not in self.bands]
+        if unknown:
+            raise ValueError(f"{self.name} has no band {unknown[0]!r}; its bands are {names}")
+        return [names.index(b) for b in bands]
 
     def read_px(
         self, row0: int, col0: int, h: int, w: int, indexes: Sequence[int]
@@ -708,10 +720,10 @@ class RasterDataset(Dataset):
             out[:, :, ~covered] = np.nan
         return out
 
-    def region(self, fx0, fy0, fx1, fy1, out_px: int, times: Sequence[int]) -> np.ndarray:
-        n = self.side * self.unit_px
-        r0, r1 = int(round(fy0 * n)), int(round(fy1 * n))
-        c0, c1 = int(round(fx0 * n)), int(round(fx1 * n))
+    def resampled(
+        self, r0: int, c0: int, r1: int, c1: int, out_px: int, times: Sequence[int] | None
+    ) -> np.ndarray:
+        """(T, B, out_px, out_px) float32 of a pixel box, through the overviews."""
         src = self.src
         idx = [i for t in self._rows(times) for i in self._indexes(t)]
         canvas = np.full((len(idx), out_px, out_px), np.nan, dtype=np.float32)

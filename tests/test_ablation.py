@@ -80,7 +80,7 @@ def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
     assert "true color only" in (mono.__doc__ or "") and "expression:" not in (mono.__doc__ or "")
     assert len(mono().splitlines()[0].split()) >= 3  # the true-color columns
     st = RasterDataset(rasters.stack(tmp_path / "st.tif"), cache_dir=tmp_path / "cache")
-    u = int(st.valid_units[100])
+    u = 2 * st.side + 2  # in the top-left sixteenth: only step 1 (d1) has data around it
     series = read.tools([st], u)["read"]
     assert {"period", "stat"} <= set(inspect.signature(series).parameters)
     step = read.tools([st], u, timeseries=False)["read"]
@@ -150,7 +150,7 @@ def test_labelers_without_tools_get_one_image_each(tmp_path, world, monkeypatch,
     assert it0["label"]["n"] == 6 and it0["label"]["failed"] == 0
     assert it0["label"]["unclaimed"] == 0 and it0["label"]["labeled"] == 6
     assert not (p.it_dir(0) / "judge.json").exists()
-    assert it0["sample"]["n_mistakes"] == 0 and not it0["sample"]["stop"]
+    assert it0["sample"]["n_reviews"] == 0 and not it0["sample"]["stop"]
     assert "early stop off" in it0["sample"]["reason"]
     jobs = sorted((p.root / "iterations" / "000" / "runs" / "label").glob("j0_*"))
     assert len(jobs) == 6
@@ -161,7 +161,9 @@ def test_labelers_without_tools_get_one_image_each(tmp_path, world, monkeypatch,
         prompt = (d / "prompt.md").read_text()
         assert "Attached is one image" in prompt and "claim_task" not in prompt
     labels = p.labels()
-    seeds = {int(x.unit) for x in Memory(p.root).tasks() if x.kind == "seed" and x.unit is not None}
+    seeds = {
+        int(x.unit) for x in Memory(p.root).tasks() if x.creator == "seed" and x.unit is not None
+    }
     assert set(labels["unit"]) == seeds and len(seeds) == 6
     truth = np.load(Path(p.meta["image"]).with_name("truth.npy")).reshape(-1)
     assert (truth[labels["unit"].to_numpy()] == labels["label"].to_numpy()).mean() > 0.6
@@ -230,7 +232,9 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
         assert rule not in text and rule in full, rule
     patch = prompts.labeler_patch(p.pipeline, "brief", "cap", {"unit": 5, "lat": 1.0, "lon": 2.0})
     assert "label one location" in patch and "Attached is one image: cap" in patch
-    assert "claim_task" not in patch and "1.00000, 2.00000" in patch and "the web" not in patch
+    assert (
+        "claim_task" not in patch and "lon 2.00000, lat 1.00000" in patch and "the web" not in patch
+    )
     cfg = config.load(p.project_dir)
     assert p.drift(cfg) == []
     config.save(p.project_dir, ablation={"notes": True})
@@ -240,11 +244,11 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
 def test_runs_created_before_a_switch_keep_what_they_had(tmp_path, world):
     p = make(tmp_path, world)
     assert p.web and p.unit_job("x", p.root / "j", {}, "judge").web
-    assert "at" in inspect.signature(job_tools(p, None, None)["read"]).parameters
+    assert "lon" in inspect.signature(job_tools(p, None, None)["read"]).parameters
     constants = p.meta["constants"]
     del constants["ablation"]["web"], constants["ablation"]["at"]
     assert not p.web
-    assert "at" not in inspect.signature(job_tools(p, None, None)["read"]).parameters
+    assert "lon" not in inspect.signature(job_tools(p, None, None)["read"]).parameters
     del constants["ablation"]
     assert not p.web
 

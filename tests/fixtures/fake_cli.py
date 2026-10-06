@@ -7,7 +7,7 @@ Each fake parses its CLI's real flags, records argv in the job's run dir, and pl
 A labeler connects to the unit MCP server the flags name (Copilot `@mcp.json`, Claude
 `--mcp-config`, Codex `-c mcp_servers.unit.*`), reads the memory, claims an open task, reads the
 table and one image, and classifies the chip by the color inside the red outline. A labeler
-granted a `mistake` task reviews it; with FAKE_NOTE it leaves a note; with FAKE_EXPLORE it claims
+granted a `review` task reviews it; with FAKE_NOTE it leaves a note; with FAKE_EXPLORE it claims
 a judge explore task, reads views of the region and pins a site at x and y of the last one. The
 judge returns a scripted score (Claude's first `Read`s the sheet). Answers travel the way each CLI
 delivers them: a fenced JSON block in the last message (Copilot), `structured_output` in the
@@ -417,7 +417,7 @@ def session():
             rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(m.group(1)))
         imgs, texts = read_site(s, listed)
         review = None
-        if f"{task} · mistake · " in task_text:
+        if f"{task} · review · " in task_text:
             seen = classify(base64.b64decode(imgs[0]["data"])) if imgs else "unknown"
             earlier = (re.search(r"label: ([^·\n]+)", task_text) or [None, ""])[1].strip()
             decision = "defend" if earlier == seen else "correct"

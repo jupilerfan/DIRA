@@ -13,6 +13,7 @@ import pytest
 import rasterio
 
 from dira import config, pipelinefile, raster, read
+from dira.spatial import square_of
 from tests.fixtures import rasters
 
 CLASSES = ["crop", "grass", "water"]
@@ -50,21 +51,20 @@ def test_stack_dataset_reads_per_step(stack):
     assert arr.shape == (3, 4, 7, 7) and arr.dtype == np.float32
     means = np.nanmean(arr, axis=(1, 2, 3))
     assert np.all(np.diff(means) > 50)  # values grow by 100 per step
-    assert np.allclose(ds.read(*ds.center(u), 7 * ds.unit_m, [2])[0], arr[2], equal_nan=True)
-    reg = ds.region(0.0, 0.0, 1.0, 1.0, 32, [0, 2])
+    assert np.allclose(ds.read(*ds.center(u), 7 * ds.unit_m, times=[2])[0], arr[2], equal_nan=True)
+    two = ds.read(*ds.center(u), 7 * ds.unit_m, ["b3", "b1"])
+    assert np.allclose(two, arr[:, [3, 1]], equal_nan=True)
+    reg = ds.read(*square_of(ds, ""), None, [0, 2], 32)
     assert reg.shape == (2, 4, 32, 32)
     assert np.isnan(reg[0, 0]).mean() == pytest.approx(0.25, abs=0.02)  # step 0's quarter
     assert np.isnan(reg[1, 0]).mean() == pytest.approx(1 / 16, abs=0.02)
 
 
-def test_clearest_step_is_the_default_view(stack):
+def test_a_single_image_shows_the_clearest_step(stack):
     ds = stack
-    ll = ds.center(_unit(ds))
-    assert ds.default_times(*ll) == [1]
-    q = ds.quality(*ll)
-    assert q is not None and len(q["valid"]) == 3 and q["valid"][1] == 1.0
-    assert q["valid"][0] < q["valid"][2] < q["valid"][1]
-    assert ds.valid is None  # the view step is fully imaged
+    lon, lat, width = square_of(ds, "")
+    assert read.clearest_row(ds, (lon, lat), width) == 1
+    assert ds.valid is None  # the clearest step is fully imaged
 
 
 def test_explicit_times_and_bands(tmp_path):
@@ -85,8 +85,8 @@ def test_plane_order_hook(stack, tmp_path):
 
     rev = Reversed(stack.source, cache_dir=tmp_path)
     lon, lat = stack.center(_unit(stack))
-    a = stack.read(lon, lat, 3 * stack.unit_m, [0])
-    b = rev.read(lon, lat, 3 * rev.unit_m, [2])
+    a = stack.read(lon, lat, 3 * stack.unit_m, times=[0])
+    b = rev.read(lon, lat, 3 * rev.unit_m, times=[2])
     assert np.allclose(a, b, equal_nan=True)
 
 
@@ -108,7 +108,7 @@ def test_read_tool_serves_the_series(stack):
     read_ = read.tools([ds], u)["read"]
     assert {"period", "stat"} <= set(inspect.signature(read_).parameters)
     lines = read_().splitlines()
-    assert len(lines) == 4 and lines[0].split()[:2] == ["t", "time"] and "valid" in lines[0]
+    assert len(lines) == 4 and lines[0].split()[:2] == ["t", "time"] and "valid" not in lines[0]
     assert lines[2].split()[:2] == ["2", "d1"]
     mean = read_(stat="mean").splitlines()
     assert len(mean) == 4 and mean[0].startswith("mean of b0 over time steps 1..3")
@@ -116,8 +116,8 @@ def test_read_tool_serves_the_series(stack):
     assert peak.startswith("peak of b1 - b0 over time steps 2..3 = ")
     both = read_(buffer=4 * ds.unit_m, period=[1, 2])
     assert "steps left to right" in both[0] and "Step 1 (d0), Step 2 (d1)" in both[0]
-    one = read_(buffer=4 * ds.unit_m)
-    assert one[0].startswith("Step 2 (d1)")  # the clearest step by default
+    every = read_(buffer=4 * ds.unit_m)  # without period, every step
+    assert "Step 1 (d0), Step 2 (d1), Step 3 (d2)" in every[0]
     doc = read.describe([ds], u)
     assert "Time steps 1..3: step 1 is d0, step 3 is d2." in doc
     with pytest.raises(ValueError):

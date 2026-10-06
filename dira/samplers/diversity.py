@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Diversity sampler: k-means over a random sample of the candidates in standardized feature
+"""Diversity sampler: k-means over a random sample of the open units in standardized feature
 space, `k` chosen by silhouette between the batch size and `k_max`, and the unit nearest each
 cluster's centre labeled, so a batch spans the imagery's kinds rather than its most uncertain
 pixels. Off by default: put `DiversitySampler()` in place of `UncertaintySampler()` in
@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from dira.samplers.uncertainty import top_n_per_class
+from dira.samplers.uncertainty import with_spares
 
 if TYPE_CHECKING:
-    from dira.samplers import SampleContext
+    from dira.samplers import Pick, SampleContext
 
 K_SELECT = 1024  # rows the silhouette sweep runs on; the final fit uses the whole sample
 
@@ -41,11 +41,14 @@ def standardize(X: np.ndarray, mu: np.ndarray, sd: np.ndarray) -> np.ndarray:
 
 @dataclass
 class DiversitySampler:
-    sample: int = 4096  # candidates drawn at random and clustered
+    sample: int = 4096  # open units drawn at random and clustered
     k_max: int = 24  # largest k tried; the smallest is the batch size
+    min_sep_m: float | None = None  # None: the run's [advanced] min_sep_m
 
-    def pick(self, ctx: SampleContext, candidates: np.ndarray, n: int) -> list[int]:
-        c = np.asarray(candidates, dtype=int)
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
+        import dira.samplers as samplers  # here: the package imports this module lazily
+
+        c = samplers.open_units(ctx)
         if not len(c):
             return []
         S = np.sort(ctx.rng.choice(c, min(self.sample, len(c)), replace=False))  # memmap order
@@ -54,11 +57,12 @@ class DiversitySampler:
         S, X = S[keep], X[keep]
         km = self._cluster(standardize(X, *moments(X)), n, ctx.rng) if len(X) >= 3 else None
         if km is None:  # nothing to cluster: the default policy
-            score, group = ctx.uncertainty[S], ctx.map_class[S]
+            score, group = samplers.scores(ctx, S)
         else:
             X -= km.cluster_centers_[km.labels_]
             score, group = -np.linalg.norm(X, axis=1), km.labels_
-        return top_n_per_class(S, score, group, n, None, ctx.unit_xy, ctx.min_sep_m)
+        xy, sep = samplers.spacing(ctx, self.min_sep_m)
+        return [samplers.Pick(u) for u in with_spares(S, score, group, n, xy, sep)]
 
     def _cluster(self, X: np.ndarray, n: int, rng: np.random.Generator):
         """K-means on `X` at the silhouette-best k in [n, k_max]; None if X has no clusters."""

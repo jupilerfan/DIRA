@@ -121,7 +121,7 @@ def build(cfg) -> Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, times)`: a square of imagery around a WGS84 point. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and a labeler reads any of them at another place with `read(at=[lat, lon])`. The pipeline's own imagery also declares the map's square grid (`side`, `cells_side`) and where it sits (`crs`, `unit_transform`), and implements `region`; cell ids, unit centers, and coordinates derive from that declaration. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and a labeler reads any of them at another place with `read(lon=..., lat=...)`. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and cells over it and finds the units with imagery. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
 
 Built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`, `Landsat5`, `Landsat4`) subclass `RasterDataset` and declare only what their bands mean: names, physical units, true color, and stretch. `inspect` suggests one from the band descriptions and `setup(dataset=...)` builds it. See [docs/datasets.md](docs/datasets.md) to use or add one.
 
@@ -137,18 +137,19 @@ each unit. Any encoder that uses PyTorch must run in a separate process through 
 
 ### Samplers: choose where to label next
 
-A `Sampler` provides `pick(ctx, candidates, n)` and returns up to `n` picks. A pick is a unit id
-from `candidates` or a `dira.Pick`, which names a unit or a quadtree sub-region (`path`) and may
-carry a `hint` the labeler reads with the task. The `ctx` object holds the current map,
-uncertainty, features, spacing rule, and the run.
+A `Sampler` provides `pick(ctx, n)` and returns `dira.Pick`s, best first: a unit to label
+(`location`) or an area to search (`path`), with `meta` for the task line (`meta["hint"]` for an
+area, `meta["review"]` to review a label). DIRA keeps the first `n` it can use, and each task
+names the sampler that posted it. The `ctx` object holds the model's `predicted_probs`, the
+`features`, the `labels`, a seeded `rng`, and the whole `project`.
 
 `Pipeline.samplers` runs in order after each training step and defaults to the three built-ins.
 `JudgeSampler` runs on the iteration that closes an epoch: a sub-agent scores paired imagery and
 map views and posts up to three sub-region tasks with a hint saying what to find.
 `MistakeSampler` posts a review at each label the cross-validated model disputes. The reviewer
-corrects the label, or defends it and labels the fill sampler's next site instead.
+corrects the label, or defends it and labels the last sampler's next site instead.
 `UncertaintySampler` fills the remaining slots with the least certain units in each predicted
-class. `DiversitySampler` clusters a sample of the candidates in feature space and selects the
+class. `DiversitySampler` clusters a sample of the open units in feature space and selects the
 unit nearest each cluster centre; put it in place of `UncertaintySampler()` to use it.
 
 ### Trainer: learn from the labels
@@ -196,7 +197,7 @@ shipped; a run freezes the section it was created with.
 | `zoom` | `true` | `read` serves one image size (`image = true`) instead of a `buffer`. |
 | `bands` | `true` | `read` serves true color only: no `bands`, no `expression`. |
 | `timeseries` | `true` | `read` serves the clearest time step only: no `period`, no `stat`. |
-| `at` | `true` | `read` reads only at the labeler's site: no `at`. |
+| `at` | `true` | `read` reads only at the labeler's site: no `lon` and `lat`. |
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
 | `mistakes` | `true` | The mistake sampler posts nothing; `review_mistake` is not offered. |

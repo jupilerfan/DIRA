@@ -2,20 +2,24 @@
 # Licensed under the MIT License.
 
 """Where to label next. After each training step the loop asks the pipeline's `Sampler`s, in
-order, for the picks that fill the batch. A pick is a unit out of the candidates (valid,
-unlabeled, not already queued) or a `Pick`: a unit or a quadtree sub-region, with a hint the
-labeler reads. The built-ins are `JudgeSampler` (a VLM reviews the map and posts sub-region
-tasks), `MistakeSampler` (labels the cross-validated model disputes) and `UncertaintySampler`
-(the least certain units); `DiversitySampler` is the alternative fill."""
+order, for the places that fill the batch. A sampler returns `Pick`s, best first: a unit to label
+(`location`), or an area to search (`path`), with `meta` for the task line. DIRA keeps the first
+picks it can use until the batch is full: a unit with imagery, outside held-out cells, not
+queued, not picked already, and unlabeled unless the pick asks for a review (`meta["review"]`).
+Every task names the sampler that posted it. The built-ins are `JudgeSampler` (a VLM reviews the
+map and posts areas to search), `MistakeSampler` (reviews of labels the cross-validated model
+disputes) and `UncertaintySampler` (the least certain units); `DiversitySampler` is the
+alternative last sampler."""
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
-from dira.domain import positions
+from dira.domain import UnitMap, positions
 from dira.quadtree import parse
 from dira.samplers import uncertainty
 
@@ -27,53 +31,94 @@ if TYPE_CHECKING:
 
 @dataclass
 class Pick:
-    """One task for the next iteration. A unit, or with `unit=None` a sub-region (`path`, "" is
-    the whole region) the labeler explores and pins a site in. `hint` is the task line of a
-    sub-region pick; `kind` a `dira.memory.TASK_KINDS` entry; `meta` extra fields of its line."""
+    """One task for the next iteration: a unit to label (`location`, the row of
+    `predicted_probs` and `features`), or with no location an area to search (`path`, quadrant
+    digits such as "2/4"; "" is the whole region). `meta` holds the task line's extra fields:
+    `hint` is the line an area task needs, and `review: True` asks for a review of the label
+    at the location instead of a new one."""
 
-    kind: str
-    unit: int | None = None
+    location: int | None = None
     path: str = ""
-    hint: str = ""
     meta: dict = field(default_factory=dict)
-    creator: str = "system"
 
 
 @dataclass(kw_only=True)
 class SampleContext:
-    """What a sampler may look at when it picks the next sites."""
+    """What a sampler sees. The arrays are indexed by unit, `x[units]`: over every unit, or on a
+    tiled grid lookups (`dira.domain`) that know the domain's units only."""
 
-    # indexed by unit ids, `x[units]`: arrays over every unit, or on a tiled grid lookups
-    # (`dira.domain`) that know the domain's units only
-    map_class: Any  # (n_units,) predicted class per unit, -1 where there is no imagery or map
-    uncertainty: Any  # (n_units,) 1 - max probability, NaN where there is no imagery or map
+    predicted_probs: Any  # (n_units, n_classes) the model's probabilities; NaN where unmapped
     features: Any  # (n_units, d) the encoder's features
-    unit_xy: Any  # (n_units, 2) unit centres in metres, for spacing picks; None without
-    min_sep_m: float  # least distance between two picks of one batch
     rng: np.random.Generator  # seeded per iteration: a deterministic sampler stays reproducible
-    project: Project | None = None  # the run: its files, memory and agents; None in `check`
-    labels: pd.DataFrame | None = None  # every label so far, dropped rows included
-    queued: set[int] = field(default_factory=set)  # units with an open or claimed task
+    labels: pd.DataFrame  # every label so far, dropped rows included; empty before the first
+    project: Project | None = None  # the whole run: config, dataset, memory, agents; None in check
 
 
 class Sampler(Protocol):
-    def pick(self, ctx: SampleContext, candidates: np.ndarray, n: int) -> list[int] | list[Pick]:
-        """Up to `n` picks. A bare unit must come from `candidates` and becomes a task of the
-        optional `kind` attribute (default `uncertain`); a `Pick` names its own kind, unit or
-        sub-region, hint and meta."""
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
+        """Places to label next, best first. Return `n` or more: DIRA keeps the first `n` it
+        can use."""
         ...
 
 
+def mapped_units(ctx: SampleContext) -> np.ndarray:
+    """The units with a prediction: every unit with imagery, or on a tiled grid the domain's."""
+    P = ctx.predicted_probs
+    if isinstance(P, UnitMap):
+        return P.units[np.isfinite(np.asarray(P.values[:, 0], dtype=np.float32))]
+    return np.flatnonzero(np.isfinite(np.asarray(P[:, 0], dtype=np.float32)))
+
+
+def labeled_units(ctx: SampleContext) -> np.ndarray:
+    """Every unit that holds a label, dropped rows included."""
+    if not len(ctx.labels):
+        return np.zeros(0, dtype=np.int64)
+    return np.unique(ctx.labels["unit"].to_numpy(dtype=np.int64))
+
+
+def open_units(ctx: SampleContext) -> np.ndarray:
+    """The mapped units a new task can go to: unlabeled, and with the run at hand also among
+    the run's candidates (imagery, outside held-out cells) and not queued; before any map, every
+    candidate. DIRA checks again after `pick`."""
+    units = mapped_units(ctx)
+    drop = labeled_units(ctx)
+    p = ctx.project
+    if p is not None:
+        pool = np.asarray(p.candidates(), dtype=np.int64)
+        units = np.intersect1d(units, pool) if len(units) else pool  # no map yet: anywhere
+        drop = np.union1d(drop, sorted(p.memory().live_units()))
+    return units[~np.isin(units, drop)]
+
+
+def scores(ctx: SampleContext, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(uncertainty, predicted class) of `units`: 1 - the top probability, and its class."""
+    P = np.asarray(ctx.predicted_probs[units], dtype=np.float32).reshape(len(units), -1)
+    return 1.0 - P.max(1), P.argmax(1)
+
+
+def spacing(ctx: SampleContext, min_sep_m: float | None) -> tuple[Any, float]:
+    """(unit centres, least distance) for spacing a batch: `min_sep_m`, else the run's
+    `[advanced] min_sep_m`; no spacing without the run."""
+    p = ctx.project
+    if p is None or p.pipeline.unit_xy is None:
+        return None, 0.0
+    sep = p.k.get("min_sep_m") if min_sep_m is None else min_sep_m
+    return p.pipeline.unit_xy, float(sep or 0.0)
+
+
+@dataclass
 class UncertaintySampler:
-    """The least certain units, split evenly over the predicted classes, `min_sep_m` apart."""
+    """The least certain units, split evenly over the predicted classes, `min_sep_m` apart
+    (None: the run's `[advanced] min_sep_m`, 14 units by default)."""
 
-    kind = "uncertain"
+    min_sep_m: float | None = None
 
-    def pick(self, ctx: SampleContext, candidates: np.ndarray, n: int) -> list[int]:
-        c = np.asarray(candidates, dtype=int)
-        return uncertainty.top_n_per_class(
-            c, ctx.uncertainty[c], ctx.map_class[c], n, None, ctx.unit_xy, ctx.min_sep_m
-        )
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
+        units = open_units(ctx)
+        if not len(units):
+            return []
+        xy, sep = spacing(ctx, self.min_sep_m)
+        return [Pick(u) for u in uncertainty.with_spares(units, *scores(ctx, units), n, xy, sep)]
 
 
 def default_samplers() -> list:
@@ -83,13 +128,25 @@ def default_samplers() -> list:
     return [JudgeSampler(), MistakeSampler(), UncertaintySampler()]
 
 
-def kind_of(sampler) -> str:
-    return str(getattr(sampler, "kind", "uncertain"))
+def name_of(sampler) -> str:
+    """How tasks name the sampler that posted them."""
+    return type(sampler).__name__
 
 
-class Candidates:
-    """The units a sampler may still pick: a sorted pool and which of it is free. It never
-    holds an array over every unit, so it serves grids too large for one."""
+def require_signature(sampler) -> None:
+    """A sampler written for the old `pick(ctx, candidates, n)` fails here, naming the fix."""
+    params = list(inspect.signature(sampler.pick).parameters)
+    if "candidates" in params:
+        raise TypeError(
+            f"{name_of(sampler)}.pick({', '.join(params)}) has the old signature. Use "
+            "pick(ctx, n) and return Pick(location=unit) items, best first; DIRA skips the "
+            "units it cannot use."
+        )
+
+
+class Pool:
+    """Units in a sorted pool and which of them are still free. It never holds an array over
+    every unit, so it serves grids too large for one."""
 
     def __init__(self, pool: np.ndarray):
         self.pool = np.unique(np.asarray(pool, dtype=np.int64))
@@ -99,60 +156,45 @@ class Candidates:
         pos, hit = positions(self.pool, units)
         self.free[pos[hit]] = False
 
-    def units(self) -> np.ndarray:
-        return self.pool[self.free]
-
     def __contains__(self, unit) -> bool:
         pos, hit = positions(self.pool, [unit])
         return bool(hit[0] and self.free[pos[0]])
 
 
-def fill(samplers, ctx: SampleContext, pool: np.ndarray, n: int) -> list[Pick]:
-    """The batch: each sampler in turn is asked for the slots the ones before left. Bare units
-    come out of `pool` minus the labeled and queued units and the earlier picks."""
-    avail = Candidates(pool)
-    if ctx.labels is not None:
-        avail.drop(ctx.labels["unit"].to_numpy(dtype=np.int64))
-    taken = set(ctx.queued)
-    avail.drop(list(taken))
-    picks: list[Pick] = []
-    for s in samplers:
-        if len(picks) == n:
-            break
-        cand = avail.units()
-        new = sanitize(s.pick(ctx, cand, n - len(picks)), avail, taken, n - len(picks), kind_of(s))
-        avail.drop([p.unit for p in new if p.unit is not None])
-        picks += new
-    return picks
-
-
-def sanitize(
-    picks, avail: np.ndarray | Candidates, taken: set[int], n: int, kind: str = "uncertain"
-) -> list[Pick]:
-    """What the loop accepts from a sampler: the first `n` picks. A bare unit must be a candidate
-    (`avail`, a mask over the units); no unit may be in `taken` (queued, or picked already: the
-    set grows with the accepted picks); a sub-region pick needs a hint and a quadtree path.
-    Anything else is the sampler's error, raised so it is fixed, not hidden."""
-    out: list[Pick] = []
-    for p in picks:
-        if len(out) == n:
-            break
-        if not isinstance(p, Pick):
-            u = int(p)
-            if isinstance(avail, Candidates):
-                ok = u in avail
+def fill(
+    samplers, ctx: SampleContext, pool: np.ndarray, n: int, queued=(), spare: int = 0
+) -> list[tuple[str, Pick]]:
+    """The batch as (sampler name, pick): each sampler in turn is asked for the slots the ones
+    before left, and DIRA keeps the first of its picks it can use. A unit pick needs a unit of
+    `pool` that is not queued and not picked already, and unlabeled unless `meta["review"]`
+    asks for a review of its label. An area pick needs a quadtree path and a `hint`. The last
+    sampler fills up to `spare` more after the batch: entries past `n` are not the batch."""
+    labeled = {int(u) for u in labeled_units(ctx)}
+    taken = {int(u) for u in queued}
+    new = Pool(pool)
+    new.drop(sorted(labeled | taken))
+    out: list[tuple[str, Pick]] = []
+    for i, s in enumerate(samplers):
+        limit = n + (spare if i == len(samplers) - 1 else 0)
+        if len(out) >= limit:
+            continue
+        require_signature(s)
+        name = name_of(s)
+        for p in s.pick(ctx, limit - len(out)):
+            if len(out) >= limit:
+                break
+            if not isinstance(p, Pick):
+                raise TypeError(f"{name}.pick returned {type(p).__name__}; return Pick items")
+            if p.location is None:
+                if not p.meta.get("hint"):
+                    raise ValueError(f"{name} picked an area without a hint (meta['hint'])")
+                parse(p.path)
             else:
-                ok = 0 <= u < len(avail) and bool(avail[u])
-            if not ok:
-                raise ValueError(f"the sampler picked unit {u}, which is not a candidate")
-            p = Pick(kind, unit=u)
-        if p.unit is None:
-            if not p.hint:
-                raise ValueError("the sampler picked a sub-region without a hint")
-            parse(p.path)
-        else:
-            if p.unit in taken:
-                raise ValueError(f"the sampler picked unit {p.unit}, which is already taken")
-            taken.add(int(p.unit))
-        out.append(p)
+                u = int(p.location)
+                ok = u in labeled if p.meta.get("review") else u in new
+                if not ok or u in taken:
+                    continue
+                taken.add(u)
+                new.drop([u])
+            out.append((name, p))
     return out

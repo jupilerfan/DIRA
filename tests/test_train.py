@@ -23,10 +23,11 @@ def test_seed_opens_cells_anywhere(synthetic_project):
     assert len(out["sites"]) == p.k["batch_size"] == len(out["tasks"])
     assert sorted(p.pipeline.unit_cell[out["sites"]]) == sorted(out["cells"])  # one site per cell
     posted = Memory(p.root).tasks("open")
-    assert [x.id for x in posted] == out["tasks"] and {x.kind for x in posted} == {"seed"}
+    assert [x.id for x in posted] == out["tasks"] and {x.kind for x in posted} == {"label"}
+    assert {x.creator for x in posted} == {"seed"}
     assert sorted(x.unit or -1 for x in posted) == sorted(out["sites"])
     assert all(
-        x.iteration == 0 and x.creator == "system" and "predicted" not in x.meta for x in posted
+        x.iteration == 0 and x.creator == "seed" and "predicted" not in x.meta for x in posted
     )
     more = seed.open_cells(p, 3, p.rng(salt=9))
     assert not set(more) & set(out["cells"])

@@ -18,13 +18,13 @@ from tests.fixtures import rasters
 def test_view_tag_names_the_default_step(tmp_path):
     path = rasters.stack(tmp_path / "st.tif", tags={"view": "d0"})
     ds = RasterDataset(path, cache_dir=tmp_path / "cache")
-    assert ds.times == ["d0", "d1", "d2"] and ds.view_time() == 0  # d1 is the clearest
+    assert ds.times == ["d0", "d1", "d2"] and ds.choose_view() == 0  # d1 is the clearest
     plain = RasterDataset(rasters.stack(tmp_path / "p.tif"), cache_dir=tmp_path / "cache")
-    assert plain.view_time() == 1
+    assert plain.choose_view() == 1
     odd = RasterDataset(
         rasters.stack(tmp_path / "o.tif", tags={"view": "d9"}), cache_dir=tmp_path / "cache"
     )
-    assert odd.view_time() == 1  # an unknown step falls back to the clearest
+    assert odd.choose_view() == 1  # an unknown step falls back to the clearest
 
 
 def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
@@ -67,8 +67,8 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
     assert not p.judged
     nx = sample.sample(p)
     assert not (p.it_dir(0) / "judge.json").exists()
-    assert not nx["stop"] and nx["n_mistakes"] == 0 and len(nx["uncertain"]) == p.k["batch_size"]
-    assert not any(np.isin(nx["uncertain"], [650]))
+    assert not nx["stop"] and nx["n_reviews"] == 0 and len(nx["new_sites"]) == p.k["batch_size"]
+    assert not any(np.isin(nx["new_sites"], [650]))
     exported = export.export(p, 0)
     assert json.loads((p.root / "project.json").read_text())["iteration"] == 1
     report = open(exported["report"]).read()
@@ -80,9 +80,12 @@ def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
     ds = RasterDataset(path, cache_dir=tmp_path / "cache")
     u = int(ds.valid_units[50])
     ll = ds.center(u)
-    assert read.patch_rows(ds, ll) == [0, 2, 4, 7]  # four steps over the series, the view kept
+    w = 8 * ds.unit_m
+    clear = read.clearest_row(ds, ll, w)
+    rows = read.patch_rows(ds, ll, w)  # four steps over the series, the clearest kept
+    assert len(rows) == 4 and rows[0] == 0 and rows[-1] == 7 and clear in rows
     caption, png = read.patch(ds, u, 4 * ds.unit_m)
-    assert "steps left to right" in caption and "Step 5 (d4)" in caption
+    assert "steps left to right" in caption and f"Step {clear + 1} (d{clear})" in caption
     import io
 
     from PIL import Image
@@ -90,4 +93,4 @@ def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
     im = Image.open(io.BytesIO(png))
     assert im.width > read.OUT_PX and im.height > read.OUT_PX  # a 2 x 2 sheet
     short = RasterDataset(rasters.stack(tmp_path / "s3.tif"), cache_dir=tmp_path / "cache")
-    assert read.patch_rows(short, ll) == [0, 1, 2]  # every step of a short series
+    assert read.patch_rows(short, ll, w) == [0, 1, 2]  # every step of a short series

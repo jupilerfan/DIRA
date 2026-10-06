@@ -62,7 +62,7 @@ REOPEN_RULE = (
     "and reasons.\n"
 )
 MISTAKE_RULE = (
-    "A `mistake` task is a labeled location the model disputes; its line shows the label, the "
+    "A `review` task is a labeled location the model disputes; its line shows the label, the "
     "model's class and confidence, and the earlier reason.\n"
     "`read` it, then `review_mistake`: correct when the label is wrong and you can name the "
     "right class, defend when it is right or you cannot tell.\n"
@@ -158,7 +158,7 @@ def labeler_patch(
     """The prompt of a labeler without tools: the brief, the site and its one attached image."""
     where = f"unit {site.get('unit')}"
     if site.get("lat") is not None and site.get("lon") is not None:
-        where += f" at {site['lat']:.5f}, {site['lon']:.5f} (latitude, longitude)"
+        where += f" at lon {site['lon']:.5f}, lat {site['lat']:.5f}"
     return (
         f"Correctly label one location so that we build an excellent map of "
         f"{pipeline.name}.\n\n"
@@ -201,7 +201,7 @@ def judge(
     own = "Score what you see on its own; you have no tools and see no earlier verdict. "
     if web:
         c = pipeline.site(quadtree.center_unit(pipeline.dataset, ""))
-        at = "" if c["lat"] is None else f" (center {c['lat']}, {c['lon']}, latitude, longitude)"
+        at = "" if c["lat"] is None else f" (center lon {c['lon']}, lat {c['lat']})"
         own = (
             "Score what you see on its own; you see no earlier verdict. You may search the web "
             f"for context on the region{at} and season, but score what the image shows. "

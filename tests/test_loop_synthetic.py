@@ -32,15 +32,15 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert scores == [5, 6]
     cap = round(p.k["similarity_uncertainty_split"] * batch)
     nx = it0["sample"]
-    assert nx["stop"] is False and nx["n_mistakes"] == min(it0["train"]["n_mistakes"], cap)
+    assert nx["stop"] is False and nx["n_reviews"] == min(it0["train"]["n_mistakes"], cap)
     assert len(nx["new_cells"]) == 3 and len(nx["next_sites"]) == batch
     assert log[1]["label"]["n"] == batch  # one job per task: mistakes and uncertain sites alike
     s1 = log[1]["label"]
     to_correct = s1["reviewed"] - s1["defended"]
-    assert s1["reviewed"] == nx["n_mistakes"] and s1["corrected"] <= to_correct
+    assert s1["reviewed"] == nx["n_reviews"] and s1["corrected"] <= to_correct
     assert s1["unreviewed"] == 0 and s1["refilled"] <= s1["defended"]
     assert s1["defended"] >= 1 and s1["refilled"] >= 1  # the sample step ranked spare sites
-    assert nx["spare"]["kind"] == "uncertain" and not set(nx["spare"]["units"]) & set(
+    assert nx["spare"]["sampler"] == "UncertaintySampler" and not set(nx["spare"]["units"]) & set(
         nx["next_sites"]
     )
     unlabeled = (s1["defended"] - s1["refilled"]) + (to_correct - s1["corrected"])
@@ -99,7 +99,7 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert p2.labels().equals(before) and s1["corrected"] >= 1
     n_records = len(m.state())
     ctx = sample.context(p2)  # judge.json stands in: no new job, no second set of records
-    again = JudgeSampler().pick(ctx, np.array([], dtype=int), p2.k["batch_size"])
+    again = JudgeSampler().pick(ctx, p2.k["batch_size"])
     assert again == [] and read_json(p2.it_dir(1) / "judge.json")["score"] == 6  # no tasks posted
     assert calls(tmp_path) == n_calls and len(m.state()) == n_records
     assert wall < 90, wall

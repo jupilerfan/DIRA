@@ -144,13 +144,16 @@ def empty_map(project: Project) -> dict:
     pd.DataFrame({"unit": [], "label": [], "predicted": [], "confidence": []}).to_parquet(
         it / "oof.parquet", index=False
     )
+    k = len(pipeline.classes)
     if project.tiled:
         tiles = project.domain_tiles()
         units = project.domain_units(tiles)
-        domain.save(it, units, np.full(len(units), -1), np.full(len(units), np.nan), tiles)
+        n = len(units)
+        empty = np.full((n, k), np.nan)
+        domain.save(it, units, np.full(n, -1), np.full(n, np.nan), tiles, empty)
     else:
-        np.save(it / "map_class.npy", np.full(pipeline.n_units, -1, dtype=np.int16))
-        np.save(it / "uncertainty.npy", np.full(pipeline.n_units, np.nan, dtype=np.float32))
+        n = pipeline.n_units
+        domain.save(it, None, np.full(n, -1), np.full(n, np.nan), probs=np.full((n, k), np.nan))
     summary = {
         "iteration": project.iteration,
         "n_labels": 0,
@@ -206,8 +209,9 @@ def train(project: Project) -> dict:
         map_class = despeckle_3x3(map_class, int(pipeline.dataset.side))
         unc = np.full(pipeline.n_units, np.nan, dtype=np.float32)
         unc[rows] = 1.0 - P.max(1)
-        np.save(it / "map_class.npy", map_class)
-        np.save(it / "uncertainty.npy", unc)
+        probs = np.full((pipeline.n_units, k), np.nan, dtype=np.float16)
+        probs[rows] = P
+        domain.save(it, None, map_class, unc, probs=probs)
         extra = {}
         n_valid = len(rows)
     classes = pipeline.classes
@@ -249,15 +253,17 @@ def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarr
     map_class = np.full(len(units), -1, dtype=np.int16)
     unc = np.full(len(units), np.nan, dtype=np.float32)
     n = len(units)
+    probs = np.full((n, len(project.pipeline.classes)), np.nan, dtype=np.float16)
     for i in range(0, n, CHUNK):  # units mapped so far, of how many, over how many tiles
         project.progress(mapped=[i, n], map_tiles=len(tiles))
         P = model.predict_proba(F[units[i : i + CHUNK]])
         map_class[i : i + CHUNK] = P.argmax(1)
         unc[i : i + CHUNK] = 1.0 - P.max(1)
+        probs[i : i + CHUNK] = P
     project.progress(mapped=[n, n], map_tiles=len(tiles))
     order = np.argsort(units, kind="stable")
-    units, map_class, unc = units[order], map_class[order], unc[order]
+    units, map_class, unc, probs = units[order], map_class[order], unc[order], probs[order]
     map_class = despeckle_cells(units, map_class, int(ds.side), int(ds.cell_units))
-    domain.save(project.it_dir(), units, map_class, unc, tiles)
+    domain.save(project.it_dir(), units, map_class, unc, tiles, probs)
     extra = {"domain_tiles": len(tiles), "domain_cells": len(groups), "domain_units": len(units)}
     return map_class, unc, extra

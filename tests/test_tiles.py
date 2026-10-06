@@ -42,7 +42,8 @@ def test_tiled_grid_and_windows_match_the_raster(world, tiles):
         np.testing.assert_array_equal(
             tiled.read(*tiled.center(u), 70.0, None), dense.read(*dense.center(u), 70.0, None)
         )
-    assert tiled.region(0.4, 0.4, 0.6, 0.6, 32, [0]).shape == (1, 3, 32, 32)
+    mid = tiled.center(32 * side + 32)
+    assert tiled.read(*mid, 20 * tiled.unit_m, None, [0], 32).shape == (1, 3, 32, 32)
     np.testing.assert_array_equal(tiled.xy_of([5, 70]), dense.unit_xy[[5, 70]])
 
 

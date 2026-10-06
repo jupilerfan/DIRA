@@ -2,11 +2,9 @@
 # Licensed under the MIT License.
 
 """The judge as a sampler: on the iteration that closes an epoch, the review in `dira.judge`
-runs and its tasks become `explore` picks, each a sub-region with a hint."""
+runs and its tasks become area picks, each a quadtree path with the task in `meta["hint"]`."""
 
 from __future__ import annotations
-
-import numpy as np
 
 from dira.judge import due, judge
 from dira.quadtree import parse
@@ -14,9 +12,7 @@ from dira.samplers import Pick, SampleContext
 
 
 class JudgeSampler:
-    kind = "explore"
-
-    def pick(self, ctx: SampleContext, candidates: np.ndarray, n: int) -> list[Pick]:
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         p = ctx.project
         if p is None or not due(p):
             return []
@@ -35,7 +31,5 @@ class JudgeSampler:
                 path = ""
             if len(parse(path)) < ds.min_zoom:  # no view is that wide: a panel's
                 path = panels[len(out) % len(panels)] if panels else path
-            out.append(
-                Pick("explore", path=path, hint=text, creator="judge", meta={"view": path or None})
-            )
+            out.append(Pick(path=path, meta={"hint": text, "view": path or None}))
         return out

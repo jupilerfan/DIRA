@@ -1,9 +1,10 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The Sampler contract: the built-ins pick the least certain units, the model's disputed labels
-and the judge's sub-regions; samplers run in order to fill one batch; a custom one fills the
-batch; and a sampler that picks outside the candidates fails loudly."""
+"""The Sampler contract: `pick(ctx, n)` returns places best first and DIRA keeps the first `n`
+it can use; the built-ins pick the least certain units, the model's disputed labels for review
+and the judge's areas; samplers run in order to fill one batch, each task naming its sampler;
+a sampler written for the old signature fails with the fix."""
 
 import numpy as np
 import pandas as pd
@@ -11,80 +12,93 @@ import pytest
 
 from dira import Pipeline, sample
 from dira.memory import Memory
-from dira.samplers import Pick, SampleContext, UncertaintySampler, sanitize
+from dira.project import LABEL_COLUMNS
+from dira.samplers import Pick, SampleContext, UncertaintySampler, fill
 from dira.samplers.diversity import DiversitySampler
 from dira.samplers.judge import JudgeSampler
 from dira.samplers.mistake import MistakeSampler
 from dira.train import mistakes
 from tests.fixtures.synthetic_project import fabricate
 
+NO_LABELS = pd.DataFrame(columns=LABEL_COLUMNS)
 
-def _ctx(n=20, k=2, features=None, seed=0):
+
+def _ctx(n=20, k=2, features=None, seed=0, mapped=None, labels=NO_LABELS):
+    """Unit u is of class u % k; uncertainty grows with u. `mapped` limits the mapped units."""
+    unc = np.linspace(0.0, 1.0, n) / 2.5  # under 1/2: the class keeps the top probability
+    probs = np.repeat((unc / (k - 1))[:, None], k, axis=1)
+    probs[np.arange(n), np.arange(n) % k] = 1 - unc
+    if mapped is not None:
+        off = np.ones(n, dtype=bool)
+        off[list(mapped)] = False
+        probs[off] = np.nan
     return SampleContext(
-        map_class=np.arange(n) % k,
-        uncertainty=np.linspace(0.0, 1.0, n).astype(np.float32),
+        predicted_probs=probs,
         features=np.zeros((n, 3), np.float32) if features is None else features,
-        unit_xy=None,
-        min_sep_m=0.0,
         rng=np.random.default_rng(seed),
+        labels=labels,
     )
 
 
-def test_uncertainty_sampler_takes_the_least_certain_per_class():
-    picks = UncertaintySampler().pick(_ctx(), np.arange(20), 4)
-    assert sorted(picks) == [16, 17, 18, 19]  # the two most uncertain of each class
+def _units(picks):
+    return [p.location for p in picks]
 
 
-def _avail(*units, n=10):
-    mask = np.zeros(n, dtype=bool)
-    mask[list(units)] = True
-    return mask
-
-
-def test_sanitize_cuts_at_n_and_rejects_strangers_and_repeats():
-    picks = sanitize([3, "4", 5, 6], _avail(3, 4, 5), set(), 2)
-    assert [p.unit for p in picks] == [3, 4] and picks[0].kind == "uncertain"  # 5, 6 never seen
-    assert sanitize([], _avail(1), set(), 3) == []
-    with pytest.raises(ValueError, match="not a candidate"):
-        sanitize([3, 99], _avail(3, 4), set(), 5)
-    with pytest.raises(ValueError, match="already taken"):
-        sanitize([3, 3], _avail(3, 4), set(), 5)
-    with pytest.raises(ValueError, match="already taken"):  # queued, or an earlier sampler's
-        sanitize([Pick("mistake", unit=7)], _avail(3), {7}, 5)
-
-
-def test_sanitize_accepts_sub_region_picks_with_a_hint():
-    region = Pick("explore", path="2/4", hint="find water")
-    out = sanitize([region, 3], _avail(3), set(), 5, "random")
-    assert out[0] is region and out[1] == Pick("random", unit=3)
-    with pytest.raises(ValueError, match="without a hint"):
-        sanitize([Pick("explore", path="2")], _avail(3), set(), 5)
-    with pytest.raises(ValueError, match="quadrant digits"):
-        sanitize([Pick("explore", path="9", hint="x")], _avail(3), set(), 5)
+def test_uncertainty_sampler_takes_the_least_certain_per_class_then_spares():
+    picks = UncertaintySampler().pick(_ctx(), 4)
+    assert sorted(_units(picks)[:4]) == [16, 17, 18, 19]  # the two most uncertain of each class
+    assert sorted(_units(picks)[4:]) == [12, 13, 14, 15]  # then as many spares, the same way
 
 
 class Ranked:
-    def pick(self, ctx, candidates, n):
-        return [int(u) for u in candidates]  # a full ranking: the loop keeps the first n
+    def pick(self, ctx, n):
+        return [Pick(int(u)) for u in range(len(ctx.features))]  # a full ranking
 
 
-class Stranger:
-    def pick(self, ctx, candidates, n):
-        return [-1]
+def test_fill_keeps_the_first_usable_places():
+    labels = NO_LABELS.reindex(range(1)).assign(unit=[0])
+    ctx = _ctx(labels=labels)
+    out = fill([Ranked()], ctx, pool=np.arange(10), n=3, queued={1})
+    assert [(name, p.location) for name, p in out] == [("Ranked", 2), ("Ranked", 3), ("Ranked", 4)]
+
+    class Twice:  # a repeat and a unit outside the pool are skipped, not fatal
+        def pick(self, ctx, n):
+            return [Pick(2), Pick(2), Pick(50), Pick(3)]
+
+    assert [p.location for _, p in fill([Twice()], ctx, np.arange(10), 5)] == [2, 3]
+
+    class Review:  # a labeled unit only with meta["review"]
+        def pick(self, ctx, n):
+            return [Pick(0), Pick(0, meta={"review": True})]
+
+    assert [p.meta for _, p in fill([Review()], ctx, np.arange(10), 5)] == [{"review": True}]
 
 
-def test_a_custom_sampler_fills_the_batch_and_a_broken_one_fails(synthetic_project):
+def test_fill_checks_areas_and_the_signature():
+    class Areas:
+        def pick(self, ctx, n):
+            return [Pick(path="2/4", meta={"hint": "find water"}), Pick(path="2")]
+
+    with pytest.raises(ValueError, match="without a hint"):
+        fill([Areas()], _ctx(), np.arange(10), 5)
+
+    class Old:
+        def pick(self, ctx, candidates, n):
+            return []
+
+    with pytest.raises(TypeError, match=r"old signature.*pick\(ctx, n\)"):
+        fill([Old()], _ctx(), np.arange(10), 5)
+
+
+def test_a_custom_sampler_fills_the_batch(synthetic_project):
     p = synthetic_project
     p.pipeline.samplers = [Ranked()]  # the cached pipeline object the loop reads
     fabricate(p, n_mistakes=0)
     res = sample.sample(p)
     taken = set(p.labels()["unit"].tolist())
     cand = [u for u in p.pipeline.units_in(p.pipeline.cell_ids).tolist() if u not in taken]
-    assert res["uncertain"] == cand[: p.k["batch_size"]]
-    p.meta["iteration"] = 0
-    p.pipeline.samplers = [Stranger()]
-    with pytest.raises(ValueError, match="not a candidate"):
-        sample.sample(p)
+    assert res["new_sites"] == cand[: p.k["batch_size"]]
+    assert list(res["tasks"]) == ["Ranked"]
 
 
 def _blobs(n_per=100, seed=0):
@@ -96,7 +110,7 @@ def _blobs(n_per=100, seed=0):
 
 def test_diversity_sampler_covers_every_blob():
     X, centres, blob = _blobs()
-    picks = DiversitySampler().pick(_ctx(len(X), features=X), np.arange(len(X)), 3)
+    picks = np.array(_units(DiversitySampler().pick(_ctx(len(X), features=X), 3)[:3]))
     assert len(picks) == 3 and set(blob[picks]) == {0, 1, 2}
     assert (np.linalg.norm(X[picks] - centres[blob[picks]], axis=1) < 1.5).all()
 
@@ -104,27 +118,24 @@ def test_diversity_sampler_covers_every_blob():
 def test_diversity_sampler_handles_nan_rows_and_tiny_pools():
     X, _, _ = _blobs(n_per=10)
     X[::2] = np.nan  # valid units may still lack imagery
-    picks = DiversitySampler().pick(_ctx(len(X), features=X), np.arange(len(X)), 6)
-    assert len(picks) == 6 and len(set(picks)) == 6 and not (np.asarray(picks) % 2 == 0).any()
-    assert sorted(DiversitySampler().pick(_ctx(len(X), features=X), np.array([1, 3, 5]), 3)) == [
-        1,
-        3,
-        5,
-    ]
+    picks = _units(DiversitySampler().pick(_ctx(len(X), features=X), 6))[:6]
+    assert len(set(picks)) == 6 and not (np.asarray(picks) % 2 == 0).any()
+    tiny = _ctx(len(X), features=X, mapped=[1, 3, 5])
+    assert sorted(_units(DiversitySampler().pick(tiny, 3))) == [1, 3, 5]
 
 
 def test_diversity_sampler_is_deterministic():
     X, _, _ = _blobs()
-    a = DiversitySampler().pick(_ctx(len(X), features=X, seed=7), np.arange(len(X)), 5)
-    b = DiversitySampler().pick(_ctx(len(X), features=X, seed=7), np.arange(len(X)), 5)
-    assert a == b and len(a) == 5
+    a = DiversitySampler().pick(_ctx(len(X), features=X, seed=7), 5)
+    b = DiversitySampler().pick(_ctx(len(X), features=X, seed=7), 5)
+    assert a == b and len(a) >= 5
 
 
 def test_diversity_sampler_fills_a_spaced_batch(synthetic_project):
     p = synthetic_project
     p.pipeline.samplers = [DiversitySampler()]
     fabricate(p, n_mistakes=0)
-    picks = sample.sample(p)["uncertain"]
+    picks = sample.sample(p)["new_sites"]
     taken = set(p.labels()["unit"].tolist())
     assert len(picks) == p.k["batch_size"] and len(set(picks)) == len(picks)
     assert taken.isdisjoint(picks)
@@ -134,8 +145,8 @@ def test_diversity_sampler_fills_a_spaced_batch(synthetic_project):
 
 
 class Regions:
-    def pick(self, ctx, candidates, n):
-        return [Pick("explore", path="2", hint="find water", creator="judge") for _ in range(2)]
+    def pick(self, ctx, n):
+        return [Pick(path="2", meta={"hint": "find water"}) for _ in range(2)]
 
 
 def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project):
@@ -145,16 +156,20 @@ def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project)
     batch, cap = p.k["batch_size"], round(p.k["similarity_uncertainty_split"] * p.k["batch_size"])
     res = sample.sample(p)
     tasks = res["tasks"]
-    assert list(tasks) == ["explore", "mistake", "uncertain"]
-    assert res["n_explore"] == len(tasks["explore"]) == 2
-    assert res["n_mistakes"] == len(tasks["mistake"]) == min(5, cap)
-    assert len(tasks["uncertain"]) == batch - 2 - min(5, cap) == len(res["uncertain"])
+    assert list(tasks) == ["Regions", "MistakeSampler", "Ranked"]
+    assert res["n_explore"] == len(tasks["Regions"]) == 2
+    assert res["n_reviews"] == len(tasks["MistakeSampler"]) == min(5, cap)
+    assert len(tasks["Ranked"]) == batch - 2 - min(5, cap) == len(res["new_sites"])
     st = Memory(p.root).state()
-    rec = st[tasks["explore"][0]]
-    assert rec.kind == "explore" and rec.creator == "judge" and rec.unit is None
+    rec = st[tasks["Regions"][0]]
+    assert rec.kind == "explore" and rec.creator == "Regions" and rec.unit is None
     assert rec.path == "2" and rec.text == "find water" and rec.iteration == 1
-    assert {st[i].kind for i in tasks["mistake"]} == {"mistake"}
-    assert all(st[i].meta["label"] in p.pipeline.classes for i in tasks["mistake"])
+    reviews = [st[i] for i in tasks["MistakeSampler"]]
+    assert {r.kind for r in reviews} == {"review"} and {r.creator for r in reviews} == {
+        "MistakeSampler"
+    }
+    assert all(r.meta["label"] in p.pipeline.classes and "review" not in r.meta for r in reviews)
+    assert {st[i].kind for i in tasks["Ranked"]} == {"label"}
 
 
 def test_mistake_sampler_matches_the_oof_disagreements(synthetic_project):
@@ -162,37 +177,20 @@ def test_mistake_sampler_matches_the_oof_disagreements(synthetic_project):
     fabricate(p, n_mistakes=5)
     ctx = sample.context(p)
     cap = round(p.k["similarity_uncertainty_split"] * p.k["batch_size"])
-    picks = MistakeSampler().pick(ctx, np.array([], dtype=int), 99)
+    picks = MistakeSampler().pick(ctx, 99)
     oof = pd.read_parquet(p.it_dir(0) / "oof.parquet")
     want = mistakes(oof).head(cap)
-    assert [x.unit for x in picks] == want["unit"].tolist()
-    assert set(picks[0].meta) == {"label", "model", "oof_confidence", "labeler_reason"}
+    assert _units(picks) == want["unit"].tolist()
+    assert set(picks[0].meta) == {"review", "label", "model", "oof_confidence", "labeler_reason"}
     assert picks[0].meta["oof_confidence"] == round(float(want["confidence"].iloc[0]), 3)
     p.meta["constants"]["ablation"] = p.ablation | {"mistakes": False}
-    assert MistakeSampler().pick(sample.context(p), np.array([], dtype=int), 99) == []
+    assert MistakeSampler().pick(sample.context(p), 99) == []
     ctx.project = None
-    assert MistakeSampler().pick(ctx, np.array([], dtype=int), 99) == []
-    assert JudgeSampler().pick(ctx, np.array([], dtype=int), 3) == []
+    assert MistakeSampler().pick(ctx, 99) == []
+    assert JudgeSampler().pick(ctx, 3) == []
 
 
-class Fixed:
-    def __init__(self, unit):
-        self.unit = unit
-
-    def pick(self, ctx, candidates, n):
-        return [Pick("uncertain", unit=self.unit)]  # a Pick skips the candidate check
-
-
-def test_a_unit_two_samplers_pick_fails_loudly(synthetic_project):
-    p = synthetic_project
-    labels = fabricate(p, n_mistakes=0)
-    free = [u for u in p.pipeline.units_in(p.train_cells).tolist() if u not in set(labels["unit"])]
-    p.pipeline.samplers = [Fixed(free[0]), Fixed(free[0])]
-    with pytest.raises(ValueError, match="already taken"):
-        sample.sample(p)
-
-
-def test_sampler_keyword_replaces_the_fill_only(synthetic_project):
+def test_sampler_keyword_replaces_the_last_only(synthetic_project):
     from dataclasses import replace
 
     old = synthetic_project.pipeline

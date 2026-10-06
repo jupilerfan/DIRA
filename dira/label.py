@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """Parallel labeling: one headless sub-agent per open task due this iteration; each claims one in
-the spatial memory. A labeler holding a `mistake` task reviews it: `correct` (its answer replaces
+the spatial memory. A labeler holding a `review` task reviews it: `correct` (its answer replaces
 the label after the iteration; an unknown or unchanged answer keeps it) or `defend` (the label
 stays and the job labels the fill sampler's next site `review_mistake` moves it to). With
 `[ablation] tools` off the harness claims the task itself and the labeler gets one image of the
@@ -29,7 +29,7 @@ USER_JOB = "user"  # the `job` of labels a person set by hand (a web client's ed
 def _seed(project: Project) -> dict:
     """Open the first cells and post `batch_size` uniform seed sites for this iteration."""
     cells, units = seed_sampler.pick(project)
-    picks = [Pick("seed", unit=u) for u in units]
+    picks = [("seed", Pick(u)) for u in units]
     tasks = meta.post(project, project.memory(), picks, project.iteration)
     return {"iteration": project.iteration, "cells": cells, "sites": units, "tasks": tasks}
 
@@ -65,7 +65,7 @@ def import_seed(project: Project, donor: Path) -> dict:
             f"seed_from {donor}: labels at units this run does not draw: {sorted(extra)[:5]}"
         )
     mem = project.memory()
-    picks = [Pick("seed", unit=u) for u in units]
+    picks = [("seed", Pick(u)) for u in units]
     ids = dict(zip(units, meta.post(project, mem, picks, project.iteration)))
     classes = project.meta["classes"]
     jobs = []
@@ -124,7 +124,7 @@ def import_run(project: Project, donor: Path) -> dict:
         answer = r["answer"] if isinstance(r["answer"], str) else classes[int(r["label"])]
         text = f"label: {answer} ({r['confidence']}). {r['reason']}"
         tasks.append((meta.leaf(pipeline.dataset, u), u, pipeline.site(u), text))
-    mem.add_answered(tasks, by, "seed", 0)
+    mem.add_answered(tasks, by, "label", 0)
     dm = d.memory()
     st = dm.state()
     carried = dm.notes(st) + dm.judge_latest(st)
@@ -244,7 +244,7 @@ def label(project: Project) -> dict:
             continue  # reopened for a later iteration since this job finished: nothing to attach
         mine = [e for e in rec.events if e.get("by") == job]
         verdict = next((e["decision"] for e in mine if e["op"] == "review"), None)
-        if rec.kind == "mistake":
+        if rec.kind == "review":
             if verdict is None:  # answered without reviewing: the label stands, the answer goes
                 n["unreviewed"] += 1
                 if rec.status != "done":

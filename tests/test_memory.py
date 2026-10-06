@@ -21,7 +21,7 @@ DS = SimpleNamespace(side=64, valid=None)  # depth 3
 CLASSES = ["water", "forest", "field", "built"]
 
 
-def _tasks(m: Memory, n: int, kind="seed", start=100, it=0) -> list[str]:
+def _tasks(m: Memory, n: int, kind="label", start=100, it=0) -> list[str]:
     return [m.add(kind, "1/1/1", "system", it, unit=start + i, meta={"cell": 1}) for i in range(n)]
 
 
@@ -46,7 +46,7 @@ def test_ids_are_padded_sequential_and_lines_regex_friendly(tmp_path):
     assert _tasks(m, 3) == ["M0002", "M0003", "M0004"]
     assert [x.id for x in m.tasks("open")] == ["M0002", "M0003", "M0004"]
     line = m.line(m.state()["M0002"])
-    assert re.fullmatch(r"M0002 · seed · unit: 100 · cell: 1 · path: 1/1/1", line)
+    assert re.fullmatch(r"M0002 · label · unit: 100 · cell: 1 · path: 1/1/1", line)
     brief = m.brief()
     assert brief is not None and brief.status == "" and not brief.task
     with pytest.raises(ValueError, match="unknown kind"):
@@ -146,6 +146,20 @@ def test_old_goal_records_read_as_explore(tmp_path):
     assert m.line(rec).startswith("M0001 · explore · ")
 
 
+def test_old_task_kinds_read_as_label_and_review(tmp_path):
+    m = Memory(tmp_path)
+    lines: list[dict] = [
+        {"op": "add", "id": f"M000{i}", "kind": k, "path": "1/1/1", "creator": "system"}
+        | {"iteration": 0, "unit": 100 + i}
+        for i, k in enumerate(("seed", "uncertain", "mistake", "similar"), 1)
+    ]
+    lines.append({"op": "reopen", "id": "M0001", "kind": "mistake", "iteration": 1, "meta": {}})
+    (tmp_path / memory.PATH).write_text("".join(json.dumps(x) + "\n" for x in lines))
+    st = m.state()
+    assert [st[f"M000{i}"].kind for i in range(1, 5)] == ["review", "label", "review", "label"]
+    assert [h["kind"] for h in st["M0001"].history] == ["label", "review"]
+
+
 def test_order_is_per_job_and_repeatable_with_explore_last(tmp_path):
     m = Memory(tmp_path)
     ids = _tasks(m, 12)
@@ -160,10 +174,10 @@ def test_a_location_that_comes_back_reopens_its_record(tmp_path):
     (a,) = _tasks(m, 1)
     m.pick([a], "j0_00")
     m.done(a, "j0_00", "label: field (high).")
-    m.reopen(a, "mistake", 2, {"label": "field", "model": "water"})
+    m.reopen(a, "review", 2, {"label": "field", "model": "water"})
     rec = m.state()[a]
-    assert rec.status == "open" and rec.kind == "mistake" and rec.by is None and rec.iteration == 2
-    assert [h["kind"] for h in rec.history] == ["seed", "mistake"] and rec.jobs == ["j0_00"]
+    assert rec.status == "open" and rec.kind == "review" and rec.by is None and rec.iteration == 2
+    assert [h["kind"] for h in rec.history] == ["label", "review"] and rec.jobs == ["j0_00"]
     assert rec.history[0]["meta"] == {"cell": 1} and rec.history[0]["status"] == "done"
     assert rec.history[0]["by"] == "j0_00" and rec.history[1]["meta"]["label"] == "field"
     assert [e["op"] for e in rec.events] == ["add", "claim", "done", "reopen"]  # the log stays
@@ -172,15 +186,15 @@ def test_a_location_that_comes_back_reopens_its_record(tmp_path):
     assert m.claims() == {"j0_00": rec}  # the earlier labeler keeps its claim on the unit
     m.pick([a], "j2_00")
     assert m.state()[a].jobs == ["j0_00", "j2_00"] and set(m.claims()) == {"j0_00", "j2_00"}
-    assert "earlier opening 1: seed, iteration 0" in m.render(m.state()[a])
+    assert "earlier opening 1: label, iteration 0" in m.render(m.state()[a])
 
 
 def test_review_defend_opens_a_refill_task_claimed_by_the_same_job(tmp_path):
     m = Memory(tmp_path)
-    (a,) = _tasks(m, 1, kind="mistake", it=1)
+    (a,) = _tasks(m, 1, kind="review", it=1)
     (b,) = _tasks(m, 1, start=300, it=1)
     m.pick([b], "j1_01")
-    with pytest.raises(ToolError, match="not a mistake task you hold"):
+    with pytest.raises(ToolError, match="not a review task you hold"):
         m.review(b, "j1_01", "defend", "sure")
     m.pick([a], "j1_00")
     with pytest.raises(ToolError, match="correct or defend"):
@@ -189,26 +203,26 @@ def test_review_defend_opens_a_refill_task_claimed_by_the_same_job(tmp_path):
 
     def refill(st):
         seen["taken"] = sorted(m.by_unit(st))
-        return "uncertain", 200, "2/1", {"cell": 7}
+        return "label", 200, "2/1", {"cell": 7}
 
     mist, sim = m.review(a, "j1_00", "defend", "canopy over water is forest", refill)
     assert seen["taken"] == [100, 300]  # chosen under the lock against every task's unit
     assert mist.status == "done" and mist.meta["review"] == "defend" and mist.by == "j1_00"
     assert [e["op"] for e in mist.events] == ["add", "claim", "review", "done"]
     assert sim is not None and mist.events[2]["next"] == sim.id
-    assert sim.kind == "uncertain" and sim.creator == "j1_00" and sim.unit == 200
+    assert sim.kind == "label" and sim.creator == "j1_00" and sim.unit == 200
     assert sim.status == "claimed" and sim.by == "j1_00" and sim.meta["mistake"] == a
     assert sim.path == "2/1" and sim.iteration == mist.iteration == 1
     assert m.claims()["j1_00"].id == sim.id  # the job's answer labels the new site
     assert m.unit_of_jobs() == {"j1_00": 200, "j1_01": 300}
     assert m.line(sim).endswith(f"from: {a}") and "map says" not in m.line(sim)
-    with pytest.raises(ToolError, match="not a mistake task you hold"):
+    with pytest.raises(ToolError, match="not a review task you hold"):
         m.review(a, "j1_00", "correct", "twice")
 
 
 def test_review_correct_keeps_the_task_and_defend_without_a_free_site_closes_it(tmp_path):
     m = Memory(tmp_path)
-    a, c = _tasks(m, 2, kind="mistake", it=1)
+    a, c = _tasks(m, 2, kind="review", it=1)
     m.pick([a], "j1_00")
     rec, sim = m.review(a, "j1_00", "correct", "it is a road")
     assert sim is None and rec.status == "claimed" and rec.meta["review"] == "correct"
@@ -266,17 +280,17 @@ def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path)
     assert "M0001 · brief" in scoped and "M0003 · judge" not in scoped and ids[0] in scoped
     assert tools["read_memory"](kind="judge").count("\n") == 4
     assert tools["read_memory"](kind="explore", creator="judge").count("\n") == 1
-    assert tools["read_memory"](path="4", kind="seed").endswith("none here")
+    assert tools["read_memory"](path="4", kind="label").endswith("none here")
     with pytest.raises(ToolError, match="kind must be one of"):
         tools["read_memory"](kind="thread")
     with pytest.raises(ToolError, match="no record"):
         tools["read_memory"](id="M9999")
     one = tools["read_memory"](id=ids[0])
-    assert one.startswith(f"# {ids[0]} · seed · path 1/1/1 · by system · open")
+    assert one.startswith(f"# {ids[0]} · label · path 1/1/1 · by system · open")
     granted = tools["claim_task"]([ids[1], ids[0]])
-    assert granted.startswith(f"granted {ids[1]}\n# {ids[1]} · seed") and bound == [101]
+    assert granted.startswith(f"granted {ids[1]}\n# {ids[1]} · label") and bound == [101]
     assert "[j0_00 claim" in granted
-    assert f"# You hold {ids[1]} (seed); `read` serves unit 101" in tools["read_memory"]()
+    assert f"# You hold {ids[1]} (label); `read` serves unit 101" in tools["read_memory"]()
     m.done(ids[1], "j0_00", "label: forest (high).")
     memo = tools["read_memory"]()
     assert "# You hold" not in memo and "# Open tasks (6)" in memo

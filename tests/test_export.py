@@ -60,7 +60,7 @@ def test_diagnostics_page(synthetic_project):
     ev = {}
     for e in d["events"]:
         ev.setdefault(e["id"], []).append(e)
-    seed = next(r["id"] for r in d["records"] if r["kind"] == "seed")
+    seed = next(r["id"] for r in d["records"] if r["creator"] == "seed")
     ops = {e["op"]: e for e in ev[seed]}
     assert 0 < ops["add"]["fx"] < 1 and 0 < ops["add"]["fy"] < 1
     assert ops["claim"]["job"] == "j0_00" and ops["done"]["text"].startswith("label:")

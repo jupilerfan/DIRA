@@ -101,8 +101,8 @@ class Pipeline:
         ll = self.dataset.lonlat(int(unit))
         meta = {
             "cell": int(self.unit_cell[unit]),
-            "lat": None if ll is None else round(ll[1], 5),
             "lon": None if ll is None else round(ll[0], 5),
+            "lat": None if ll is None else round(ll[1], 5),
         }
         if map_class is not None and unc is not None and map_class[unit] >= 0:
             meta["predicted"] = self.classes[int(map_class[unit])]

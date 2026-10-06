@@ -114,7 +114,7 @@ def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
             f.write(json.dumps({"t": t0 + at, "tool": tool, "dur_ms": ms}) + "\n")
     result(it / "runs" / "judge", 22, 29, {"score": 5, "improve": "x", "views": []}, 0.2)
     m = Memory(p.root)
-    tid = m.add("seed", "1/1/1", "system", 0, unit=650, meta={"cell": 1})
+    tid = m.add("label", "1/1/1", "seed", 0, unit=650, meta={"cell": 1})
     m.pick([tid], "j0_00")
     m.done(tid, "j0_00", "label: forest (high). green")
     m.add("note", "1/1", "j0_00", 0, "green is forest")

@@ -5,8 +5,9 @@
 
 Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path "",
 creator `system`), judge findings (one per view the judge saw, creator `judge`), notes agents
-leave for the agents after them, and tasks (`seed`, `uncertain`, `random`, `mistake`, `explore`)
-that go open, claimed, done; a task's `iteration` is the one that labels it. A record
+leave for the agents after them, and tasks that go open, claimed, done: `label` a unit, `review`
+a unit's label, or `explore` an area; a task's creator is the sampler that posted it, and its
+`iteration` is the one that labels it. A record
 is its events: the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`,
 `locate`, `review` and `done`; kind, meta, status and holder are read off them. Every write
 replays the log under an exclusive lock, checks, then appends, so a claim is atomic across the
@@ -33,7 +34,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira.quadtree import CENSUS_ZOOM, census, depth, join, parse
 
 PATH = "memory.jsonl"
-TASK_KINDS = ("seed", "uncertain", "random", "mistake", "explore", "similar")  # similar: old logs
+TASK_KINDS = ("label", "review", "explore")
+# runs before Oct 2026 named a task after its sampler's purpose
+OLD_KINDS = {
+    **dict.fromkeys(("seed", "uncertain", "random", "similar"), "label"),
+    "mistake": "review",
+    "goal": "explore",
+}
 KINDS = ("brief", "judge", "note", *TASK_KINDS)
 OPENINGS = ("add", "reopen")
 OPS = (*OPENINGS, "claim", "release", "locate", "review", "done", "edit", "retract")
@@ -48,8 +55,8 @@ FIELDS = (
     ("unit", "unit: {}"),
     ("cell", "cell: {}"),
     ("path", "path: {}"),
-    ("lat", "lat: {:.5f}"),
     ("lon", "lon: {:.5f}"),
+    ("lat", "lat: {:.5f}"),
     ("view", "view: {}"),
     ("found_by", "found by: {}"),
     ("task", "task: {}"),
@@ -153,9 +160,10 @@ def _apply(st: dict[str, Record], r: dict, n: int) -> None:
 
 
 def _upgrade(r: dict) -> dict:
-    """A log line in today's vocabulary: runs before Sep 2026 posted the judge's tasks as `goal`."""
-    if r.get("kind") == "goal":
-        r["kind"] = "explore"
+    """A log line in today's vocabulary: older runs named tasks `seed`, `uncertain`, `mistake`,
+    `goal` and the like (`OLD_KINDS`)."""
+    if r.get("kind") in OLD_KINDS:
+        r["kind"] = OLD_KINDS[r["kind"]]
     return r
 
 
@@ -226,6 +234,7 @@ class Memory:
     # ---- harness side
     @staticmethod
     def _add(st, kind, path, creator, iteration, text, unit, meta) -> dict:
+        kind = OLD_KINDS.get(kind, kind)  # callers written for the old task names still post
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind!r}")
         rec = {"op": "add", "id": f"M{len(st) + 1:04d}", "kind": kind, "path": path}
@@ -267,6 +276,7 @@ class Memory:
         return [r["id"] for r in written if r["op"] == "add"]
 
     def reopen(self, id: str, kind: str, iteration: int, meta: dict, text: str = "") -> None:
+        kind = OLD_KINDS.get(kind, kind)
         rec = {"op": "reopen", "id": id, "kind": kind, "iteration": int(iteration)}
         self._mutate(lambda st: [rec | {"meta": meta or {}, "text": text}])
 
@@ -440,8 +450,8 @@ class Memory:
 
         def go(st):
             rec = st.get(id)
-            if rec is None or rec.status != "claimed" or rec.by != by or rec.kind != "mistake":
-                raise ToolError(f"{id} is not a mistake task you hold")
+            if rec is None or rec.status != "claimed" or rec.by != by or rec.kind != "review":
+                raise ToolError(f"{id} is not a review task you hold")
             if rec.meta.get("review"):
                 raise ToolError(f"{id} is already reviewed: {rec.meta['review']}")
             ev = {"op": "review", "id": id, "by": by, "decision": decision, "reason": why}
@@ -615,8 +625,8 @@ def tools(
         "The shared spatial memory, for when your prompt is not enough. Plain: the prompt's "
         "brief, judge findings and open tasks refreshed, plus the labels each zoom-2 view holds"
         f"{notes_doc}. `path`: every record at that view, above it and inside it ({what}). "
-        f"`kind` ({', '.join(kinds)}) and `creator` (system, judge or a job id) filter. `id`: "
-        f"one record{tail}."
+        f"`kind` ({', '.join(kinds)}) and `creator` (system, judge, a sampler or a job id) "
+        f"filter. `id`: one record{tail}."
     )
 
     def claim_task(

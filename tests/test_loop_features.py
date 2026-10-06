@@ -45,8 +45,8 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     assert nx0["n_mistakes"] == len(nx0["tasks"]["mistake"]) == len(reviewers) >= 1
     assert log[1]["label"]["n"] == k["batch_size"]  # one job per task, one iteration
     s1 = log[1]["label"]
-    assert s1["reviewed"] == len(reviewers) == s1["defended"] + s1["dropped"]
-    assert s1["unreviewed"] == 0 and s1["lookalikes"] <= s1["defended"]
+    assert s1["reviewed"] == len(reviewers) and s1["corrected"] <= s1["reviewed"] - s1["defended"]
+    assert s1["unreviewed"] == 0 and s1["refilled"] <= s1["defended"]
     run_dirs = sorted((it / "runs" / "label").glob("*"))
     for d in run_dirs:
         tools = read_jsonl((d / "tools.jsonl"))
@@ -112,23 +112,29 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         assert opening["meta"]["label"] in p.pipeline.classes
         assert opening["meta"]["model"] != opening["meta"]["label"]
         (review,) = [e for e in x.events if e["op"] == "review" and str(e["by"]).startswith("j1_")]
-        assert review["decision"] in ("drop", "defend") and review["by"] in reviewers
+        assert review["decision"] in ("correct", "defend") and review["by"] in reviewers
         verdicts[x.id] = review["decision"]
-    # a lookalike's unit may be reopened by the next batch, so read its `similar` opening
-    sims = [(x, h) for x in m.tasks(st=st) for h in x.history if h["kind"] == "similar"]
-    assert len(sims) == s1["lookalikes"]
+    # a defended job's new site may be reopened by the next batch, so read its first opening
+    sims = [(x, h) for x in m.tasks(st=st) for h in x.history[:1] if h["meta"].get("mistake")]
+    assert len(sims) == s1["refilled"]
     for x, h in sims:
         assert x.creator == h["by"] and h["status"] == "done" and h["meta"]["mistake"] in st
         assert verdicts[h["meta"]["mistake"]] == "defend"
         first = next(g for g in st[h["meta"]["mistake"]].history if g["kind"] == "mistake")
         assert first["meta"]["model"] in p.pipeline.classes
         assert not {"wrong", "predicted", "uncertainty"} & set(h["meta"])  # no map class shown
-    labels = p.labels()
-    dropped = [x.unit for x in mistakes if verdicts[x.id] == "drop"]
-    for u in dropped:
-        rows = labels[labels["unit"] == u]
-        assert rows[rows["iteration"] == 0]["dropped"].all()
-        assert (rows["iteration"] == 1).sum() == 1 and not rows[rows["iteration"] == 1][
-            "dropped"
-        ].any()
-    assert s1["dropped"] == len(dropped)
+    labels, active = p.labels(), p.active_labels()
+    for x in mistakes:  # a review never leaves its unit without a label
+        assert x.unit in set(active["unit"])
+        rows = labels[labels["unit"] == x.unit]
+        fixed = rows[rows["iteration"] == 1]
+        if verdicts[x.id] == "defend":
+            assert fixed.empty and not rows["dropped"].any()
+        else:  # replaced only by a different class
+            old = rows[rows["iteration"] == 0]
+            assert old["dropped"].all() == (not fixed.empty)
+            assert fixed.empty or (fixed["label"].to_numpy() != old["label"].to_numpy()).all()
+    fixes = [x for x in mistakes if verdicts[x.id] == "correct"]
+    assert s1["corrected"] == sum(
+        not labels[(labels["unit"] == x.unit) & (labels["iteration"] == 1)].empty for x in fixes
+    )

@@ -420,12 +420,12 @@ def session():
         if f"{task} · mistake · " in task_text:
             seen = classify(base64.b64decode(imgs[0]["data"])) if imgs else "unknown"
             earlier = (re.search(r"label: ([^·\n]+)", task_text) or [None, ""])[1].strip()
-            decision = "defend" if earlier == seen else "drop"
+            decision = "defend" if earlier == seen else "correct"
             args = {"decision": decision, "reason": f"fake saw {seen}"}
             text, _, ok = call(s, "review_mistake", args)
             assert ok, text
             review = decision
-            if SERVES.search(text):  # defended and moved: read the lookalike
+            if SERVES.search(text):  # defended and moved: read the new site
                 imgs, texts = read_site(s, listed)
         post = os.environ.get("FAKE_NOTE")
         if post and (wanted is None or "write_memory" in wanted):

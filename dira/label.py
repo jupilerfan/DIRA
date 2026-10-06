@@ -2,8 +2,9 @@
 # Licensed under the MIT License.
 
 """Parallel labeling: one headless sub-agent per open task due this iteration; each claims one in
-the spatial memory. A labeler holding a `mistake` task reviews it (drop, or defend and label the
-lookalike `review_mistake` moves it to); the harness applies the drops after the iteration. With
+the spatial memory. A labeler holding a `mistake` task reviews it: `correct` (its answer replaces
+the label after the iteration; an unknown or unchanged answer keeps it) or `defend` (the label
+stays and the job labels the fill sampler's next site `review_mistake` moves it to). With
 `[ablation] tools` off the harness claims the task itself and the labeler gets one image of the
 site and no tools (`patch_job`)."""
 
@@ -206,6 +207,18 @@ def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result
     return results
 
 
+def corrections(
+    new: pd.DataFrame, asked: set[int], held: pd.DataFrame
+) -> tuple[pd.DataFrame, list[int]]:
+    """This iteration's answers without the corrections that change nothing, and the units whose
+    label a correction replaces. A correction replaces a label only with another class: an
+    unknown or unchanged answer keeps the held label, so a review never deletes one."""
+    old = held.drop_duplicates("unit", keep="last").set_index("unit")["label"]
+    same = new["unit"].isin(asked) & (new["label"].lt(0) | new["label"].eq(new["unit"].map(old)))
+    new = new[~same]
+    return new, sorted(asked & set(new["unit"].astype(int)))
+
+
 def label(project: Project) -> dict:
     pipeline, t = project.pipeline, project.iteration
     it = project.it_dir()
@@ -237,7 +250,7 @@ def label(project: Project) -> dict:
                 if rec.status != "done":
                     mem.done(rec.id, job, "no review; answer ignored")
                 continue
-            if verdict == "defend":  # defended, no lookalike was free: nothing more to label
+            if verdict == "defend":  # defended, no new site was free: nothing more to label
                 continue
         if rec.unit is None:  # an explore task whose explorer never pinned a site
             n["unlocated"] += 1
@@ -276,11 +289,13 @@ def label(project: Project) -> dict:
         for e in x.events
         if e["op"] == "review" and e["by"] in results
     ]
-    drops = [int(x.unit) for x, e in reviews if e["decision"] == "drop" and x.unit is not None]
-    new = pd.DataFrame(rows, columns=LABEL_COLUMNS)
+    asked = {int(x.unit) for x, e in reviews if e["decision"] == "correct" and x.unit is not None}
+    new, fixes = corrections(
+        pd.DataFrame(rows, columns=LABEL_COLUMNS), asked, project.active_labels()
+    )
 
     def merge(old: pd.DataFrame) -> pd.DataFrame:
-        old.loc[old["unit"].isin(drops) & (old["iteration"] < t), "dropped"] = True
+        old.loc[old["unit"].isin(fixes) & (old["iteration"] < t), "dropped"] = True
         # a label the user set during this wave outranks a labeler's answer at the same unit
         user = old["job"].eq(USER_JOB) & old["iteration"].eq(t) & ~old["dropped"]
         mine = new[~new["unit"].isin(old.loc[user, "unit"])]
@@ -303,9 +318,9 @@ def label(project: Project) -> dict:
         "found": found,  # jobs that searched the region and proposed their own site
         "reviewed": len(reviews),
         "defended": sum(e["decision"] == "defend" for _, e in reviews),
-        "dropped": len(drops),
-        "lookalikes": sum(
-            1 for x in mem.tasks(st=st) if x.kind == "similar" and x.creator in results
+        "corrected": len(fixes),  # labels replaced; `correct` verdicts kept unchanged are not
+        "refilled": sum(  # defended jobs moved to a new site
+            1 for x in mem.tasks(st=st) if x.meta.get("mistake") and x.creator in results
         ),
         "by_class": {
             pipeline.classes[c]: int(n) for c, n in new["label"].value_counts().items() if c >= 0

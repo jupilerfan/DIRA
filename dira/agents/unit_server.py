@@ -6,8 +6,8 @@
 Bound by `--project` (the run dir under dira/runs), `--run-dir` (tool log; its name is the job's
 id in the memory) and optionally `--unit`, which pre-binds `read` (tests, tools). Otherwise
 `read` is bound when the job claims a task, when `claim_task` pins an explore task at x and y of
-a view, when `review_mistake` moves it to a lookalike, or at start when an earlier attempt of the
-same job already holds one. The judge has no tools and runs without this server.
+a view, when `review_mistake` moves a defender to a new site, or at start when an earlier
+attempt of the same job already holds one. The judge has no tools and runs without this server.
 """
 
 from __future__ import annotations

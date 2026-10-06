@@ -114,22 +114,6 @@ def test_stop_rule(synthetic_project):
     assert "label budget" in stop_check(p)["reason"]
 
 
-def test_ranked_orders_lookalikes_by_standardized_distance():
-    from dira.samplers.similarity import distances, ranked
-
-    F = np.arange(12, dtype=np.float32)[:, None] * np.ones((1, 4), np.float32)
-    cand, ref = np.arange(2, 11), np.arange(12)
-    assert ranked(F, cand, 0, ref).tolist() == list(range(2, 11))
-    assert ranked(F, cand, 11, ref).tolist() == list(range(10, 1, -1))
-    assert ranked(F, cand[:0], 0, ref).tolist() == []
-    assert ranked(F, cand, 0, ref, k=3).tolist() == [2, 3, 4]
-    d = distances(F, cand, 0, ref)
-    assert np.all(np.diff(d) > 0) and np.isclose(d[0], distances(F, np.array([2]), 0, ref)[0])
-    wide = F.copy()
-    wide[:, 0] *= 100  # a wide feature weighs no more than a narrow one once standardized
-    assert ranked(wide, cand, 0, ref).tolist() == list(range(2, 11))
-
-
 def test_top_n_per_class_splits_the_budget_and_refills():
     from dira.samplers.uncertainty import top_n_per_class
 

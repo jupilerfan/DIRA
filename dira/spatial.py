@@ -7,15 +7,15 @@
 the current map with the labels inside it) for the holder of an `explore` task; `read` serves it as
 its `path` mode. Its `locate` turns a spot in the latest view, as `x` and `y` percent, into that
 job's location; `claim_task` calls it. Its `review_mistake` tool records the verdict on a
-`mistake` task: `defend` moves the job to the nearest unlabeled lookalike the map gives the
-model's class, `drop` leaves the label to the harness. The geometry is in `dira.quadtree`, the
-store and the `read_memory`, `claim_task` and `write_memory` tools in `dira.memory`.
+`mistake` task: `defend` keeps the label and moves the job to the fill sampler's next unlabeled
+site, `correct` leaves the job's answer to replace the label. The geometry is in
+`dira.quadtree`, the store and the `read_memory`, `claim_task` and `write_memory` tools in
+`dira.memory`.
 """
 
 from __future__ import annotations
 
 import threading
-import zlib
 from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
@@ -27,9 +27,9 @@ from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
 
 from dira import chips, domain, read, render
-from dira.core import Pipeline
+from dira.core import Pipeline, read_json
 from dira.dataset import IO_LOCK, Dataset
-from dira.memory import Memory, Record, path_of
+from dira.memory import REVIEW_DECISIONS, Memory, Record, path_of
 from dira.quadtree import (
     QUADRANTS,
     box,
@@ -43,15 +43,12 @@ from dira.quadtree import (
     unit_grid,
 )
 from dira.read import OUT_PX
-from dira.samplers import similarity
 
 if TYPE_CHECKING:
     from dira.project import Project
 
 TOOLS = ("review_mistake",)
 SEARCH_VIEWS = 12
-LOOKALIKES = 64  # candidates ranked per defend; the first free one is taken
-LOOKALIKE_POOL = 20_000  # on a tiled grid, the domain units ranked at most
 GRID = (255, 230, 0)  # quadrant lines and digits; never confused with the red unit mark
 MARK = (255, 0, 0)
 
@@ -337,24 +334,22 @@ class Explorer:
         )
 
         def review_mistake(decision: str, reason: str) -> str:
-            """Your verdict on the mistake task you hold, with the `reason`. `drop`: the label is
-            wrong or you cannot tell; it leaves the training set, and your answer labels the
-            location afresh (or unknown). `defend`: the label is right; `read` then moves to a
-            new unlabeled location, and your answer labels that one from the imagery."""
+            """Your verdict on the mistake task you hold, with the `reason`. `correct`: the label
+            is wrong; answer with the right class for this location, which replaces it.
+            `defend`: the label is right, or you cannot tell; it stays, and `read` moves to a new
+            unlabeled location, which your answer labels from the imagery."""
             rec = mem.held(job)
             if rec is None or rec.kind != "mistake":
                 raise ToolError("claim a mistake task first; review_mistake is for its holder")
-            if decision not in ("drop", "defend"):
-                raise ToolError("decision must be drop or defend")
-            wrong = str(rec.meta.get("model") or "")  # the out-of-fold class the label disputes
-            picked: dict = {}
-            look = None
+            if decision not in REVIEW_DECISIONS:
+                raise ToolError("decision must be correct or defend")
+            refill = None
             if decision == "defend":
-                ranked, _, _ = self.lookalikes(rec, wrong)
+                kind, ranked = self.spare()
                 sep = float(project.k.get("min_sep_m", 0.0))
                 xy = pipeline.unit_xy if sep > 0 else None
 
-                def look(st):
+                def refill(st):
                     taken = set(mem.by_unit(st))
                     live = sorted(mem.live_units(st))
                     for u in (int(u) for u in ranked if int(u) not in taken):
@@ -364,48 +359,32 @@ class Explorer:
                             and (np.hypot(*(xy[live] - xy[u]).T) < sep).any()
                         ):
                             continue
-                        picked["unit"] = u
                         site = pipeline.site(u)  # no map class: the labeler reads the imagery
-                        return u, path_of_unit(ds, u, n), site
+                        return kind, u, path_of_unit(ds, u, n), site
                     return None
 
-            rec, sim = mem.review(rec.id, job, decision, reason, look)
-            if decision == "drop":
+            rec, new = mem.review(rec.id, job, decision, reason, refill)
+            if decision == "correct":
                 return (
-                    f"{rec.id}: dropped; the label leaves the training set. `read` still serves "
-                    f"unit {rec.unit}: answer with your own label for it, or unknown."
+                    f"{rec.id}: to correct. `read` still serves unit {rec.unit}: answer with the "
+                    "right class; it replaces the label. An unknown answer keeps the label."
                 )
-            if sim is None:
+            if new is None or new.unit is None:
                 return (
-                    f"{rec.id}: defended; no unlabeled lookalike is free. Answer with the class "
-                    f"you defend for unit {rec.unit}."
+                    f"{rec.id}: defended; the label stays and no new location is free. Answer "
+                    f"with the class you defend for unit {rec.unit}."
                 )
-            bind(picked["unit"])
+            bind(new.unit)
             return (
-                f"{rec.id}: defended.\n{mem.render(sim)}\n`read` now serves unit "
-                f"{picked['unit']}, a new unlabeled location; label it from the imagery."
+                f"{rec.id}: defended; the label stays.\n{mem.render(new)}\n`read` now serves unit "
+                f"{new.unit}, a new unlabeled location; label it from the imagery."
             )
 
         return review_mistake
 
-    def lookalikes(
-        self, rec, wrong: str
-    ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
-        """Unlabeled units the map gives the model's class, outside the label's cell and the
-        held-out cells, nearest first in feature space."""
-        pipeline, project = self.pipeline, self.project
-        map_class, unc = self.current_map()
-        if map_class is None or rec.unit is None or wrong not in pipeline.classes:
-            return np.array([], dtype=int), map_class, unc
-        target = pipeline.classes.index(wrong)
-        F = project.features()
-        labeled = project.labels()["unit"].to_numpy().astype(int)
-        cand = project.candidates()
-        cell = pipeline.unit_cell
-        keep = (map_class[cand] == target) & (cell[cand] != cell[rec.unit])
-        cand = np.setdiff1d(cand[keep], labeled)
-        if pipeline.dataset.tiled and len(cand) > LOOKALIKE_POOL:  # bounded feature reads
-            rng = np.random.default_rng(zlib.crc32(str(rec.id).encode()))
-            cand = np.sort(rng.choice(cand, LOOKALIKE_POOL, replace=False))
-        ref = labeled if len(labeled) else np.asarray([int(rec.unit)])
-        return similarity.ranked(F, cand, int(rec.unit), ref, k=LOOKALIKES), map_class, unc
+    def spare(self) -> tuple[str, list[int]]:
+        """The kind and the units the sample step ranked past the batch with the pipeline's fill
+        sampler (`dira.sample.spare`): where a job that defends a mistake labels instead."""
+        nx = read_json(self.project.it_dir(self.project.iteration - 1) / "next.json", {})
+        sp = nx.get("spare") or {}
+        return str(sp.get("kind", "uncertain")), [int(u) for u in sp.get("units", [])]

@@ -175,7 +175,7 @@ def test_a_location_that_comes_back_reopens_its_record(tmp_path):
     assert "earlier opening 1: seed, iteration 0" in m.render(m.state()[a])
 
 
-def test_review_defend_opens_a_similar_task_claimed_by_the_same_job(tmp_path):
+def test_review_defend_opens_a_refill_task_claimed_by_the_same_job(tmp_path):
     m = Memory(tmp_path)
     (a,) = _tasks(m, 1, kind="mistake", it=1)
     (b,) = _tasks(m, 1, start=300, it=1)
@@ -183,37 +183,37 @@ def test_review_defend_opens_a_similar_task_claimed_by_the_same_job(tmp_path):
     with pytest.raises(ToolError, match="not a mistake task you hold"):
         m.review(b, "j1_01", "defend", "sure")
     m.pick([a], "j1_00")
-    with pytest.raises(ToolError, match="drop or defend"):
-        m.review(a, "j1_00", "keep", "sure")
+    with pytest.raises(ToolError, match="correct or defend"):
+        m.review(a, "j1_00", "drop", "sure")
     seen = {}
 
-    def lookalike(st):
+    def refill(st):
         seen["taken"] = sorted(m.by_unit(st))
-        return 200, "2/1", {"cell": 7}
+        return "uncertain", 200, "2/1", {"cell": 7}
 
-    mist, sim = m.review(a, "j1_00", "defend", "canopy over water is forest", lookalike)
+    mist, sim = m.review(a, "j1_00", "defend", "canopy over water is forest", refill)
     assert seen["taken"] == [100, 300]  # chosen under the lock against every task's unit
     assert mist.status == "done" and mist.meta["review"] == "defend" and mist.by == "j1_00"
     assert [e["op"] for e in mist.events] == ["add", "claim", "review", "done"]
-    assert sim is not None and mist.events[2]["similar"] == sim.id
-    assert sim.kind == "similar" and sim.creator == "j1_00" and sim.unit == 200
+    assert sim is not None and mist.events[2]["next"] == sim.id
+    assert sim.kind == "uncertain" and sim.creator == "j1_00" and sim.unit == 200
     assert sim.status == "claimed" and sim.by == "j1_00" and sim.meta["mistake"] == a
     assert sim.path == "2/1" and sim.iteration == mist.iteration == 1
-    assert m.claims()["j1_00"].id == sim.id  # the job's answer labels the lookalike
+    assert m.claims()["j1_00"].id == sim.id  # the job's answer labels the new site
     assert m.unit_of_jobs() == {"j1_00": 200, "j1_01": 300}
     assert m.line(sim).endswith(f"from: {a}") and "map says" not in m.line(sim)
     with pytest.raises(ToolError, match="not a mistake task you hold"):
-        m.review(a, "j1_00", "drop", "twice")
+        m.review(a, "j1_00", "correct", "twice")
 
 
-def test_review_drop_keeps_the_task_and_defend_without_a_lookalike_closes_it(tmp_path):
+def test_review_correct_keeps_the_task_and_defend_without_a_free_site_closes_it(tmp_path):
     m = Memory(tmp_path)
     a, c = _tasks(m, 2, kind="mistake", it=1)
     m.pick([a], "j1_00")
-    rec, sim = m.review(a, "j1_00", "drop", "it is a road")
-    assert sim is None and rec.status == "claimed" and rec.meta["review"] == "drop"
+    rec, sim = m.review(a, "j1_00", "correct", "it is a road")
+    assert sim is None and rec.status == "claimed" and rec.meta["review"] == "correct"
     with pytest.raises(ToolError, match="already reviewed"):
-        m.review(a, "j1_00", "drop", "again")
+        m.review(a, "j1_00", "correct", "again")
     m.done(a, "j1_00", "label: built (high).")
     m.pick([c], "j1_01")
     rec, sim = m.review(c, "j1_01", "defend", "sure", lambda st: None)

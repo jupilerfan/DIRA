@@ -17,6 +17,11 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Changed
 
+- Mistake review never deletes a label. `review_mistake` takes `correct` or `defend` (was `drop`
+  or `defend`): a correction's answer replaces the label, and an unknown or unchanged answer keeps
+  it. A defended review no longer labels a feature-space lookalike of the model's class; its job
+  labels the fill sampler's next unlabeled site (the uncertainty sampler by default). The label
+  summary reports `corrected` and `refilled` instead of `dropped` and `lookalikes`.
 - `Dataset.window(unit, width_m, times)` is now `Dataset.read(lon, lat, width_m, times)`, a read
   around a WGS84 point, and `default_times` and `quality` take `(lon, lat)`. Only the pipeline's
   own imagery declares a grid; a secondary dataset declares `description`, `bands` and `unit_m`

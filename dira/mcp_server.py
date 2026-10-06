@@ -308,8 +308,10 @@ UncertaintySampler()]`:
   memory, and posts up to three sub-region tasks whose hint says which class to look for and how.
 - `dira.MistakeSampler` posts a review task at each labeled unit whose label the cross-validated
   model disputes with high confidence, the most confident first, up to
-  `[advanced] similarity_uncertainty_split` of the batch. `[ablation] mistakes = false` turns it
-  off.
+  `[advanced] similarity_uncertainty_split` of the batch. The reviewer either corrects the label
+  (its answer replaces it; an unknown answer keeps it) or defends it (the label stays and the
+  reviewer labels the fill sampler's next unlabeled site instead). `[ablation] mistakes = false`
+  turns it off.
 - `dira.UncertaintySampler` fills the remaining slots with the least certain units of each
   predicted class, `min_sep_m` apart. `dira.DiversitySampler` instead takes the unit nearest each
   cluster centre of the candidates' features.

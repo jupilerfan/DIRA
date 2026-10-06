@@ -145,7 +145,8 @@ uncertainty, features, spacing rule, and the run.
 `Pipeline.samplers` runs in order after each training step and defaults to the three built-ins.
 `JudgeSampler` runs on the iteration that closes an epoch: a sub-agent scores paired imagery and
 map views and posts up to three sub-region tasks with a hint saying what to find.
-`MistakeSampler` posts a review at each label the cross-validated model disputes.
+`MistakeSampler` posts a review at each label the cross-validated model disputes. The reviewer
+corrects the label, or defends it and labels the fill sampler's next site instead.
 `UncertaintySampler` fills the remaining slots with the least certain units in each predicted
 class. `DiversitySampler` clusters a sample of the candidates in feature space and selects the
 unit nearest each cluster centre; put it in place of `UncertaintySampler()` to use it.

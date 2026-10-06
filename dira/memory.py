@@ -5,8 +5,8 @@
 
 Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path "",
 creator `system`), judge findings (one per view the judge saw, creator `judge`), notes agents
-leave for the agents after them, and tasks (`seed`, `uncertain`, `random`, `mistake`, `explore`,
-`similar`) that go open, claimed, done; a task's `iteration` is the one that labels it. A record
+leave for the agents after them, and tasks (`seed`, `uncertain`, `random`, `mistake`, `explore`)
+that go open, claimed, done; a task's `iteration` is the one that labels it. A record
 is its events: the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`,
 `locate`, `review` and `done`; kind, meta, status and holder are read off them. Every write
 replays the log under an exclusive lock, checks, then appends, so a claim is atomic across the
@@ -33,11 +33,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira.quadtree import CENSUS_ZOOM, census, depth, join, parse
 
 PATH = "memory.jsonl"
-TASK_KINDS = ("seed", "uncertain", "random", "mistake", "explore", "similar")
+TASK_KINDS = ("seed", "uncertain", "random", "mistake", "explore", "similar")  # similar: old logs
 KINDS = ("brief", "judge", "note", *TASK_KINDS)
 OPENINGS = ("add", "reopen")
 OPS = (*OPENINGS, "claim", "release", "locate", "review", "done", "edit", "retract")
 TOOLS = ("read_memory", "claim_task", "write_memory")
+REVIEW_DECISIONS = ("correct", "defend")  # runs before Oct 2026 logged `drop` for a correction
 MAX_PREFERENCES = 5
 DIGEST_NOTES = 30  # newest notes shown by the plain `read_memory()` call
 DIGEST_LINES = 60  # records shown by a scoped `read_memory(path=...)` call
@@ -425,14 +426,15 @@ class Memory:
         by: str,
         decision: str,
         reason: str,
-        lookalike: Callable[[dict[str, Record]], tuple[int, str, dict] | None] | None = None,
+        refill: Callable[[dict[str, Record]], tuple[str, int, str, dict] | None] | None = None,
     ) -> tuple[Record, Record | None]:
-        """Record a mistake verdict. `defend` closes the mistake and, when `lookalike(state)`
-        names a free unit, opens a `similar` task there claimed by the same job, all under one
-        lock; `drop` only records the verdict (the harness applies it after the iteration)."""
+        """Record a mistake verdict. `defend` closes the mistake and, when `refill(state)` names
+        a free unit, opens a task of its kind there claimed by the same job, all under one lock;
+        `correct` only records the verdict (the harness applies the job's answer after the
+        iteration)."""
         why = " ".join(reason.split())
-        if decision not in ("drop", "defend"):
-            raise ToolError("decision must be drop or defend")
+        if decision not in REVIEW_DECISIONS:
+            raise ToolError("decision must be correct or defend")
         if not why:
             raise ToolError("say why (reason)")
 
@@ -443,21 +445,21 @@ class Memory:
             if rec.meta.get("review"):
                 raise ToolError(f"{id} is already reviewed: {rec.meta['review']}")
             ev = {"op": "review", "id": id, "by": by, "decision": decision, "reason": why}
-            if decision == "drop":
+            if decision == "correct":
                 return [ev]
-            found = lookalike(st) if lookalike is not None else None
+            found = refill(st) if refill is not None else None
             done = {"op": "done", "id": id, "by": by, "text": f"defend: {why}"}
             if found is None:
                 return [ev, done]
-            unit, path, meta = found
+            kind, unit, path, meta = found
             meta = meta | {"mistake": id}
-            sim = self._add(st, "similar", path, by, rec.iteration, "", unit, meta)
-            claim = {"op": "claim", "id": sim["id"], "by": by, "reason": f"lookalike of {id}"}
-            return [ev | {"similar": sim["id"]}, done, sim, claim]
+            new = self._add(st, kind, path, by, rec.iteration, "", unit, meta)
+            claim = {"op": "claim", "id": new["id"], "by": by, "reason": f"after defending {id}"}
+            return [ev | {"next": new["id"]}, done, new, claim]
 
         st, written = self._mutate(go)
-        sim = next((w for w in written if w["op"] == "add"), None)
-        return st[id], st[sim["id"]] if sim else None
+        new = next((w for w in written if w["op"] == "add"), None)
+        return st[id], st[new["id"]] if new else None
 
     # ---- rendering
     def fields(self, rec: Record) -> list[tuple[str, str]]:

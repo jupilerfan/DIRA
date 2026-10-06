@@ -8,7 +8,6 @@ import base64
 import json
 import os
 
-import numpy as np
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
@@ -120,16 +119,19 @@ def test_judge_job_has_no_tools_and_no_server(synthetic_project, tmp_path):
     assert job.tools == () and job.mcp is None
 
 
-def test_review_moves_a_defender_to_a_lookalike_and_leaves_a_dropper_in_place(
+def test_review_moves_a_defender_to_the_fill_samplers_site_and_leaves_a_corrector_in_place(
     synthetic_project, tmp_path
 ):
     p = synthetic_project
     pipeline = p.pipeline
     df = fabricate(p, n_mistakes=2)
     units, labels = df["unit"].to_numpy(), df["label"].to_numpy()
-    p.features()  # features.npy, what `review_mistake` ranks lookalikes with
     p.meta["iteration"] = 1
     p.save()
+    spare = [int(u) for u in p.candidates() if u not in set(units)][:8]
+    (p.it_dir(0) / "next.json").write_text(
+        json.dumps({"spare": {"kind": "uncertain", "units": spare}})
+    )
     m = Memory(p.root)
     mistake = {"label": pipeline.classes[labels[0]], "model": pipeline.classes[(labels[0] + 1) % 4]}
     a = m.add("mistake", "1/1/1", "system", 1, unit=int(units[0]), meta=mistake)
@@ -143,42 +145,41 @@ def test_review_moves_a_defender_to_a_lookalike_and_leaves_a_dropper_in_place(
         out = {}
         out["early"] = await s.call_tool("review_mistake", {"decision": "defend", "reason": "x"})
         await s.call_tool("claim_task", {"tasks": [a]})
-        out["bad"] = await s.call_tool("review_mistake", {"decision": "keep", "reason": "x"})
+        out["bad"] = await s.call_tool("review_mistake", {"decision": "drop", "reason": "x"})
         out["ok"] = await s.call_tool("review_mistake", {"decision": "defend", "reason": "canopy"})
-        out["again"] = await s.call_tool("review_mistake", {"decision": "drop", "reason": "x"})
+        out["again"] = await s.call_tool("review_mistake", {"decision": "correct", "reason": "x"})
         out["read"] = await s.call_tool("read", {})
         return out
 
     o = _call(env_a, fa)
     assert o["early"].is_error and "claim a mistake task" in _text(o["early"])
-    assert o["bad"].is_error and "drop or defend" in _text(o["bad"])
+    assert o["bad"].is_error and "correct or defend" in _text(o["bad"])
     text = _text(o["ok"])
     st = m.state()
-    sim = m.claims(st)["j1_00"]  # the job's answer labels the lookalike
-    assert sim.kind == "similar"
-    assert not o["ok"].is_error and text.startswith(f"{a}: defended.\n# {sim.id} · similar")
+    sim = m.claims(st)["j1_00"]  # the job's answer labels the fill sampler's site
+    assert sim.kind == "uncertain"
+    head = f"{a}: defended; the label stays.\n# {sim.id} · uncertain"
+    assert not o["ok"].is_error and text.startswith(head)
     assert "`read` now serves unit" in text and "map says" not in text
     assert o["again"].is_error and "claim a mistake task" in _text(o["again"])  # it is done
     assert not o["read"].is_error
     assert sim.status == "claimed" and sim.by == "j1_00" and sim.creator == "j1_00"
     assert sim.unit not in set(units) and sim.iteration == 1 and sim.meta["mistake"] == a
-    lookalike_class = np.load(p.it_dir(0) / "map_class.npy")[sim.unit]
-    assert pipeline.classes[int(lookalike_class)] == mistake["model"]
-    assert pipeline.unit_cell[sim.unit] != pipeline.unit_cell[units[0]]
+    assert sim.unit in spare  # the first free unit the sample step ranked past the batch
     assert st[a].status == "done" and st[a].meta["review"] == "defend"
     assert m.unit_of_jobs()["j1_00"] == sim.unit
 
     async def fb(s):
         await s.call_tool("claim_task", {"tasks": [b]})
-        drop = await s.call_tool("review_mistake", {"decision": "drop", "reason": "it is a road"})
+        fix = await s.call_tool("review_mistake", {"decision": "correct", "reason": "a road"})
         rd = await s.call_tool("read", {})
-        return drop, rd
+        return fix, rd
 
-    drop, rd = _call(env_b, fb)
-    assert not drop.is_error and _text(drop).startswith(f"{b}: dropped;")
-    assert f"`read` still serves unit {units[1]}" in _text(drop) and not rd.is_error
+    fix, rd = _call(env_b, fb)
+    assert not fix.is_error and _text(fix).startswith(f"{b}: to correct.")
+    assert f"`read` still serves unit {units[1]}" in _text(fix) and not rd.is_error
     st = m.state()
-    assert st[b].status == "claimed" and st[b].meta["review"] == "drop" and st[b].by == "j1_01"
+    assert st[b].status == "claimed" and st[b].meta["review"] == "correct" and st[b].by == "j1_01"
     review = "review_mistake"
     assert _tools(ra) == [review, "claim_task", review, review, review, "read"]
 

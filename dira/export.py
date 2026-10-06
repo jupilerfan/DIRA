@@ -163,7 +163,7 @@ def write_labels(project: Project, out: Path) -> Path:
 
 
 def _table(rows: list[dict]) -> str:
-    head = "| iteration | labels | jobs | labeled | abstained | dropped | CV F1 | judge | USD |"
+    head = "| iteration | labels | jobs | labeled | abstained | corrected | CV F1 | judge | USD |"
     lines = [head, "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         f1 = "-" if r.get("cv_f1") is None else f"{r['cv_f1']:.3f}"
@@ -171,7 +171,7 @@ def _table(rows: list[dict]) -> str:
         score = "-" if r.get("score") is None else r["score"]
         lines.append(
             f"| {r['iteration']} | {r['n_labels']} | {r.get('n', '-')} | {r.get('labeled', '-')} "
-            f"| {r.get('abstained', '-')} | {r.get('dropped', '-')} | {f1} "
+            f"| {r.get('abstained', '-')} | {r.get('corrected', '-')} | {f1} "
             f"| {score} | {usd} |"
         )
     return "\n".join(lines)
@@ -183,7 +183,8 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     for r in history(project):
         d = project.it_dir(r["iteration"])
         s = read_json(d / "label_summary.json", {})
-        r |= {x: s.get(x) for x in ("n", "labeled", "abstained", "dropped", "usd")}
+        r |= {x: s.get(x) for x in ("n", "labeled", "abstained", "usd")}
+        r["corrected"] = s.get("corrected", s.get("dropped"))  # older runs dropped instead
         rows.append(r)
     it = project.it_dir(t)
     cv = read_json(it / "cv.json", {})

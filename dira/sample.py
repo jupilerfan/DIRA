@@ -13,12 +13,13 @@ every predicted class."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import numpy as np
 
 from dira import domain, meta
 from dira.project import Project
-from dira.samplers import SampleContext, fill, seed
+from dira.samplers import Pick, SampleContext, fill, kind_of, seed
 from dira.stop import stop_check
 
 
@@ -37,6 +38,25 @@ def context(project: Project) -> SampleContext:
         labels=project.labels(),
         queued=project.memory().live_units(),
     )
+
+
+SPARE = 64  # fill-sampler units ranked past the batch for the jobs that defend a mistake
+
+
+def spare(project: Project, ctx: SampleContext, picks: list[Pick]) -> dict:
+    """The fill sampler's next units after the batch, ranked with the batch's context: a job
+    that defends a mistake labels the first still free instead (`review_mistake`)."""
+    fill_sampler = project.pipeline.samplers[-1]
+    if kind_of(fill_sampler) == "explore" or not any(p.kind == "mistake" for p in picks):
+        return {}
+    taken = {int(p.unit) for p in picks if p.unit is not None}
+    more = fill(
+        [fill_sampler], replace(ctx, queued=ctx.queued | taken), project.candidates(), SPARE
+    )
+    return {
+        "kind": kind_of(fill_sampler),
+        "units": [int(p.unit) for p in more if p.unit is not None],
+    }
 
 
 def sample(project: Project) -> dict:
@@ -72,6 +92,7 @@ def sample(project: Project) -> dict:
         },
         "next_sites": sorted(set(sites)),
         "tasks": tasks,
+        "spare": spare(project, ctx, picks),
     }
     (it / "next.json").write_text(json.dumps(out, indent=1))
     project.meta["iteration"] = t + 1

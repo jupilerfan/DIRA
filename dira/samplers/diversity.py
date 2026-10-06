@@ -15,13 +15,28 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from dira.samplers.similarity import moments, standardize
 from dira.samplers.uncertainty import top_n_per_class
 
 if TYPE_CHECKING:
     from dira.samplers import SampleContext
 
 K_SELECT = 1024  # rows the silhouette sweep runs on; the final fit uses the whole sample
+
+
+def moments(R: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per-feature mean and std of `R`, ignoring NaN; a zero or undefined std becomes 1."""
+    mu = np.nan_to_num(np.nanmean(R, axis=0), nan=0.0)
+    sd = np.nan_to_num(np.nanstd(R, axis=0), nan=1.0)
+    sd[sd == 0] = 1.0
+    return mu, sd
+
+
+def standardize(X: np.ndarray, mu: np.ndarray, sd: np.ndarray) -> np.ndarray:
+    """`X` centred and scaled in place; a NaN becomes the mean."""
+    X -= mu
+    np.nan_to_num(X, copy=False)
+    X /= sd
+    return X
 
 
 @dataclass

@@ -36,9 +36,15 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert len(nx["new_cells"]) == 3 and len(nx["next_sites"]) == batch
     assert log[1]["label"]["n"] == batch  # one job per task: mistakes and uncertain sites alike
     s1 = log[1]["label"]
-    assert s1["reviewed"] == nx["n_mistakes"] == s1["defended"] + s1["dropped"]
-    assert s1["unreviewed"] == 0 and s1["lookalikes"] <= s1["defended"]
-    assert s1["labeled"] + s1["abstained"] == batch - (s1["defended"] - s1["lookalikes"])
+    to_correct = s1["reviewed"] - s1["defended"]
+    assert s1["reviewed"] == nx["n_mistakes"] and s1["corrected"] <= to_correct
+    assert s1["unreviewed"] == 0 and s1["refilled"] <= s1["defended"]
+    assert s1["defended"] >= 1 and s1["refilled"] >= 1  # the sample step ranked spare sites
+    assert nx["spare"]["kind"] == "uncertain" and not set(nx["spare"]["units"]) & set(
+        nx["next_sites"]
+    )
+    unlabeled = (s1["defended"] - s1["refilled"]) + (to_correct - s1["corrected"])
+    assert s1["labeled"] + s1["abstained"] == batch - unlabeled
     for t in range(2):
         d = p.root / "iterations" / f"{t:03d}"
         for f in (
@@ -58,7 +64,8 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     st = m.state()
     open_ = m.tasks("open", st=st)
     assert p.iteration == 2 and len(open_) == batch and all(x.iteration == 2 for x in open_)
-    iters = [h["iteration"] for x in m.tasks(st=st) for h in x.history if h["kind"] != "similar"]
+    posted = [h for x in m.tasks(st=st) for h in x.history if not h["meta"].get("mistake")]
+    iters = [h["iteration"] for h in posted]  # a defended job's new site is not a posted task
     assert it0["label"]["unclaimed"] == 0 and sum(t < 2 for t in iters) == 2 * batch
     judge = [x for x in m.of_kind("judge", st) if x.path == ""]
     assert len(judge) == 2 and "improve:" in judge[-1].text
@@ -88,8 +95,8 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     from dira.label import label
 
     out = label(p2)  # every task due by iteration 1 is done: no new call, nothing changes
-    assert calls(tmp_path) == n_calls and out["n"] == 0 and out["dropped"] == 0
-    assert p2.labels().equals(before) and s1["dropped"] >= 1
+    assert calls(tmp_path) == n_calls and out["n"] == 0 and out["corrected"] == 0
+    assert p2.labels().equals(before) and s1["corrected"] >= 1
     n_records = len(m.state())
     ctx = sample.context(p2)  # judge.json stands in: no new job, no second set of records
     again = JudgeSampler().pick(ctx, np.array([], dtype=int), p2.k["batch_size"])

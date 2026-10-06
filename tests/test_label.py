@@ -7,6 +7,7 @@ done and its label and cost reaching disk."""
 import json
 from dataclasses import asdict
 
+import pandas as pd
 import pytest
 
 from dira import label
@@ -72,3 +73,11 @@ def test_subclass_answers_are_stored_as_their_class(tmp_path, world):
     feature = json.loads(export.write_labels(p, tmp_path / "labels.geojson").read_text())
     props = feature["features"][0]["properties"]
     assert props["class"] == "field" and props["answer"] == "Pasture"
+
+
+def test_a_correction_replaces_a_label_only_with_another_class():
+    held = pd.DataFrame({"unit": [1, 2, 3, 4], "label": [0, 0, 0, 0]})
+    new = pd.DataFrame({"unit": [1, 2, 3, 9], "label": [1, -1, 0, -1]})
+    kept, fixes = label.corrections(new, {1, 2, 3}, held)
+    assert fixes == [1]  # unknown (2) and unchanged (3) keep the held label
+    assert kept["unit"].tolist() == [1, 9]  # an abstention at a new site still counts

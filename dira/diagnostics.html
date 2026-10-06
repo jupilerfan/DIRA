@@ -199,7 +199,9 @@ const STICKER = 26;  // px at the fitted zoom
 const REC = Object.fromEntries(D.records.map(r => [r.id, r]));
 const EV_OF = {};
 for (const e of D.events) (EV_OF[e.id] ??= []).push(e);
-const defense = e => e.op === 'review' && e.similar;  // a defended mistake that moved its holder to a lookalike
+const moved = e => e.next || e.similar;  // the task a defended review moved its holder to (`similar`: runs before Oct 2026)
+const defense = e => e.op === 'review' && moved(e);
+const fixing = d => d === 'correct' || d === 'drop';  // `drop`: runs before Oct 2026
 const LAST_IT = D.events.reduce((m, e) => Math.max(m, e.it), 0);
 const PRESENT = KINDS.filter(k => SEEN.has(k) && k !== 'brief');  // the brief has its own legend row
 const clock = t => new Date(t * 1000).toISOString().slice(11, 19);
@@ -581,8 +583,8 @@ function open(id) {
   if (opened.length > 1) parts.push(`<div class="small">openings: ${opened.map(o => `${esc(KIND[o.kind].act)} (iteration ${o.it})`).join(' → ')}</div>`);
   const here = r.path === '' ? [] : D.records.filter(x => x.id !== id && x.path === r.path && st.has(x.id));
   if (here.length) parts.push(`<div class="small" style="margin-top:8px">also at ${esc(r.path)}</div><div class="here">${here.map(x => link(x.id)).join('')}</div>`);
-  const sims = EV_OF[id].filter(defense).map(e => e.similar);
-  if (sims.length) parts.push(`<div class="small" style="margin-top:8px">lookalike labeled after the defense: ${sims.map(link).join(' ')}</div>`);
+  const sims = EV_OF[id].filter(defense).map(moved);
+  if (sims.length) parts.push(`<div class="small" style="margin-top:8px">labeled after the defense: ${sims.map(link).join(' ')}</div>`);
   parts.push('<h4>timeline</h4>');
   const seen = new Set();
   for (const e of EV_OF[id]) {
@@ -615,7 +617,7 @@ function evCard(e) {
   let body = '';
   if (e.op === 'claim') body = esc(e.reason || '');
   else if (e.op === 'done') { const l = labelOf(e.text); body = l ? `<b>${sw(l)}${esc(l)}</b>${esc(e.text.slice(e.text.indexOf('.') + 1))}` : esc(e.text || ''); }
-  else if (e.op === 'review') body = `<span class="tag ${e.decision === 'drop' ? 'warn' : 'ok'}">${esc(e.decision)}</span>${esc(e.reason || '')}${e.similar ? `<div class="small" style="margin-top:4px">then labeled the lookalike ${link(e.similar)}</div>` : ''}`;
+  else if (e.op === 'review') body = `<span class="tag ${fixing(e.decision) ? 'warn' : 'ok'}">${esc(e.decision)}</span>${esc(e.reason || '')}${moved(e) ? `<div class="small" style="margin-top:4px">then labeled ${link(moved(e))}</div>` : ''}`;
   else if (e.op === 'locate') body = `${esc(m.where ? 'at the ' + m.where + ' of view ' + e.path : 'placed at ' + e.path)}${m.reason ? '<div>' + esc(m.reason) + '</div>' : ''}`;
   else if (e.op === 'reopen') body = `came back as <b>${esc(KIND[e.kind].act)}</b> for iteration ${e.it}${m.label ? `: labeled ${sw(m.label)}${esc(m.label)}, model says ${sw(m.model)}${esc(m.model)} (${Number(m.oof_confidence).toFixed(2)})` : ''}`;
   else if (e.op === 'add') body = TASKS.has(e.kind) ? `posted as <b>${esc(KIND[e.kind].act)}</b>${e.path ? ' at ' + esc(e.path) : ''}` : `filed at ${esc(e.path || 'the whole region')}`;
@@ -626,20 +628,20 @@ function evCard(e) {
 function session(key, r) {
   const j = D.jobs[key], ev = EV_OF[r.id].filter(x => x.job === key);
   const mine = new Set(ev.map(x => x.step));  // the calls that wrote this record
-  // a defense moves the agent to a lookalike: the mistake's session ends at the review call and the lookalike's starts there
-  const moved = ev.find(x => defense(x) && x.step != null);
-  const born = ev.find(x => x.op === 'add' && x.kind === 'similar' && x.step != null);
-  const lo = born ? born.step : 0, hi = moved ? moved.step + 1 : j.steps.length;
+  // a defense moves the agent to a new site: the mistake's session ends at the review call and the new task's starts there
+  const left = ev.find(x => defense(x) && x.step != null);
+  const born = ev.find(x => x.op === 'add' && x.step != null);  // a labeler opens a task only by defending a mistake
+  const lo = born ? born.step : 0, hi = left ? left.step + 1 : j.steps.length;
   const steps = j.steps.slice(lo, hi).map((s, i) => stepCard(s, mine.has(lo + i), r.kind)).join('');
-  const foot = [secs(j.wall_s), usd(j.usd), j.model, moved ? 'up to the defense' : born ? 'from the defense on' : ''].filter(Boolean).join(' · ');
-  return `<details class="sess"><summary>agent <b>${esc(key)}</b> · ${roleOf(j)} ${statusTag(j)}${!j.ok && j.note ? ' ' + esc(j.note) : ''}<span class="small"> · ${esc(foot)}</span> · <button class="tag" data-job="${esc(key)}">open</button></summary>${steps || '<div class="small" style="padding:8px 0">no stream or tool log</div>'}${j.answer && !moved ? answerCard(j) : ''}</details>`;
+  const foot = [secs(j.wall_s), usd(j.usd), j.model, left ? 'up to the defense' : born ? 'from the defense on' : ''].filter(Boolean).join(' · ');
+  return `<details class="sess"><summary>agent <b>${esc(key)}</b> · ${roleOf(j)} ${statusTag(j)}${!j.ok && j.note ? ' ' + esc(j.note) : ''}<span class="small"> · ${esc(foot)}</span> · <button class="tag" data-job="${esc(key)}">open</button></summary>${steps || '<div class="small" style="padding:8px 0">no stream or tool log</div>'}${j.answer && !left ? answerCard(j) : ''}</details>`;
 }
 const TOOL = {  // name -> (args) -> [head, body]: the labeler tools whose arguments tell the story
   read_memory: a => [a.path ? `view ${esc(a.path)}` : [a.kind, a.creator, a.id].filter(Boolean).map(esc).join(' · ') || 'digest', ''],
   claim_task: a => [(a.tasks || []).map(esc).join(', ') || (a.x != null ? `pin at ${a.x}%, ${a.y}%` : ''), ''],
   read: a => [[a.bands ? [].concat(a.bands).join(', ') : 'true color', a.buffer ? `${a.buffer} m` : '', a.path ? `view ${a.path}` : '', a.expression || '', a.stat || ''].filter(Boolean).map(esc).join(' · '), ''],
   write_memory: a => [a.path ? `view ${esc(a.path)}` : 'whole region', `<div>${esc(a.text || '')}</div>`],
-  review_mistake: a => ['', `<div><span class="tag ${a.decision === 'drop' ? 'warn' : 'ok'}">${esc(a.decision)}</span>${esc(a.reason || '')}</div>`],
+  review_mistake: a => ['', `<div><span class="tag ${fixing(a.decision) ? 'warn' : 'ok'}">${esc(a.decision)}</span>${esc(a.reason || '')}</div>`],
 };
 function stepCard(s, mine, kind) {
   if (s.k === 'think') return s.opaque ? `<div class="card think"><span class="small">reasoning kept private by the model</span></div>` : `<div class="card think"><div class="ch">reasoning</div>${clamp(`<div>${para(s.text)}</div>`, (s.text || '').length > 500)}</div>`;

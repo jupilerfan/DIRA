@@ -64,10 +64,11 @@ REOPEN_RULE = (
 MISTAKE_RULE = (
     "A `mistake` task is a labeled location the model disputes; its line shows the label, the "
     "model's class and confidence, and the earlier reason.\n"
-    "`read` it, then `review_mistake`: drop when the label is wrong or you cannot tell, defend "
-    "when it is right.\n"
-    "After defend, `read` moves to a new unlabeled location: label that one from the imagery. "
-    "After drop, label the location yourself.\n"
+    "`read` it, then `review_mistake`: correct when the label is wrong and you can name the "
+    "right class, defend when it is right or you cannot tell.\n"
+    "After correct, answer with the right class for the location; it replaces the label. "
+    "After defend, the label stays and `read` moves to a new unlabeled location: label that one "
+    "from the imagery.\n"
 )
 EXPLORE_RULE = (
     "An `explore` task names no location: if you claim it, explore the area and pick one "

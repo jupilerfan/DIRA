@@ -71,7 +71,7 @@ def events(rec: Record, side: int, runs: dict) -> list[dict]:
         job = f"judge{it - (1 if kind in TASK_KINDS else 0)}" if by == "judge" else by
         ev = {"n": e["n"], "t": e["t"], "op": e["op"], "id": rec.id, "it": it, "by": by}
         ev |= {"job": job if job in runs else None, "kind": kind}
-        ev |= {k: e[k] for k in ("reason", "decision", "similar") if e.get(k)}
+        ev |= {k: e[k] for k in ("reason", "decision", "next", "similar") if e.get(k)}
         if e["op"] == "done" and e.get("text"):
             ev["text"] = e["text"]
         if "path" in e:

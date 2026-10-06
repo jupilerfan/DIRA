@@ -261,6 +261,21 @@ def test_max_tiles_domain_keeps_labeled_then_last_tiles(world, tiles, tmp_path):
     assert set(p.domain_tiles()) == set(a) | set(b)  # and pass it
 
 
+def test_capped_domain_takes_the_least_alike_tile_by_signature(world, tiles, tmp_path, monkeypatch):
+    truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
+    p = tiled_project(tmp_path, tiles, max_tiles=2)
+    ds = as_tiled(p.pipeline.dataset)
+    units = ds.units_in([ds.n_cells - 1])[::20]
+    write_labels(p, units, truth)
+    held = ds.tiles_at(units)  # the labeled tiles, in the domain whatever the cap
+    p.meta["constants"]["max_tiles"] = len(held) + 1
+    others = sorted(set(ds.arrived_tiles()) - set(held))
+    sig = {t: np.zeros(4) for t in held} | {t: np.full(4, 0.1 * i) for i, t in enumerate(others)}
+    sig[others[-1]] = np.full(4, 9.0)  # a landscape unlike the labeled ones
+    monkeypatch.setattr(TiledDataset, "signatures", lambda self: sig)
+    assert p.domain_tiles() == [*held, others[-1]]
+
+
 def test_the_seed_maps_whole_cells_then_every_arrived_tile(tiles, tmp_path):
     grid = Path(tiles.split("{id}")[0]).parent / "grid.geojson"
     g = json.loads(grid.read_text())
@@ -341,3 +356,23 @@ def test_tiled_loop_iteration_with_fake_agents(world, tiles, tmp_path, monkeypat
     mem = Memory(p.root)
     ex = Explorer(p, p.pipeline, mem, "nobody")
     assert "views start" not in ex.doc()  # the demo grid is small enough to view whole
+
+
+def test_the_box_index_finds_exactly_the_overlapping_boxes():
+    from dira.tiles import BoxIndex
+
+    rng = np.random.default_rng(0)
+    corner = rng.integers(0, 1000, (500, 2))
+    boxes = np.hstack([corner, corner + rng.integers(0, 60, (500, 2))])  # some empty
+    q0 = rng.integers(-20, 1020, (300, 2))
+    query = np.hstack([q0, q0 + rng.integers(1, 120, (300, 2))])
+    qi, bi = BoxIndex(boxes).pairs(query)
+    b, q = boxes[None], query[:, None]
+    meet = (
+        (q[..., 0] < b[..., 2])
+        & (q[..., 2] > b[..., 0])
+        & (q[..., 1] < b[..., 3])
+        & (q[..., 3] > b[..., 1])
+    )
+    want = np.argwhere(meet)
+    assert np.array_equal(np.stack([qi, bi], axis=1), want)

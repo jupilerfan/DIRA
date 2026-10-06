@@ -121,7 +121,7 @@ def build(cfg) -> Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and a labeler reads any of them at another place with `read(lon=..., lat=...)`. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and cells over it and finds the units with imagery. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. A pipeline `Practice` (places of another period with known classes) lets an unsure labeler practice on one before it labels its own site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and cells over it and finds the units with imagery. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
 
 Built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`, `Landsat5`, `Landsat4`) subclass `RasterDataset` and declare only what their bands mean: names, physical units, true color, and stretch. `inspect` suggests one from the band descriptions and `setup(dataset=...)` builds it. See [docs/datasets.md](docs/datasets.md) to use or add one.
 
@@ -196,14 +196,15 @@ shipped; a run freezes the section it was created with.
 | `tools` | `true` | Labelers get one fixed image of their site and no tools; the harness assigns the sites. |
 | `zoom` | `true` | `read` serves one image size (`image = true`) instead of a `buffer`. |
 | `bands` | `true` | `read` serves true color only: no `bands`, no `expression`. |
-| `timeseries` | `true` | `read` serves the clearest time step only: no `period`, no `stat`. |
-| `at` | `true` | `read` reads only at the labeler's site: no `lon` and `lat`. |
+| `timeseries` | `true` | `read` serves the clearest date only: no `period`, no `stat`. |
+| `at` | `true` | `read` reads only at the labeler's site (and an open practice place). |
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
 | `mistakes` | `true` | The mistake sampler posts nothing; `review_mistake` is not offered. |
 | `holdout_cells` | `[]` | Cell ids the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 | `web` | `true` | No agent, labeler or judge, can search or fetch the web. |
+| `practice` | `true` | No `practice` tools, even with a pipeline `Practice`. |
 
 ## Security
 

@@ -15,7 +15,7 @@ from dira.datasets import Sentinel2
 from dira.mcp_server import CONTRACTS
 from dira.pipelinefile import load_pipeline
 from tests.fixtures import rasters
-from tests.fixtures.rasters import S2_KEYS as KEYS
+from tests.fixtures.rasters import S2_DATES as KEYS
 
 DOCS = Path(__file__).resolve().parents[1] / "docs" / "datasets.md"
 

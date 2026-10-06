@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira import quadtree, spatial
 from dira.memory import Memory
 from dira.quadtree import box, center_unit, depth, join, parse
-from tests.fixtures import is_red, png_array
+from tests.fixtures import at_site, is_red, png_array
 
 
 def test_depth_and_path_math():
@@ -151,11 +151,13 @@ def test_map_window_aligns_with_the_unit_and_read_shows_it(synthetic_project):
     ex = SimpleNamespace(
         beside=lambda u, w: (cls, list("abcd"), pal), view=None, doc=lambda **_: ""
     )
-    tool = read.tools(p.pipeline.datasets, unit, ex)["read"]
+    tool = at_site(read.tools(p.pipeline.datasets, unit, ex)["read"], ds, unit)
     cap, img = tool(buffer=3 * ds.unit_m)
     a = png_array(img.data)
     assert a.shape[1] > 900 and "map of the same window" in cap  # imagery beside the map
-    plain = read.tools(p.pipeline.datasets, unit)["read"](buffer=3 * ds.unit_m)[1]
+    plain = at_site(read.tools(p.pipeline.datasets, unit)["read"], ds, unit)(buffer=3 * ds.unit_m)[
+        1
+    ]
     assert png_array(plain.data).shape[1] == 448
 
 

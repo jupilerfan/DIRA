@@ -3,14 +3,15 @@
 
 """The one `read` MCP tool over a pipeline's `dira.dataset.Dataset`s, and the panel renderer.
 
-One API for every pipeline: `dataset` names the dataset (the pipeline's imagery first, then any
-extra such as a basemap), `bands` or an `expression` choose what to read, `buffer` turns the answer
-from numbers at the location into an image around it, `period` and `stat` select and collapse time
-steps. The location is fixed to the unit, so it is stated in the description; `lon` and `lat`
-read the same way at another WGS84 point instead. Parameters no dataset of the pipeline can
-serve (one dataset, no time axis), or that the run's `[ablation]` withholds (`zoom`: one fixed
-image instead of `buffer`; `bands`: true color only; `timeseries`: the clearest step only; `at`:
-the site only, no `lon` and `lat`), are left out of the tool's signature and its description.
+One API for every pipeline: `lon` and `lat` name the place, `dataset` the dataset (the
+pipeline's imagery first, then any extra such as a basemap), `bands` or an `expression` choose what
+to read, `buffer` turns the answer from numbers at the place into an image around it, `period` and
+`stat` select and collapse dates. Every call names its place, and the job's `Places` (its
+allow list) decides whether it may read there: its site, an open practice place, and with
+`[ablation] at` any other point for a dataset that is not `site_only`. Parameters no dataset of
+the pipeline can serve (one dataset, no time axis), or that the run's `[ablation]` withholds
+(`zoom`: one fixed image instead of `buffer`; `bands`: true color only; `timeseries`: the clearest
+step only), are left out of the tool's signature and its description.
 With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree view of the
 whole region beside the map, for the holder of an explore task. Datasets return arrays through
 `Dataset.read` at a WGS84 point (a unit's center for the site), only the bands a formula names;
@@ -23,23 +24,73 @@ from __future__ import annotations
 
 import functools
 import inspect
+import math
 from collections.abc import Callable, Sequence
 
 import numpy as np
 
 from dira import chips, render
 from dira import expr as ex
-from dira.dataset import IO_LOCK, Dataset
+from dira.dataset import IO_LOCK, Dataset, span
 
 OUT_PX = 448
 TOOL_NAMES = ("read",)
 BUFFER_UNITS = 100  # the largest buffer, in units: a safety bound on the read, not a menu
-MAX_IMAGES = 4  # time steps in the one image a labeler without tools receives
-CLEAR_PX = 32  # pixels per side of the read that finds a square's clearest time step
+MAX_IMAGES = 4  # dates in the one image a labeler without tools receives
+CLEAR_PX = 32  # pixels per side of the read that finds a square's clearest date
 
 
 def max_buffer(ds: Dataset) -> float:
     return BUFFER_UNITS * float(ds.unit_m)
+
+
+def near(a: tuple[float, float], b: tuple[float, float], m: float) -> bool:
+    """Two WGS84 points at most `m` meters apart (equirectangular, for distances of a few units)."""
+    dx = (a[0] - b[0]) * 111_320.0 * math.cos(math.radians((a[1] + b[1]) / 2))
+    dy = (a[1] - b[1]) * 110_540.0
+    return math.hypot(dx, dy) <= m
+
+
+class Places:
+    """Where one job's `read` may go, its allow list. The site (the held task's unit, set by a
+    claim, a pin or a defend) takes every dataset but the practice imagery; an open practice
+    place (`dira.practice`) takes the practice imagery only; with `anywhere` (`[ablation] at`),
+    any other point takes every dataset that is not `site_only`. A point within one unit of the
+    site or the practice place reads that place."""
+
+    def __init__(self, ds: Dataset, anywhere: bool = True, practice: Dataset | None = None):
+        self.ds, self.anywhere, self.practice = ds, anywhere, practice
+        self.unit: int | None = None
+        self.center: tuple[float, float] | None = None  # the site's WGS84 point
+        self.place: tuple[float, float] | None = None
+
+    def site(self, unit: int) -> None:
+        self.unit, self.center = int(unit), self.ds.center(int(unit))
+
+    def resolve(self, d: Dataset, ll: tuple[float, float]) -> tuple[tuple[float, float], str]:
+        """The point to read and what it is: "site", "practice" or "away"; a ValueError naming
+        the places this job may read when the list refuses it."""
+        m, only = float(self.ds.unit_m), self.practice
+        if self.place is not None and only is not None and near(ll, self.place, m):
+            if d is not only:
+                raise ValueError(f"at the practice place, read dataset {only.name!r} only")
+            return self.place, "practice"
+        if d is only:
+            raise ValueError(f"{d.name} reads only at an open practice place")
+        if self.center is not None and near(ll, self.center, m):
+            return self.center, "site"
+        if self.anywhere and not d.site_only:
+            return ll, "away"
+        raise ValueError(self.where(d))
+
+    def where(self, d: Dataset) -> str:
+        if self.center is None:
+            return "no place to read yet: claim a task with `claim_task` first"
+        lon, lat = self.center
+        out = f"read {d.name} at your site, lon {lon:.5f}, lat {lat:.5f}"
+        if self.place is not None:
+            out += f", or the practice imagery at lon {self.place[0]:.5f}, lat {self.place[1]:.5f}"
+        return out
 
 
 def describe(
@@ -52,52 +103,59 @@ def describe(
     timeseries: bool = True,
     at: bool = True,
     patch_m: float | None = None,
+    practice: str | None = None,
 ) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
     `view_doc` describes the `path` mode when the tool has one. With `zoom` off the only image
     is `patch_m` wide (`image: true`); with `bands` off there is no band choice; with
-    `timeseries` off a stack reads at its clearest step only; with `at` off every call reads at
-    the site."""
+    `timeseries` off a stack reads at its clearest date only; with `at` off every call reads at
+    the site (or an open practice place). `practice` names the dataset served only at a
+    practice place."""
     ds, *others = datasets
     names = list(ds.bands)
     rgb_names = list(ds.true_color or names[:3])
     rgb = ", ".join(f'"{x}"' for x in rgb_names)
     box = f"{ds.unit_m:g} m square"
     series = bool(ds.times) and timeseries
-    per = " per time step" if series else ""
-    when = " at the clearest time step" if ds.times and not timeseries else ""
+    per = " per date" if series else ""
+    when = " at the clearest date" if ds.times and not timeseries else ""
     lines = [ds.description.strip()]
     if others:
+
+        def only(d: Dataset) -> str:
+            if d.name == practice:
+                return " Only at a practice place (`practice`)."
+            return " Only at your site." if d.site_only else ""
+
         alt = "; ".join(
-            f'"{d.name}": {d.description.strip()} Bands: {", ".join(d.bands)}' for d in others
+            f'"{d.name}": {d.description.strip()}{only(d)} Bands: {", ".join(d.bands)}'
+            for d in others
         )
         lines.append(f'dataset: "{ds.name}" (default) or {alt}.')
     ll = ds.lonlat(int(unit)) if unit is not None else None
-    if ll is not None:
-        lines.append(
-            f"location: fixed at lon {ll[0]:.5f}, lat {ll[1]:.5f}; every call "
-            + ("without `lon` and `lat` " if at else "")
-            + "reads there."
+    site = (
+        f"your site, lon {ll[0]:.5f}, lat {ll[1]:.5f}"
+        if ll is not None
+        else "your site, the lon and lat on the line of the task you claim with `claim_task`"
+    )
+    where = f"lon, lat: the WGS84 place to read, on every call: {site}"
+    if at:
+        where += (
+            ", or any other point, read the same way, e.g. to compare with a place whose class "
+            "you are sure of"
         )
-    elif unit is None:
-        lines.append(
-            "location: the unit of the task you claim with `claim_task` (its line gives the "
-            "coordinates); every call "
-            + ("without `lon` and `lat` " if at else "")
-            + "reads there."
-        )
+    lines.append(where + ".")
     if bands:
         lines.append("Bands: " + "; ".join(f"{k} {v}" for k, v in ds.bands.items()) + ".")
     else:
         shown = "; ".join(f"{k} {ds.bands[k]}" for k in rgb_names if k in ds.bands)
         lines.append(f"Bands: {shown}; true color only.")
     if series:
-        n = len(ds.times)
-        lines.append(f"Time steps 1..{n}: step 1 is {ds.times[0]}, step {n} is {ds.times[-1]}.")
+        lines.append(f"Dates, one image each: {', '.join(ds.times)}.")
     what = "every band" if bands else "the true-color bands"
     table_when = "" if series else when
     lines.append(
-        f"With no arguments: a table of {what}, the mean over the {box}{per}{table_when} with "
+        f"With only lon and lat: a table of {what}, the mean over the {box}{per}{table_when} with "
         'n_px, the count of valid pixels ("-" is cloud or no data'
         + ("; black in an image is ground without imagery)." if ds.valid is not None else ").")
     )
@@ -120,8 +178,10 @@ def describe(
         )
     if series:
         lines.append(
-            "period: time steps, e.g. [8] or [6, 8, 12]; an image shows the steps side by side, "
-            "so ask for every step you want to compare in one call. Omit for every step."
+            'period: dates to read, each a day ("2025-07-20": the image that holds it) or a range '
+            '("2025-06-01/2025-08-31": every image in it), e.g. ["2025-05-20", "2025-07-20"]; an '
+            "image shows the dates side by side, so ask for every date you want to compare in one "
+            "call. Omit for every date."
         )
     if bands:
         lines.append(
@@ -131,12 +191,7 @@ def describe(
     if series:
         lines.append(
             "stat: collapse the table over the period to one number per band or expression: "
-            f"{', '.join(ex.STATS)} (peak and trough give the step of the max and min)."
-        )
-    if at:
-        lines.append(
-            "lon, lat: a WGS84 point to read instead, the same way, e.g. to compare with a place "
-            "whose class you are sure of; any dataset whose imagery covers it. Give both."
+            f"{', '.join(ex.STATS)} (peak and trough give the date of the max and min)."
         )
     if view_doc:
         lines.append(view_doc)
@@ -190,21 +245,21 @@ def reader(
         series = {name: means[:, i] for i, name in enumerate(names)}
         values = {e: ex.evaluate(e, series) for e in exprs}
         if stat is not None:
-            span = f"{rows[0] + 1}..{rows[-1] + 1}" if len(rows) > 1 else str(rows[0] + 1)
+            times = ds.times or []
+            over = f" over {times[rows[0]]} to {times[rows[-1]]}" if times else ""
             out = []
             for name, v in values.items():
                 val = ex.collapse(v, stat)
-                if stat in ("peak", "trough") and np.isfinite(val):
-                    val = rows[int(val) - 1] + 1  # the absolute time step, not the row
                 k = int(np.isfinite(v).sum())
-                out.append(
-                    f"{stat} of {name} over time steps {span} = "
-                    f"{ex.fmt_value(name, val, stat)} ({k} valid)"
-                )
+                if stat in ("peak", "trough") and np.isfinite(val) and times:
+                    shown = times[rows[int(val) - 1]]  # the date, not the row
+                else:
+                    shown = ex.fmt_value(name, val, stat)
+                out.append(f"{stat} of {name}{over} = {shown} ({k} valid)")
             return "\n".join(out)
         extra: dict[str, Sequence] = {"n_px": np.isfinite(arr[:, 0]).sum(axis=(1, 2)).tolist()}
-        steps = [(t + 1, ds.times[t]) for t in rows] if ds.times else None
-        return ex.series_table(values, steps, ex.fmt_value, extra)
+        dates = [ds.times[t] for t in rows] if ds.times else None
+        return ex.series_table(values, dates, ex.fmt_value, extra)
 
     def images(exprs: tuple[str, ...], rows: list[int], w: float) -> list:
         from mcp.server.mcpserver import Image  # the server's only mcp import; `dira` stays light
@@ -215,8 +270,8 @@ def reader(
         box = f"the {box_m:g} m square {what} is outlined in red"
         cap = f"{ds.name}, {w:g} m across, {how(ds, exprs)}; {box}."
         if len(tiles) > 1:
-            steps = ", ".join(lab for lab, _ in tiles)
-            cap = f"{cap} One image, steps left to right, top to bottom: {steps}."
+            dates = ", ".join(lab for lab, _ in tiles)
+            cap = f"{cap} One image, dates left to right, top to bottom: {dates}."
         elif ds.times:
             cap = f"{tiles[0][0]}, {cap}"
             tiles = [("", tiles[0][1])]
@@ -236,7 +291,7 @@ def reader(
         if not use_bands:
             bands, expression = (list(ds.true_color) if ds.true_color else None), None
         if not use_series:
-            period = [clearest() + 1] if ds.times else None
+            period = [ds.times[clearest()]] if ds.times else None
             stat = None
         stat = (stat or "").strip() or None
         if buffer is None:
@@ -265,7 +320,7 @@ def point(lon, lat) -> tuple[float, float]:
 
 def image_args(ds: Dataset, bands, expression, period) -> tuple[tuple[str, ...], list[int]]:
     """The expressions and time rows of an image read, defaults filled in and bounds checked;
-    shared by `read` with a buffer and the region views. Without `period`, every time step."""
+    shared by `read` with a buffer and the region views. Without `period`, every date."""
     exprs = exprs_of(bands, expression) or default_exprs(ds)
     if len(exprs) not in (1, 3):
         raise ValueError("bands must be one name (grayscale) or three (RGB)")
@@ -284,15 +339,25 @@ def exprs_of(bands, expression) -> tuple[str, ...] | None:
 
 
 def rows_of(ds: Dataset, period) -> list[int] | None:
+    """The rows of `ds.times` that `period` selects: a day picks the image holding it, a range
+    (`start/end`) every image that overlaps it."""
     if period is None:
         return None
     if not ds.times:
         raise ValueError(f"{ds.name} has no time axis; omit period")
-    n_t = len(ds.times)
-    rows = sorted({int(t) for t in period})
-    if not rows or rows[0] < 1 or rows[-1] > n_t:
-        raise ValueError(f"period must hold time steps 1..{n_t}")
-    return [t - 1 for t in rows]
+    if isinstance(period, str):
+        period = [period]
+    have = [span(t) for t in ds.times]
+    rows: set[int] = set()
+    for q in period:
+        a, b = span(str(q))
+        hit = [i for i, (s, e) in enumerate(have) if s <= b and a <= e]
+        if not hit:
+            raise ValueError(f"no {ds.name} image on {q}: its dates are {', '.join(ds.times)}")
+        rows |= set(hit)
+    if not rows:
+        raise ValueError("period must hold at least one date")
+    return sorted(rows)
 
 
 def all_rows(ds: Dataset) -> list[int]:
@@ -346,14 +411,14 @@ def tiles_of(
     for k, t in enumerate(rows):
         bands = {name: arr[k, i] for i, name in enumerate(names)}
         planes = np.stack([ex.evaluate(e, bands) for e in exprs])
-        lab = f"Step {t + 1} ({ds.times[t]})" if ds.times else ""
+        lab = ds.times[t] if ds.times else ""
         tiles.append((lab, chips.to_rgb(planes, fixed)))
     return tiles
 
 
 def patch_rows(ds: Dataset, ll: tuple[float, float], width_m: float) -> list[int]:
-    """The time steps a labeler without tools sees: for a stack, `MAX_IMAGES` steps spread evenly
-    over the series, the clearest step among them; one step for a static image."""
+    """The dates a labeler without tools sees: for a stack, `MAX_IMAGES` of them spread evenly
+    over the series, the clearest among them; one image for a static image."""
     if not ds.times or len(ds.times) <= MAX_IMAGES:
         return all_rows(ds)
     n = len(ds.times)
@@ -381,8 +446,8 @@ def patch(ds: Dataset, unit: int, buffer_m: float) -> tuple[str, bytes]:
         "outlined in red."
     )
     if len(tiles) > 1:
-        steps = ", ".join(lab for lab, _ in tiles)
-        cap = f"{cap} One image, steps left to right, top to bottom: {steps}."
+        dates = ", ".join(lab for lab, _ in tiles)
+        cap = f"{cap} One image, dates left to right, top to bottom: {dates}."
     elif ds.times:
         cap = f"{tiles[0][0]}, {cap}"
         tiles = [("", tiles[0][1])]
@@ -399,89 +464,96 @@ def tools(
     timeseries: bool = True,
     at: bool = True,
     patch_units: int = 8,
+    practice: Dataset | None = None,
 ) -> dict[str, Callable]:
-    """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first), bound to
-    `unit` now or later through `read.bind(unit)` (a claim). An `explorer` (`dira.spatial.Explorer`)
-    adds the explore holder's extras: `beside(unit, width_m)` may return `(class grid, classes,
-    palette)` so the image shows the map beside the imagery (single-step images only), and
-    `view(path, bands, expression, period)` serves the `path` mode that `doc()` describes.
-    Without one the tool has no `path`. `lon` and `lat` read any dataset at another WGS84 point,
-    before a claim too. The keyword flags are the `[ablation]` switches: a parameter they
-    withhold leaves the signature, so the schema the model sees has no trace of it;
-    `patch_units` is the half-width, in units, of the one image `zoom` off allows."""
+    """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first). Every
+    call names its place with `lon` and `lat`, and the job's `Places` (`unit` its site, `at` its
+    `anywhere`) decides whether it may read there; `read.places` is that list, for the claim,
+    the pin, the defend and the practice tools to change. An
+    `explorer` (`dira.spatial.Explorer`) adds the explore holder's extras: `beside(unit,
+    width_m)` may return `(class grid, classes, palette)` so an image at the site shows the map
+    beside the imagery (single-step images only), and `view(path, bands, expression, period)`
+    serves the `path` mode that `doc()` describes, instead of a place. `practice` is the
+    imagery of a `dira.core.Practice`, served only at an open practice place. The keyword flags
+    are the `[ablation]` switches: a parameter they withhold leaves the signature, so the schema
+    the model sees has no trace of it; `patch_units` is the half-width, in units, of the one
+    image `zoom` off allows."""
     ds = datasets[0]
-    by_name = {d.name: d for d in datasets}
-    use_zoom, use_bands, use_series, use_at = zoom, bands, timeseries, at
+    every = [*datasets, *([practice] if practice is not None else [])]
+    by_name = {d.name: d for d in every}
+    if len(by_name) < len(every):
+        raise ValueError(f"two datasets share a name: {[d.name for d in every]}")
+    use_zoom, use_bands, use_series = zoom, bands, timeseries
     patch_m = float(patch_units) * float(ds.unit_m)
-    readers: dict[str, Callable] = {}
     beside = explorer.beside if explorer is not None else None
+    places = Places(ds, at, practice)
+    if unit is not None:
+        places.site(unit)
+    site: dict = {}  # the site's readers, kept apart so other places never evict them
 
     make = functools.partial(
         reader, zoom=use_zoom, bands=use_bands, timeseries=use_series, patch_m=patch_m
     )
 
     @functools.lru_cache(maxsize=4)  # each reader keeps up to four arrays
-    def away(name: str, ll: tuple[float, float]) -> Callable:
-        return make(by_name[name], ll, site=False)
+    def elsewhere(name: str, ll: tuple[float, float], kind: str) -> Callable:
+        return make(by_name[name], ll, site=kind == "practice")
 
-    def bind(u: int) -> None:
-        readers.clear()
-        ll = ds.center(u)
-        for d in datasets:
-            side = functools.partial(beside, int(u)) if d is ds and beside is not None else None
-            readers[d.name] = make(d, ll, side)
-
-    if unit is not None:
-        bind(unit)
+    def at_site(d: Dataset, ll: tuple[float, float]) -> Callable:
+        if site.get("unit") != places.unit:
+            site.clear()
+            site["unit"] = places.unit
+        if d.name not in site:
+            side = functools.partial(beside, places.unit) if d is ds and beside else None
+            site[d.name] = make(d, ll, side)
+        return site[d.name]
 
     def read(
+        lon: float | None = None,
+        lat: float | None = None,
         dataset: str | None = None,
         path: str | None = None,
         bands: list[str] | None = None,
         buffer: float | None = None,
         image: bool | None = None,
-        period: list[int] | None = None,
+        period: list[str] | None = None,
         expression: str | None = None,
         stat: str | None = None,
-        lon: float | None = None,
-        lat: float | None = None,
     ) -> str | list:
         if not use_bands:
             bands, expression = None, None
         if not use_series:
             period = None
-        if not use_at:
-            lon, lat = None, None
-        elsewhere = lon is not None or lat is not None
-        if elsewhere and path is not None:
-            raise ValueError("give path or lon and lat, not both")
         if path is not None and explorer is not None:
+            if lon is not None or lat is not None:
+                raise ValueError("give path or lon and lat, not both")
             return explorer.view(path, bands, expression, period)
-        name = dataset or ds.name
-        if name not in by_name:
+        d = by_name.get(dataset or ds.name)
+        if d is None:
             raise ValueError(f"dataset must be one of {list(by_name)}")
-        if elsewhere:
-            return away(name, point(lon, lat))(bands, buffer, period, expression, stat, image)
-        if not readers:
-            raise ValueError("no location yet: claim a task with `claim_task` first")
-        return readers[name](bands, buffer, period, expression, stat, image)
+        if lon is None or lat is None:
+            raise ValueError("give lon and lat: " + places.where(d))
+        ll, kind = places.resolve(d, point(lon, lat))
+        fn = at_site(d, ll) if kind == "site" else elsewhere(d.name, ll, kind)
+        return fn(bands, buffer, period, expression, stat, image)
 
     view_doc = ""
     if explorer is not None:
         view_doc = explorer.doc(zoom=use_zoom, bands=use_bands, timeseries=use_series)
     read.__doc__ = describe(
-        datasets,
+        every,
         unit,
         view_doc,
         zoom=use_zoom,
         bands=use_bands,
         timeseries=use_series,
-        at=use_at,
+        at=places.anywhere,
         patch_m=2 * patch_m,
+        practice=practice.name if practice is not None else None,
     )
-    read.bind = bind  # type: ignore
+    read.places = places  # type: ignore
     drop = {"image" if use_zoom else "buffer"}
-    if len(datasets) == 1:
+    if len(every) == 1:
         drop.add("dataset")
     if explorer is None:
         drop.add("path")
@@ -489,10 +561,10 @@ def tools(
         drop |= {"period", "stat"}
     if not use_bands:
         drop |= {"bands", "expression"}
-    if not use_at:
-        drop |= {"lon", "lat"}
     sig = inspect.signature(read)  # the MCP schema is built from __signature__
-    read.__signature__ = sig.replace(  # type: ignore
-        parameters=[p for n, p in sig.parameters.items() if n not in drop]
-    )
+    params = [p for n, p in sig.parameters.items() if n not in drop]
+    if explorer is None:  # without a `path` mode the place is required
+        req = {"lon", "lat"}
+        params = [p.replace(default=p.empty) if p.name in req else p for p in params]
+    read.__signature__ = sig.replace(parameters=params)  # type: ignore
     return {"read": read}

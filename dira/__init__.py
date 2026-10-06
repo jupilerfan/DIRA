@@ -14,7 +14,7 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING
 
-from dira.core import Encoder, Model, Pipeline, Trainer
+from dira.core import Encoder, Model, Pipeline, Practice, Trainer
 from dira.dataset import IO_LOCK, Dataset
 
 if TYPE_CHECKING:
@@ -55,7 +55,7 @@ _LAZY = {
     "JudgeSampler": "dira.samplers.judge",
     "MistakeSampler": "dira.samplers.mistake",
 }
-__all__ = ["Pipeline", "Dataset", "Encoder", "IO_LOCK", "Model", "Trainer", *_LAZY]
+__all__ = ["Pipeline", "Practice", "Dataset", "Encoder", "IO_LOCK", "Model", "Trainer", *_LAZY]
 
 
 def __getattr__(name: str):

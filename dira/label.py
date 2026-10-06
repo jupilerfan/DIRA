@@ -188,6 +188,7 @@ def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result
         "notes": bool(a["notes"]),
         "history": bool(a["history"]),
         "web": project.web,
+        "practice": "practice" in project.labeler_tools(),
     }
     jobs = []
     for i, rec in enumerate(due, start):

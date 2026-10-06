@@ -7,10 +7,12 @@ import asyncio
 import base64
 import json
 import os
+import re
 
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from dira import practice
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 from dira.project import LABELER_TOOLS
@@ -44,13 +46,15 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
     run_dir.mkdir()
     env = synthetic_project.unit_mcp(run_dir, unit=2000)
 
+    lon, lat = synthetic_project.pipeline.dataset.center(2000)
+
     async def fn(s):
         tools = await s.list_tools()
-        res = await s.call_tool("read", {"buffer": 25.0})
+        res = await s.call_tool("read", {"lon": lon, "lat": lat, "buffer": 25.0})
         return tools.tools, res
 
     tools, res = _call(env, fn)
-    assert [t.name for t in tools] == list(LABELER_TOOLS)
+    assert [t.name for t in tools] == [t for t in LABELER_TOOLS if t not in practice.TOOLS]
     read = next(t for t in tools if t.name == "read")
     assert "path" in read.input_schema["properties"] and "path:" in str(read.description)
     assert not res.is_error
@@ -75,12 +79,13 @@ def test_memory_tools_over_stdio(synthetic_project, tmp_path):
     rb.mkdir()
     env_a, env_b = (p.unit_mcp(d) for d in (ra, rb))
     assert "--unit" not in env_a.args
+    lon, lat = p.pipeline.dataset.center(7)
 
     async def fa(s):
-        early = await s.call_tool("read", {})
+        early = await s.call_tool("read", {})  # no place: lon and lat are required
         idx = await s.call_tool("read_memory", {})
         c = await s.call_tool("claim_task", {"tasks": [t1]})
-        rd = await s.call_tool("read", {})
+        rd = await s.call_tool("read", {"lon": lon, "lat": lat})
         return early, idx, c, rd
 
     early, idx, c, rd = _call(env_a, fa)
@@ -148,7 +153,8 @@ def test_review_moves_a_defender_to_the_fill_samplers_site_and_leaves_a_correcto
         out["bad"] = await s.call_tool("review_mistake", {"decision": "drop", "reason": "x"})
         out["ok"] = await s.call_tool("review_mistake", {"decision": "defend", "reason": "canopy"})
         out["again"] = await s.call_tool("review_mistake", {"decision": "correct", "reason": "x"})
-        out["read"] = await s.call_tool("read", {})
+        lon, lat = re.findall(r"lon: (-?[\d.]+) · lat: (-?[\d.]+)", _text(out["ok"]))[-1]
+        out["read"] = await s.call_tool("read", {"lon": float(lon), "lat": float(lat)})
         return out
 
     o = _call(env_a, fa)
@@ -160,7 +166,7 @@ def test_review_moves_a_defender_to_the_fill_samplers_site_and_leaves_a_correcto
     assert sim.kind == "label"
     head = f"{a}: defended; the label stays.\n# {sim.id} · label"
     assert not o["ok"].is_error and text.startswith(head)
-    assert "`read` now serves unit" in text and "map says" not in text
+    assert "Your location is now unit" in text and "map says" not in text
     assert o["again"].is_error and "claim a review task" in _text(o["again"])  # it is done
     assert not o["read"].is_error
     assert sim.status == "claimed" and sim.by == "j1_00" and sim.creator == "j1_00"
@@ -169,15 +175,17 @@ def test_review_moves_a_defender_to_the_fill_samplers_site_and_leaves_a_correcto
     assert st[a].status == "done" and st[a].meta["review"] == "defend"
     assert m.unit_of_jobs()["j1_00"] == sim.unit
 
+    lon, lat = pipeline.dataset.center(int(units[1]))
+
     async def fb(s):
         await s.call_tool("claim_task", {"tasks": [b]})
         fix = await s.call_tool("review_mistake", {"decision": "correct", "reason": "a road"})
-        rd = await s.call_tool("read", {})
+        rd = await s.call_tool("read", {"lon": lon, "lat": lat})
         return fix, rd
 
     fix, rd = _call(env_b, fb)
     assert not fix.is_error and _text(fix).startswith(f"{b}: to correct.")
-    assert f"`read` still serves unit {units[1]}" in _text(fix) and not rd.is_error
+    assert f"Your location is still unit {units[1]}" in _text(fix) and not rd.is_error
     st = m.state()
     assert st[b].status == "claimed" and st[b].meta["review"] == "correct" and st[b].by == "j1_01"
     review = "review_mistake"
@@ -195,6 +203,7 @@ def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_proj
     ra.mkdir()
     rb.mkdir()
     env_a, env_b = (p.unit_mcp(d) for d in (ra, rb))
+    lon, lat = p.pipeline.dataset.center(260)
 
     async def fa(s):
         out = {}
@@ -210,7 +219,7 @@ def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_proj
         out["scoped"] = await s.call_tool("read_memory", {"path": "2/2"})
         out["leaf"] = await s.call_tool("read", {"path": "1/1/1"})
         out["pin"] = await s.call_tool("claim_task", {"tasks": [g1], "x": 50.0, "y": 50.0})
-        out["chip"] = await s.call_tool("read", {})
+        out["chip"] = await s.call_tool("read", {"lon": lon, "lat": lat})
         out["again"] = await s.call_tool("claim_task", {"tasks": [g1], "x": 10.0, "y": 10.0})
         for _ in range(9):
             out["more"] = await s.call_tool("read", {"path": ""})
@@ -236,7 +245,7 @@ def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_proj
     pin = _text(a["pin"])
     assert not a["pin"].is_error and pin.startswith(f"granted {g1}; you already hold")
     assert "unit: 260" in pin and "path 1/1/1" in pin and "found by: j0_00" in pin
-    assert pin.endswith("`read` now serves unit 260.")
+    assert pin.endswith("Your location is now unit 260: `read` it at its lon and lat.")
     assert not a["chip"].is_error
     assert a["again"].is_error and "already sits" in _text(a["again"])
     assert not a["more"].is_error and a["over"].is_error and "12 views" in _text(a["over"])

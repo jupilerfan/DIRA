@@ -343,7 +343,12 @@ def call(s, tool, args):
 TASK_ID = re.compile(r"^(M\d{4,}) · ", re.M)
 GRANTED = re.compile(r"^granted (M\d{4,})", re.M)
 EXPLORE_LINE = re.compile(r"^(M\d{4,}) · explore · ", re.M)
-SERVES = re.compile(r"`read` now serves unit (\d+)")
+SERVES = re.compile(r"Your location is now unit (\d+)")
+LONLAT = re.compile(r"lon: (-?[\d.]+) · lat: (-?[\d.]+)")
+
+def place(text):  # the lon and lat of the newest record line in a reply
+    found = LONLAT.findall(text)
+    return {"lon": float(found[-1][0]), "lat": float(found[-1][1])} if found else {}
 
 def open_ids(text):  # only task lines start with an id; the prompt carries the open tasks
     section = text.split("# Open tasks", 1)[-1]
@@ -385,14 +390,14 @@ def explore(s):
                 return ids[0], text, True
     return ids[0], "", True
 
-def read_site(s, listed):
+def read_site(s, listed, where):
     imgs, texts = [], []
-    for t in listed:  # the reader: the table, then one image
+    for t in listed:  # the reader: the table, then one image, at the site's lon and lat
         if t["name"] != "read":
             continue
         m = re.search(r"the ([\d.]+) m square", t.get("description") or "")
         for args in [{}] + ([{"buffer": 8 * float(m.group(1))}] if m else []):
-            text, im, _ = call(s, t["name"], args)
+            text, im, _ = call(s, t["name"], where | args)
             imgs += im
             texts.append(text)
     return imgs, texts
@@ -415,7 +420,8 @@ def session():
         m = re.search(r"unit: (\d+)", task_text)  # errors depend on the site, not on the job
         if m:
             rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(m.group(1)))
-        imgs, texts = read_site(s, listed)
+        where = place(task_text)
+        imgs, texts = read_site(s, listed, where)
         review = None
         if f"{task} · review · " in task_text:
             seen = classify(base64.b64decode(imgs[0]["data"])) if imgs else "unknown"
@@ -426,7 +432,7 @@ def session():
             assert ok, text
             review = decision
             if SERVES.search(text):  # defended and moved: read the new site
-                imgs, texts = read_site(s, listed)
+                imgs, texts = read_site(s, listed, place(text))
         post = os.environ.get("FAKE_NOTE")
         if post and (wanted is None or "write_memory" in wanted):
             note = f"- fake note from {run_dir.name}"

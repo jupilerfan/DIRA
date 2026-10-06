@@ -16,14 +16,14 @@ from dira import config, datasets, pipelinefile, raster, read
 from dira.datasets import Landsat7, Landsat8, Sentinel1, Sentinel2
 from dira.pipelinefile import load_pipeline
 from tests.fixtures import rasters
-from tests.fixtures.rasters import S2_KEYS as KEYS
+from tests.fixtures.rasters import S2_DATES as KEYS
 from tests.fixtures.rasters import s2_stack as s2
 
 
 def landsat(path: Path, names, n_times=1) -> Path:
     rng = np.random.default_rng(6)
     data = (rng.random((n_times * len(names), 32, 32)) * 20000 + 7000).astype(np.uint16)
-    descs = tuple(f"2023_{m:02d}_{b}" for m in range(6, 6 + n_times) for b in names)
+    descs = tuple(f"2023-{m:02d}-01_{b}" for m in range(6, 6 + n_times) for b in names)
     if n_times == 1:
         descs = tuple(names)
     return rasters.write(path, data, res=30.0, nodata=0, descriptions=descs)
@@ -33,7 +33,7 @@ def s1(path: Path) -> Path:
     rng = np.random.default_rng(7)
     data = (rng.random((4, 64, 64)) * 0.5 + 0.01).astype(np.float32)
     data[:, 0, 0] = 0.0
-    names = tuple(f"2023_{m:02d}_{b}" for m in (6, 7) for b in ("VV", "VH"))
+    names = tuple(f"2023-{m:02d}-01_{b}" for m in (6, 7) for b in ("VV", "VH"))
     return rasters.write(path, data, res=10.0, tiled=True, descriptions=names)
 
 
@@ -54,7 +54,7 @@ def test_sentinel2_declares_bands_and_units(tmp_path):
     win = ds.read(*ll, ds.unit_m, times=[1])
     assert win.shape == (1, 4, 1, 1) and np.allclose(win[0, :, 0, 0], px * 1e-4)
     assert ds.choose_view() == 1  # the highest valid_frac sets the stretch, not the mask's share
-    table = read.tools([ds], u)["read"]()
+    table = read.tools([ds], u)["read"](lon=ll[0], lat=ll[1])
     header = table.splitlines()[0]
     assert "scenes" not in header and "valid" not in header and re.search(r"\b0\.\d{3}\b", table)
 
@@ -87,7 +87,10 @@ def test_landsat_uses_sensor_neutral_names_and_c2l2_scaling(tmp_path):
     assert np.allclose(out[:5], 0.0000275 * 20000 - 0.2)
     assert np.isclose(out[5], 0.00341802 * 20000 + 149) and out[6] == 20000
     stack = Landsat8(landsat(tmp_path / "l8s.tif", oli, n_times=2), cache_dir=tmp_path / "cache")
-    assert stack.times == ["2023_06", "2023_07"] and list(stack.bands)[:2] == ["blue", "green"]
+    assert stack.times == ["2023-06-01", "2023-07-01"] and list(stack.bands)[:2] == [
+        "blue",
+        "green",
+    ]
     tm = Landsat7(landsat(tmp_path / "l7.tif", ("SR_B1", "SR_B2", "SR_B3", "SR_B4")))
     assert list(tm.bands) == ["blue", "green", "red", "nir"] and tm.name == "landsat7"
     assert "Landsat 7" in tm.description
@@ -95,7 +98,7 @@ def test_landsat_uses_sensor_neutral_names_and_c2l2_scaling(tmp_path):
 
 def test_sentinel1_shows_backscatter_in_db(tmp_path):
     ds = Sentinel1(s1(tmp_path / "s1.tif"), cache_dir=tmp_path / "cache")
-    assert list(ds.bands) == ["vv", "vh"] and ds.times == ["2023_06", "2023_07"]
+    assert list(ds.bands) == ["vv", "vh"] and ds.times == ["2023-06-01", "2023-07-01"]
     assert ds.true_color is None and "grayscale (vv)" in ds.description
     assert tuple(ds.stretch) == (-25.0, 0.0)
     raw = np.array([[[0.0]], [[0.1]]], dtype=np.float32)

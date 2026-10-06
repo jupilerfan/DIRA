@@ -74,12 +74,12 @@ def test_fmt_value_and_series_table():
     assert ex.fmt_value("x", 12.345) == "12.3" and ex.fmt_value("x", 1234.5) == "1234"
     assert ex.fmt_value("ndvi", 7.0, stat="peak") == "7"
     values = {"B08": np.array([1000.0, np.nan]), "VH": np.array([-15.26, -14.0])}
-    steps = [(1, "2023-01-01/2023-01-15"), (2, "2023-01-16/2023-01-31")]
+    dates = ["2023-01-01/2023-01-15", "2023-01-16/2023-01-31"]
     fmt = ex.fmt_value
     extra = {"n_px": [9, 0], "scenes": [3, 0], "valid": [1.0, float("nan")]}
-    lines = ex.series_table(values, steps, fmt, extra).splitlines()
-    assert lines[0].split() == ["t", "time", "B08", "VH", "n_px", "scenes", "valid"]
-    assert lines[1].split() == ["1", "2023-01-01/2023-01-15", "1000", "-15.3", "9", "3", "1.00"]
-    assert lines[2].split() == ["2", "2023-01-16/2023-01-31", "-", "-14.0", "0", "0", "-"]
+    lines = ex.series_table(values, dates, fmt, extra).splitlines()
+    assert lines[0].split() == ["date", "B08", "VH", "n_px", "scenes", "valid"]
+    assert lines[1].split() == ["2023-01-01/2023-01-15", "1000", "-15.3", "9", "3", "1.00"]
+    assert lines[2].split() == ["2023-01-16/2023-01-31", "-", "-14.0", "0", "0", "-"]
     static = ex.series_table({"r": np.array([39.0])}, None, fmt, {"n_px": [1]}).splitlines()
     assert static[0].split() == ["r", "n_px"] and static[1].split() == ["39.0", "1"]

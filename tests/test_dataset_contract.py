@@ -21,7 +21,7 @@ from dira.encoders.pixels import PixelStatsEncoder
 from dira.mcp_server import CONTRACTS
 from dira.raster import RasterDataset
 from dira.trainers import RandomForestTrainer
-from tests.fixtures import is_red, png_array, rasters
+from tests.fixtures import at_site, is_red, png_array, rasters
 
 
 @pytest.fixture(scope="module", params=["demo", "multiband", "stack"])
@@ -71,8 +71,9 @@ def test_read_shapes(pipeline):
 def test_read_default_image_is_outlined_at_the_center(pipeline):
     ds = pipeline.dataset
     u = _unit(ds)
-    read_ = read.tools(pipeline.datasets, u)["read"]
-    one = {"period": [1]} if ds.times else {}  # without period a stack shows every step
+    tool = read.tools(pipeline.datasets, u)["read"]
+    read_ = at_site(tool, ds, u)
+    one = {"period": [ds.times[0]]} if ds.times else {}  # without period every date shows
     out = read_(buffer=4 * ds.unit_m, **one)
     assert len(out) == 2 and isinstance(out[0], str) and "outlined in red" in out[0]
     arr = png_array(out[1].data)
@@ -87,13 +88,13 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
         assert f"{2 * b:g} m across" in read_(buffer=b, **one)[0]
     params = {"bands", "buffer", "expression", "lon", "lat"}
     params |= {"period", "stat"} if ds.times else set()
-    assert set(inspect.signature(read_).parameters) == params
+    assert set(inspect.signature(tool).parameters) == params
 
 
 def test_read_images_and_tables(pipeline):
     ds = pipeline.dataset
     u = _unit(ds)
-    read_ = read.tools(pipeline.datasets, u)["read"]
+    read_ = at_site(read.tools(pipeline.datasets, u)["read"], ds, u)
     names = list(ds.bands)
     b = 4 * ds.unit_m
     gray = read_(bands=[names[-1]], buffer=b)
@@ -106,7 +107,7 @@ def test_read_images_and_tables(pipeline):
     one = read_(expression=f"{names[0]} * 2").splitlines()
     assert len(one) == n and f"{names[0]} * 2" in one[0]
     with pytest.raises(ValueError):
-        read_(period=[1] if ds.times is None else [_steps(ds) + 1])
+        read_(period=["2024-06-01"] if ds.times is None else ["1999-01-01"])
     for bad in (
         {"bands": ["nope"]},
         {"expression": "__import__('os')"},
@@ -125,17 +126,19 @@ def test_at_reads_another_place_like_a_labeler_there(pipeline):
     u, v = int(ds.valid_units[0]), int(ds.valid_units[-1])
     lon, lat = ds.lonlat(v)
     read_ = read.tools(pipeline.datasets, u)["read"]
-    assert read_(lon=lon, lat=lat) == read.tools(pipeline.datasets, v)["read"]()
+    there = at_site(read.tools(pipeline.datasets, v)["read"], ds, v)
+    assert read_(lon=lon, lat=lat) == there()
     cap = read_(lon=lon, lat=lat, buffer=4 * ds.unit_m)[0]
     assert f"at lon {lon:.5f}, lat {lat:.5f}" in cap and "to label" not in cap
     with pytest.raises(ValueError, match="no .* data at"):
         read_(lon=lon, lat=lat + 1)
-    with pytest.raises(ValueError, match="both"):
+    with pytest.raises(ValueError, match="give lon and lat"):
         read_(lon=lon)
     assert read.tools(pipeline.datasets)["read"](lon=lon, lat=lat) == read_(lon=lon, lat=lat)
     off = read.tools(pipeline.datasets, u, at=False)["read"]
-    assert not {"lon", "lat"} & set(inspect.signature(off).parameters)
-    assert "lon, lat:" not in (off.__doc__ or "")
+    with pytest.raises(ValueError, match="at your site"):
+        off(lon=lon, lat=lat)
+    assert "any other point" not in (off.__doc__ or "")
 
 
 def test_dataset_reads_never_overlap(pipeline, monkeypatch):
@@ -156,7 +159,7 @@ def test_dataset_reads_never_overlap(pipeline, monkeypatch):
         return out
 
     monkeypatch.setattr(type(ds), "read", slow)
-    tool = read.tools(pipeline.datasets, _unit(ds))["read"]
+    tool = at_site(read.tools(pipeline.datasets, _unit(ds))["read"], ds, _unit(ds))
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda i: tool(buffer=8.0 + i), range(8)))
     assert state["peak"] == 1
@@ -212,7 +215,7 @@ def test_minimal_custom_dataset_passes_check():
     out = {"timings": {}}
     u = check._dataset(pipeline, out)
     assert out["dataset"]["n_cells"] == 16 and out["dataset"]["crs"] == "EPSG:32618"
-    read_ = read.tools(pipeline.datasets, u)["read"]
+    read_ = at_site(read.tools(pipeline.datasets, u)["read"], ds, u)
     img = read_(dataset="basemap", buffer=4 * ds.unit_m)
     assert len(img) == 2 and "true color" in img[0]
     assert len(read_().splitlines()) == 2

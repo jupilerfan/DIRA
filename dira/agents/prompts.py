@@ -54,8 +54,8 @@ JUDGE_SCHEMA = {
 }
 CLAIM_RULE = (
     "Claim one task with `claim_task`, listing up to five task ids in order of preference, the "
-    "most valuable to the map first. You get the first still open; `read` then fetches its "
-    "location.\n"
+    "most valuable to the map first. You get the first still open; `read` its location at the "
+    "lon and lat its line gives.\n"
 )
 REOPEN_RULE = (
     "A reopened task is a location that came back because it is hard: read its earlier label "
@@ -67,8 +67,8 @@ MISTAKE_RULE = (
     "`read` it, then `review_mistake`: correct when the label is wrong and you can name the "
     "right class, defend when it is right or you cannot tell.\n"
     "After correct, answer with the right class for the location; it replaces the label. "
-    "After defend, the label stays and `read` moves to a new unlabeled location: label that one "
-    "from the imagery.\n"
+    "After defend, the label stays and the reply gives a new unlabeled location: `read` and "
+    "label that one from the imagery.\n"
 )
 EXPLORE_RULE = (
     "An `explore` task names no location: if you claim it, explore the area and pick one "
@@ -78,7 +78,7 @@ EXPLORE_RULE = (
     "starting at the judge's view if any.\n"
     "Pin your location with `claim_task` again, giving `x` and `y` as percent from the left and "
     "top of the latest view.\n"
-    "`read` then shows it beside the map.\n"
+    "`read` it at the lon and lat of the reply: an image shows it beside the map.\n"
 )
 LABEL_RULE = (
     "Label the square outlined in red at the center only, not its surroundings.\n"
@@ -98,6 +98,11 @@ MEMORY_RULE_NO_NOTES = (
     "Whenever you need more context, `read_memory` with a `path` shows every judge finding "
     "and task at that view, above it and inside it; plain, it refreshes the brief, findings "
     "and open tasks above and adds the labels each view holds.\n"
+)
+PRACTICE_RULE = (
+    "If you cannot decide between classes, `practice` with them: you get a place whose class is "
+    "known; read it, then `answer_practice` to see its class. Each call is one place; practice "
+    "as often as you need, then label your location.\n"
 )
 NOTE_RULE = (
     "At the end, if you learned a rule, test or view that helps agents labeling other "
@@ -126,9 +131,11 @@ def labeler(
     notes: bool = True,
     history: bool = True,
     web: bool = False,
+    practice: bool = False,
 ) -> str:
     """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
-    turned off (mistake reviews, judge explore tasks, notes, task history, the web)."""
+    turned off (mistake reviews, judge explore tasks, notes, task history, the web) or the
+    pipeline lacks (practice)."""
     target = " (a judge score of 10 out of 10)" if judge else ""
     rules = CLAIM_RULE
     if history:
@@ -138,6 +145,8 @@ def labeler(
     if judge:
         rules += EXPLORE_RULE
     rules += LABEL_RULE
+    if practice:
+        rules += PRACTICE_RULE
     if web:
         rules += WEB_RULE
     rules += MEMORY_RULE if notes else MEMORY_RULE_NO_NOTES

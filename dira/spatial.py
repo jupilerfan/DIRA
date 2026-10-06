@@ -262,7 +262,7 @@ class Explorer:
         path: str = "",
         bands: list[str] | None = None,
         expression: str | None = None,
-        period: list[int] | None = None,
+        period: list[str] | None = None,
     ) -> list:
         ds = self.ds
         st = self.mem.state()
@@ -346,7 +346,7 @@ class Explorer:
         def review_mistake(decision: str, reason: str) -> str:
             """Your verdict on the review task you hold, with the `reason`. `correct`: the label
             is wrong; answer with the right class for this location, which replaces it.
-            `defend`: the label is right, or you cannot tell; it stays, and `read` moves to a new
+            `defend`: the label is right, or you cannot tell; it stays, and the reply gives a new
             unlabeled location, which your answer labels from the imagery."""
             rec = mem.held(job)
             if rec is None or rec.kind != "review":
@@ -376,8 +376,8 @@ class Explorer:
             rec, new = mem.review(rec.id, job, decision, reason, refill)
             if decision == "correct":
                 return (
-                    f"{rec.id}: to correct. `read` still serves unit {rec.unit}: answer with the "
-                    "right class; it replaces the label. An unknown answer keeps the label."
+                    f"{rec.id}: to correct. Your location is still unit {rec.unit}: answer with "
+                    "the right class; it replaces the label. An unknown answer keeps the label."
                 )
             if new is None or new.unit is None:
                 return (
@@ -386,8 +386,9 @@ class Explorer:
                 )
             bind(new.unit)
             return (
-                f"{rec.id}: defended; the label stays.\n{mem.render(new)}\n`read` now serves unit "
-                f"{new.unit}, a new unlabeled location; label it from the imagery."
+                f"{rec.id}: defended; the label stays.\n{mem.render(new)}\nYour location is now "
+                f"unit {new.unit}, a new unlabeled location: `read` it at the lon and lat above "
+                "and label it from the imagery."
             )
 
         return review_mistake

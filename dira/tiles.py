@@ -42,6 +42,7 @@ from dira.raster import (
     Grid,
     RasterDataset,
     cell_units_from,
+    dated,
     grid_for,
     slugs,
     unit_px_for,
@@ -347,6 +348,7 @@ class TiledDataset(RasterDataset):
         self.unit_px = unit_px_for(self.res, unit_m)
         self.unit_m = float(self.unit_px * self.res)
         names = self._layout(src, bands or single_window(src), times, true_color, nodata)
+        view = dated(view) if view else None
         self._view_t = (
             self.times.index(view)
             if view and self.times and view in self.times

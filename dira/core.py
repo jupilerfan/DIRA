@@ -35,6 +35,22 @@ class Trainer(Protocol):
         ...
 
 
+class Practice(Protocol):
+    """Places of another period whose class is known, where an unsure labeler practices: it
+    reads one with `imagery`, answers, and sees the class (`dira.practice`)."""
+
+    imagery: Dataset  # what `read` serves at a practice place: the period the classes describe
+    period: str  # how the labeler hears that period, e.g. "2024"
+
+    def find_place(
+        self, classes: list[str], rng: np.random.Generator, avoid: tuple[float, float]
+    ) -> tuple[float, float, str]:
+        """A WGS84 (lon, lat) whose class is one of `classes` (answer names, lower case), far
+        enough from the point `avoid` (the labeler's site) not to share its field, and that
+        class."""
+        ...
+
+
 @dataclass
 class Pipeline:
     name: str
@@ -48,6 +64,8 @@ class Pipeline:
     sampler: InitVar[Sampler | None] = None  # the fill alone: replaces the last default sampler
     # answers a labeler may give instead of a class, stored as that class: {"other": ["water"]}
     subclasses: dict[str, list[str]] = field(default_factory=dict)
+    # places of another period with known classes, for the `practice` tool; None: no practice
+    practice: Practice | None = None
 
     def __post_init__(self, sampler: Sampler | None) -> None:
         if sampler is not None:

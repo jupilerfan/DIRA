@@ -123,25 +123,25 @@ def _cell(v) -> str:
 
 def series_table(
     values: dict[str, np.ndarray],
-    steps: list[tuple[int, str]] | None,
+    dates: list[str] | None,
     fmt: Callable[[str, float], str],
     extra: Mapping[str, Sequence] | None = None,
 ) -> str:
-    """Named columns over the selected rows as the text table a sub-agent reads. `steps` gives
-    each row's 1-indexed time step and label (None for static data); `extra` adds trailing
-    columns such as valid pixel counts."""
+    """Named columns over the selected rows as the text table a sub-agent reads. `dates` gives
+    each row's date (None for static data); `extra` adds trailing columns such as valid pixel
+    counts."""
     cols = list(values)
     n = len(next(iter(values.values())))
     width = max(6, *(len(c) for c in cols))
     extra = extra or {}
     ew = {k: max(len(k), 5) for k in extra}
-    tw = max(4, *(len(s) for _, s in steps)) if steps else 0
-    head = f"{'t':>3}  {'time':<{tw}}  " if steps else ""
+    tw = max(4, *(len(s) for s in dates)) if dates else 0
+    head = f"{'date':<{tw}}  " if dates else ""
     head += " ".join(f"{c:>{width}}" for c in cols)
     head += "  " + " ".join(f"{k:>{ew[k]}}" for k in extra)
     lines = [head.rstrip()]
     for i in range(n):
-        row = f"{steps[i][0]:>3}  {steps[i][1]:<{tw}}  " if steps else ""
+        row = f"{dates[i]:<{tw}}  " if dates else ""
         row += " ".join(fmt(c, float(values[c][i])).rjust(width) for c in cols)
         row += "  " + " ".join(_cell(extra[k][i]).rjust(ew[k]) for k in extra)
         lines.append(row.rstrip())

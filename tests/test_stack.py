@@ -14,7 +14,7 @@ import rasterio
 
 from dira import config, pipelinefile, raster, read
 from dira.spatial import square_of
-from tests.fixtures import rasters
+from tests.fixtures import at_site, rasters
 
 CLASSES = ["crop", "grass", "water"]
 
@@ -44,8 +44,13 @@ def test_layout_detection():
 
 def test_stack_dataset_reads_per_step(stack):
     ds = stack
-    assert ds.times == ["d0", "d1", "d2"] and list(ds.bands) == ["b0", "b1", "b2", "b3"]
-    assert "4 bands (b0, b1, b2, b3) x 3 time steps (d0 to d2)" in ds.description
+    assert ds.times == ["2024-06-01", "2024-06-15", "2024-07-01"] and list(ds.bands) == [
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+    ]
+    assert "4 bands (b0, b1, b2, b3) x 3 time steps (2024-06-01 to 2024-07-01)" in ds.description
     u = _unit(ds)
     arr = ds.read(*ds.center(u), 7 * ds.unit_m, None)
     assert arr.shape == (3, 4, 7, 7) and arr.dtype == np.float32
@@ -69,13 +74,16 @@ def test_a_single_image_shows_the_clearest_step(stack):
 
 def test_explicit_times_and_bands(tmp_path):
     plain = rasters.stack(tmp_path / "plain.tif", descriptions=False)
-    ds = raster.RasterDataset(plain, times=["a", "b", "c"], bands=list("wxyz"), cache_dir=tmp_path)
-    assert ds.times == ["a", "b", "c"] and list(ds.bands) == list("wxyz")
+    dates = ["2024-05-01", "2024-05-16/2024-05-31", "2024_bw10"]
+    ds = raster.RasterDataset(plain, times=dates, bands=list("wxyz"), cache_dir=tmp_path)
+    assert ds.times == [*dates[:2], "2024-06-01/2024-06-15"] and list(ds.bands) == list("wxyz")
+    with pytest.raises(ValueError, match="not a date"):  # a step needs a date
+        raster.RasterDataset(plain, times=["a", "b", "c"], cache_dir=tmp_path)
     assert raster.RasterDataset(plain, cache_dir=tmp_path).times is None  # nothing to detect
     with pytest.raises(ValueError, match="do not split"):
-        raster.RasterDataset(plain, times=list("abcde"), cache_dir=tmp_path)
+        raster.RasterDataset(plain, times=rasters.DATES[:5], cache_dir=tmp_path)
     with pytest.raises(ValueError, match="band names"):
-        raster.RasterDataset(plain, times=["a", "b", "c"], bands=["w"], cache_dir=tmp_path)
+        raster.RasterDataset(plain, times=dates, bands=["w"], cache_dir=tmp_path)
 
 
 def test_plane_order_hook(stack, tmp_path):
@@ -91,59 +99,78 @@ def test_plane_order_hook(stack, tmp_path):
 
 
 def test_prepare_keeps_tags_and_descriptions(tmp_path):
-    tags = {"qc": json.dumps({"d0": {"valid_frac": 0.5}}), "recipe": "test"}
+    tags = {"qc": json.dumps({"2024-06-01": {"valid_frac": 0.5}}), "recipe": "test"}
     untiled = rasters.stack(tmp_path / "untiled.tif", tags=tags, tiled=False)
     out = raster.prepare(untiled, tmp_path / "cache")
     assert out != untiled
     with rasterio.open(out) as src:
-        assert src.descriptions[5] == "d1_b1" and json.loads(src.tags()["qc"]) == {
-            "d0": {"valid_frac": 0.5}
+        assert src.descriptions[5] == "2024-06-15_b1" and json.loads(src.tags()["qc"]) == {
+            "2024-06-01": {"valid_frac": 0.5}
         }
-    assert raster.RasterDataset(untiled, cache_dir=tmp_path / "cache").times == ["d0", "d1", "d2"]
+    assert raster.RasterDataset(untiled, cache_dir=tmp_path / "cache").times == [
+        "2024-06-01",
+        "2024-06-15",
+        "2024-07-01",
+    ]
 
 
 def test_read_tool_serves_the_series(stack):
     ds = stack
     u = _unit(ds)
-    read_ = read.tools([ds], u)["read"]
-    assert {"period", "stat"} <= set(inspect.signature(read_).parameters)
+    tool = read.tools([ds], u)["read"]
+    assert {"period", "stat"} <= set(inspect.signature(tool).parameters)
+    read_ = at_site(tool, ds, u)
     lines = read_().splitlines()
-    assert len(lines) == 4 and lines[0].split()[:2] == ["t", "time"] and "valid" not in lines[0]
-    assert lines[2].split()[:2] == ["2", "d1"]
+    assert len(lines) == 4 and lines[0].split()[0] == "date" and "valid" not in lines[0]
+    assert lines[2].split()[0] == "2024-06-15"
     mean = read_(stat="mean").splitlines()
-    assert len(mean) == 4 and mean[0].startswith("mean of b0 over time steps 1..3")
-    peak = read_(stat="peak", expression="b1 - b0", period=[2, 3])
-    assert peak.startswith("peak of b1 - b0 over time steps 2..3 = ")
-    both = read_(buffer=4 * ds.unit_m, period=[1, 2])
-    assert "steps left to right" in both[0] and "Step 1 (d0), Step 2 (d1)" in both[0]
-    every = read_(buffer=4 * ds.unit_m)  # without period, every step
-    assert "Step 1 (d0), Step 2 (d1), Step 3 (d2)" in every[0]
+    assert len(mean) == 4 and mean[0].startswith("mean of b0 over 2024-06-01 to 2024-07-01 =")
+    peak = read_(stat="peak", expression="b1 - b0", period=["2024-06-10/2024-07-31"])
+    assert peak.startswith("peak of b1 - b0 over 2024-06-15 to 2024-07-01 = 2024-")
+    both = read_(buffer=4 * ds.unit_m, period=["2024-06-01", "2024-06-15"])
+    assert "dates left to right" in both[0] and "2024-06-01, 2024-06-15." in both[0]
+    every = read_(buffer=4 * ds.unit_m)  # without period, every date
+    assert "2024-06-01, 2024-06-15, 2024-07-01." in every[0]
     doc = read.describe([ds], u)
-    assert "Time steps 1..3: step 1 is d0, step 3 is d2." in doc
-    with pytest.raises(ValueError):
-        read_(period=[9])
+    assert "Dates, one image each: 2024-06-01, 2024-06-15, 2024-07-01." in doc
+    for bad in (["2025-01-01"], [2], ["June"]):  # no image then; no step numbers; not a date
+        with pytest.raises(ValueError):
+            read_(period=bad)
 
 
 def test_inspect_reports_the_stack(stack):
     info = raster.inspect(stack.source)
     assert info["stack"] == {
-        "times": ["d0", "d1", "d2"],
+        "times": ["2024-06-01", "2024-06-15", "2024-07-01"],
         "bands": ["b0", "b1", "b2", "b3"],
         "n_times": 3,
     }
-    assert info["bands"] == ["b0", "b1", "b2", "b3"] and info["descriptions"][4] == "d1_b0"
+    assert info["bands"] == ["b0", "b1", "b2", "b3"] and info["descriptions"][4] == "2024-06-15_b0"
 
 
 def test_template_pipeline_carries_the_time_axis(stack, tmp_path):
     home = tmp_path / "dira"
-    project = {"image": str(stack.source), "classes": CLASSES, "times": ["d0", "d1", "d2"]}
+    project = {
+        "image": str(stack.source),
+        "classes": CLASSES,
+        "times": ["2024-06-01", "2024-06-15", "2024-07-01"],
+    }
     config.save(home, project=project)
     cfg = config.load(home)
-    assert cfg.project["times"] == ["d0", "d1", "d2"]  # a TOML list round-trips
+    assert cfg.project["times"] == [
+        "2024-06-01",
+        "2024-06-15",
+        "2024-07-01",
+    ]  # a TOML list round-trips
     assert pipelinefile.write_template(cfg)
     pipeline = pipelinefile.load_pipeline(cfg)
     ds = pipeline.dataset
-    assert ds.times == ["d0", "d1", "d2"] and list(ds.bands) == ["b0", "b1", "b2", "b3"]
+    assert ds.times == ["2024-06-01", "2024-06-15", "2024-07-01"] and list(ds.bands) == [
+        "b0",
+        "b1",
+        "b2",
+        "b3",
+    ]
     F = pipeline.encoder.encode_all()
     assert F.shape == (64 * 64, 36)  # mean, std and neighbour mean of every plane
     missing = np.isnan(np.asarray(F))
@@ -154,16 +181,16 @@ def test_window_tags_read(tmp_path):
     """Comma-separated `windows` and `bands` tags, a nested `qc` table, a per-plane `window` tag."""
     from dira.tiles import single_window
 
-    times, bands = ["2024_m03", "2024_m04"], ["B02", "B03"]
+    times, bands = ["2024-03-01/2024-03-31", "2024-04-01/2024-04-30"], ["B02", "B03"]
     tags = {"windows": ",".join(times), "bands": ",".join(bands)}
-    tags["qc"] = json.dumps({"windows": {"2024_m03": {"valid_frac": 0.25}}})
+    tags["qc"] = json.dumps({"windows": {times[0]: {"valid_frac": 0.25}}})
     names = tuple(f"{t}_{b}" for t in times for b in bands)
     s2 = rasters.write(
         tmp_path / "s2.tif", np.ones((4, 64, 64), np.int16), descriptions=names, tags=tags
     )
     ds = raster.RasterDataset(s2, cache_dir=tmp_path)
     assert ds.times == times and list(ds.bands) == ["b02", "b03"]
-    assert ds.qc["2024_m03"]["valid_frac"] == 0.25
+    assert ds.qc[times[0]]["valid_frac"] == 0.25
     dem = np.ones((2, 64, 64), np.int16)
     dem = rasters.write(
         tmp_path / "dem.tif", dem, descriptions=("static_elevation", "static_slope")

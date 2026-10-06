@@ -111,7 +111,7 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
             f"read(width_m={view_m:g}, px=64) -> {reg.shape}, expected (1, {b}, 64, 64)"
         )
     tools = read.tools(pipeline.datasets, u)
-    img = tools["read"](buffer=4 * ds.unit_m)
+    img = tools["read"](lon=ll[0], lat=ll[1], buffer=4 * ds.unit_m)
     if not (isinstance(img, list) and len(img) == 2 and isinstance(img[0], str)):
         raise ValueError("read(buffer=...) did not return [caption, image]")
     valid = ds.valid

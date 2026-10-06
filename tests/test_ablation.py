@@ -22,7 +22,7 @@ from dira.memory import Memory
 from dira.project import Project
 from dira.raster import RasterDataset
 from tests.conftest import make_project_dir
-from tests.fixtures import rasters
+from tests.fixtures import at_site, rasters
 from tests.fixtures.fake_cli import install
 from tests.fixtures.synthetic_project import fabricate, write_history
 
@@ -68,14 +68,16 @@ def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
     assert {"bands", "buffer", "expression"} <= params and "image" not in params
     fixed = read.tools(ds, unit, zoom=False, patch_units=4)["read"]
     params = set(inspect.signature(fixed).parameters)
-    assert "buffer" not in params and "image" in params
     doc = fixed.__doc__ or ""
+    fixed = at_site(fixed, ds[0], unit)
+    assert "buffer" not in params and "image" in params
     assert "image: true returns the 80 m wide image" in doc and "buffer:" not in doc
     out = fixed(image=True)
     assert isinstance(out, list) and len(out) == 2 and "80 m across" in out[0]
     assert isinstance(fixed(), str)  # the table is still there
     mono = read.tools(ds, unit, bands=False)["read"]
     params = set(inspect.signature(mono).parameters)
+    mono = at_site(mono, ds[0], unit)
     assert not params & {"bands", "expression"}
     assert "true color only" in (mono.__doc__ or "") and "expression:" not in (mono.__doc__ or "")
     assert len(mono().splitlines()[0].split()) >= 3  # the true-color columns
@@ -85,9 +87,10 @@ def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
     assert {"period", "stat"} <= set(inspect.signature(series).parameters)
     step = read.tools([st], u, timeseries=False)["read"]
     assert not set(inspect.signature(step).parameters) & {"period", "stat"}
-    assert "Time steps" not in (step.__doc__ or "") and "clearest time step" in (step.__doc__ or "")
+    step = at_site(step, st, u)
+    assert "Dates," not in (step.__doc__ or "") and "clearest date" in (step.__doc__ or "")
     assert len(step().splitlines()) == 2  # header and the clearest step only
-    assert "Step 2 (d1)" in step(buffer=4 * st.unit_m)[0]
+    assert step(buffer=4 * st.unit_m)[0].startswith("2024-06-15, ")
 
 
 def test_memory_without_notes_or_history(tmp_path):
@@ -244,11 +247,11 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
 def test_runs_created_before_a_switch_keep_what_they_had(tmp_path, world):
     p = make(tmp_path, world)
     assert p.web and p.unit_job("x", p.root / "j", {}, "judge").web
-    assert "lon" in inspect.signature(job_tools(p, None, None)["read"]).parameters
+    assert job_tools(p, None, None)["read"].places.anywhere
     constants = p.meta["constants"]
     del constants["ablation"]["web"], constants["ablation"]["at"]
     assert not p.web
-    assert "lon" not in inspect.signature(job_tools(p, None, None)["read"]).parameters
+    assert not job_tools(p, None, None)["read"].places.anywhere
     del constants["ablation"]
     assert not p.web
 

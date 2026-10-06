@@ -132,12 +132,15 @@ The pipeline's own imagery (the first dataset) also says where the map lies:
 - `bounds: (west, south, east, north)`: the area to map, in `crs` units.
 
 Optional, with defaults: `name` (the `dataset` a read call names; the lower-case class name),
-`times: list[str] | None` (labels of the time axis; when set, the `read` tool gains `period`
-and `stat`, and tables and images show every step unless the agent picks some),
+`times: list[str] | None` (the time axis, each an ISO date `"2025-07-16"` or an ISO interval
+`"2025-07-16/2025-07-31"` for a composite; when set, the `read` tool gains `period`, which takes
+dates and ranges of dates, and `stat`, and tables and images show every date unless the agent
+picks some),
 `true_color: tuple[str, str, str] | None` (bands of the default image; `None` shows the first
 band in grayscale), `stretch: (lo, hi) | None` (the fixed display range of true color; `None`
-stretches each image to its 2..98 percentiles), and `cell_m: float` (the width of the blocks
-cross-validation holds out; about a quarter of the map by default).
+stretches each image to its 2..98 percentiles), `cell_m: float` (the width of the blocks
+cross-validation holds out; about a quarter of the map by default), and `site_only: bool`
+(`True`: labelers read it only at their own site, e.g. a label map of another year).
 
 Implement one method:
 
@@ -195,10 +198,12 @@ The built-in `dira.RasterDataset` reads one GeoTIFF, static or a time-major stac
 steps x B bands, plane `t * B + b + 1`. It takes `bounds` from the file. It detects a stack
 from the JSON tags `times` (or `biweeks`) and `bands`, or from band descriptions named
 `"{time}_{band}"` where the same B band suffixes repeat for each time; `times=` and `bands=`
-override that. Override `plane_index(t, b)` for another plane order and `planes(arr)` to scale
-raw values. `PixelStatsEncoder` uses every plane, so a stack's features hold
-the whole series. A Sentinel-2 stack quantized to uint8 (reflectance `(q - 1) / 254`, 0 for no
-data) needs only `planes`; build it in place of `dira.Sentinel2`:
+override that. Each time must be an ISO date or interval of dates; sow's half-month keys
+(`2025_bw13`, the second half of July) read as their interval. Override `plane_index(t, b)`
+for another plane order and `planes(arr)` to scale raw values. `PixelStatsEncoder` uses every
+plane, so a stack's features hold the whole series. A Sentinel-2 stack quantized to uint8
+(reflectance `(q - 1) / 254`, 0 for no data) needs only `planes`; build it in place of
+`dira.Sentinel2`:
 
 ```python
 class S2Stack(dira.Sentinel2):
@@ -332,6 +337,23 @@ UncertaintySampler()]`:
 
 Replace the last entry to change how the batch is filled (`sampler=` does the same), drop an
 entry to remove that mechanism, or add your own sampler anywhere in the list.
+
+## Practice (optional)
+
+`Pipeline(practice=...)` gives labelers the `practice` and `answer_practice` tools: a labeler
+who cannot decide between classes gets a place of another period whose class is known, reads
+it, answers, and sees the class. One call is one place, with no limit. A practice is any object
+with:
+
+- `imagery: Dataset`: what `read` serves at a practice place (and only there), e.g. last
+  season's stack.
+- `period: str`: how the labeler hears that period, e.g. `"2024"`.
+- `find_place(classes, rng, avoid) -> (lon, lat, class)`: a WGS84 place whose class is one of
+  `classes` (answer names, lower case), far enough from `avoid` (the labeler's site) not to
+  share its field, and that class.
+
+Each try goes to `practice.jsonl` in the job's run directory. `[ablation] practice = false`
+withholds the tools.
 
 ## Brief (dira/BRIEF.md)
 

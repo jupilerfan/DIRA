@@ -14,16 +14,50 @@ declarations into the one `read` MCP tool the sub-agents call; the agent picks a
 
 from __future__ import annotations
 
+import calendar
 import math
+import re
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from datetime import date
 from functools import cached_property
 from typing import Any
 
 import numpy as np
 
 IO_LOCK = threading.Lock()  # around every dataset read from the unit server's threads
+HALF_MONTH = re.compile(r"^(\d{4})_bw(\d{2})$")  # sow's composite keys: YYYY_bwNN, NN from 00
+DATES = 'an ISO date ("2025-07-16") or an ISO interval of dates ("2025-07-16/2025-07-31")'
+
+
+def span(label: str) -> tuple[date, date]:
+    """The first and last day of a time label: an ISO date or an ISO interval of dates."""
+    a, _, b = str(label).strip().partition("/")
+    try:
+        first, last = date.fromisoformat(a), date.fromisoformat(b or a)
+    except ValueError:
+        raise ValueError(f"{label!r} is not a date: give {DATES}") from None
+    if last < first:
+        raise ValueError(f"{label!r} ends before it starts")
+    return first, last
+
+
+def iso_time(label: str) -> str:
+    """A time label as DIRA states it to agents: an ISO date or interval as it is; sow's
+    half-month composite key `YYYY_bwNN` (NN from 00: the first and second halves of each
+    month) as its interval; a ValueError for anything else."""
+    m = HALF_MONTH.match(str(label).strip())
+    if m:
+        year, (month, half) = int(m.group(1)), divmod(int(m.group(2)), 2)
+        month += 1
+        if month > 12:
+            raise ValueError(f"{label!r} names a half-month past December")
+        first = 1 if half == 0 else 16
+        last = 15 if half == 0 else calendar.monthrange(year, month)[1]
+        return f"{date(year, month, first)}/{date(year, month, last)}"
+    span(label)
+    return str(label).strip()
 
 
 class Dataset(ABC):
@@ -32,7 +66,7 @@ class Dataset(ABC):
     bands: dict[str, str]  # band name -> short description, in the order `read` returns them
     unit_m: float  # side of the square the agent labels, averaged for numbers, outlined in red
     name: str  # the `dataset` a read call may name; the first class's lower-case name unless set
-    times: list[str] | None = None  # labels of the time axis; None for static data
+    times: list[str] | None = None  # the time axis, each an ISO date or interval; None: static
     true_color: tuple[str, str, str] | None = None  # bands of the default image; None: first band
     stretch: tuple | None = None  # (lo, hi) of the true-color image; None: 2..98 percentiles
     # ---- the pipeline's own imagery says where the map lies; other datasets need not
@@ -41,6 +75,7 @@ class Dataset(ABC):
     cell_m: float | None = None  # blocks cross-validation holds out; None: about a quarter
     tiled: bool = False  # True: read from tiles (`dira.tiles`); no array over every unit exists
     min_zoom: int = 0  # the widest quadtree view a tiled read serves
+    site_only: bool = False  # True: `read` serves it at the labeler's own site only
 
     def __init_subclass__(cls, **kw):
         super().__init_subclass__(**kw)

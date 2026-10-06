@@ -16,9 +16,11 @@ from tests.fixtures import rasters
 
 
 def test_view_tag_names_the_default_step(tmp_path):
-    path = rasters.stack(tmp_path / "st.tif", tags={"view": "d0"})
+    path = rasters.stack(tmp_path / "st.tif", tags={"view": "2024-06-01"})
     ds = RasterDataset(path, cache_dir=tmp_path / "cache")
-    assert ds.times == ["d0", "d1", "d2"] and ds.choose_view() == 0  # d1 is the clearest
+    assert (
+        ds.times == ["2024-06-01", "2024-06-15", "2024-07-01"] and ds.choose_view() == 0
+    )  # d1 is the clearest
     plain = RasterDataset(rasters.stack(tmp_path / "p.tif"), cache_dir=tmp_path / "cache")
     assert plain.choose_view() == 1
     odd = RasterDataset(
@@ -76,7 +78,7 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
 
 
 def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
-    path = rasters.stack(tmp_path / "st.tif", n_times=8, tags={"view": "d4"})
+    path = rasters.stack(tmp_path / "st.tif", n_times=8, tags={"view": rasters.DATES[4]})
     ds = RasterDataset(path, cache_dir=tmp_path / "cache")
     u = int(ds.valid_units[50])
     ll = ds.center(u)
@@ -85,7 +87,7 @@ def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
     rows = read.patch_rows(ds, ll, w)  # four steps over the series, the clearest kept
     assert len(rows) == 4 and rows[0] == 0 and rows[-1] == 7 and clear in rows
     caption, png = read.patch(ds, u, 4 * ds.unit_m)
-    assert "steps left to right" in caption and f"Step {clear + 1} (d{clear})" in caption
+    assert "dates left to right" in caption and (ds.times or [])[clear] in caption
     import io
 
     from PIL import Image

@@ -64,6 +64,9 @@ def geographic(path: Path, width: int = 120, height: int = 90) -> Path:
     return write(path, data, epsg=4326, res=0.00003, origin=(-76.0, 38.7))
 
 
+DATES = [f"2024-{m:02d}-{d}" for m in range(6, 10) for d in ("01", "15")]
+
+
 def stack(
     path: Path,
     n_times: int = 3,
@@ -76,8 +79,9 @@ def stack(
     tags: dict | None = None,
     tiled: bool = True,
 ) -> Path:
-    """A time-major stack, planes "d{t}_b{k}": step 0 misses its top-left quarter and step 2 a
-    top-left sixteenth, so step 1 is the clearest; unit values grow by 100 per step."""
+    """A time-major stack, planes "{date}_b{k}" over `DATES`: the first date misses its top-left
+    quarter and the third a top-left sixteenth, so the second is the clearest; unit values grow
+    by 100 per date."""
     rng = np.random.default_rng(seed)
     data = np.zeros((n_times * n_bands, height, width), dtype=np.uint16)
     for t in range(n_times):
@@ -86,7 +90,7 @@ def stack(
             data[t * n_bands + k] = plane
     data[:n_bands, : height // 2, : width // 2] = nodata
     data[2 * n_bands : 3 * n_bands, : height // 4, : width // 4] = nodata
-    names = tuple(f"d{t}_b{k}" for t in range(n_times) for k in range(n_bands))
+    names = tuple(f"{DATES[t]}_b{k}" for t in range(n_times) for k in range(n_bands))
     return write(
         path,
         data,
@@ -99,6 +103,7 @@ def stack(
 
 
 S2_KEYS = ["2023_bw06", "2023_bw07", "2023_bw08"]
+S2_DATES = ["2023-04-01/2023-04-15", "2023-04-16/2023-04-30", "2023-05-01/2023-05-15"]
 S2_BANDS = ["B02", "B03", "B04", "B08"]
 S2_QC = {
     k: {"n_scenes": n, "valid_frac": v} for k, n, v in zip(S2_KEYS, (2, 4, 1), (0.8, 0.97, 0.5))

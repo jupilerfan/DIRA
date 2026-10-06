@@ -633,15 +633,15 @@ def tools(
         tasks: list[str] | None = None, x: float | None = None, y: float | None = None
     ) -> str:
         """Claim one task: up to five open task ids in order of preference. The first still open
-        is yours; if all are taken, the first open task is. The reply names the granted task and
-        `read` now serves its location. An explore task has no location: `read` views with a `path`,
-        then call again with `x` and `y`, percent from the left and top of the latest view, to
-        pin it there; `read` then serves that unit."""
+        is yours; if all are taken, the first open task is. The reply names the granted task;
+        `read` its location at the lon and lat its line gives. An explore task has no location:
+        `read` views with a `path`, then call again with `x` and `y`, percent from the left and
+        top of the latest view, to pin it there; the reply gives that unit's lon and lat."""
         rec, note = mem.pick(tasks, job)
         pinned = ""
         if x is not None or y is not None:
             rec = locate(rec, x, y)
-            pinned = f"\n`read` now serves unit {rec.unit}."
+            pinned = f"\nYour location is now unit {rec.unit}: `read` it at its lon and lat."
         if rec.unit is not None:
             bind(int(rec.unit))
         head = f"granted {rec.id}" + (f"; {note}" if note else "")

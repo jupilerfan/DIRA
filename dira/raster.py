@@ -32,7 +32,7 @@ from rasterio.windows import Window
 
 from dira import config
 from dira.core import part_path
-from dira.dataset import Dataset
+from dira.dataset import Dataset, iso_time
 
 COG = {
     "driver": "COG",
@@ -364,15 +364,26 @@ def names_tag(value: str):
         return value.split(",")
 
 
+def dated(label) -> str | None:
+    """`iso_time(label)`, or None when the label is no date."""
+    try:
+        return iso_time(str(label))
+    except ValueError:
+        return None
+
+
 def qc_windows(value: str) -> dict:
-    """A `qc` tag as {time: {...}}: a stack builder's own, or {"windows": {...}, ...}."""
+    """A `qc` tag as {date: {...}}: a stack builder's own, or {"windows": {...}, ...}, keyed by
+    the dates of the file's time labels."""
     try:
         out = json.loads(value)
     except ValueError:
         return {}
     if isinstance(out, dict) and isinstance(out.get("windows"), dict):
         out = out["windows"]
-    return out if isinstance(out, dict) else {}
+    if not isinstance(out, dict):
+        return {}
+    return {d: v for k, v in out.items() if (d := dated(k)) is not None}
 
 
 def _common_prefix(parts: list[list[str]]) -> int:
@@ -469,7 +480,8 @@ def resolve_layout(
             raise ValueError(f"{len(names)} band names for {len(descs)} bands")
     else:
         names = slugs(descs)
-    return times, names, [str(d or "") for d in descs]
+    dates = [iso_time(t) for t in times] if times else None
+    return dates, names, [str(d or "") for d in descs]
 
 
 class RasterDataset(Dataset):
@@ -608,7 +620,7 @@ class RasterDataset(Dataset):
     def choose_view(self) -> int:
         """The step images default to: the step a `view` dataset tag names, else the one with
         the highest share, the latest among ties."""
-        view = user_tags(self.src).get("view")
+        view = dated(user_tags(self.src).get("view"))
         if view and self.times and view in self.times:
             return self.times.index(view)
         shares = np.asarray(self.step_shares(), dtype=np.float32)

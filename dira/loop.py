@@ -65,6 +65,7 @@ def iterate(project: Project) -> dict:
         out[name] = fn(project)
     project.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(project, t)
+    project.tidy()
     if (t + 1) % RECYCLE_EVERY == 0:  # a fresh Copilot process now and then: see RECYCLE_EVERY
         project.recycle()
     return out

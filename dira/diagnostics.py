@@ -12,7 +12,7 @@ import base64
 import io
 import json
 from datetime import datetime
-from functools import cache
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -29,6 +29,8 @@ PAGE = Path(__file__).with_name("diagnostics.html")
 CHIP_PX = 256
 TEXT_MAX = 4000
 PARSERS = {"copilot": "_copilot", "claude": "_claude", "codex": "_codex"}
+JOB_ITERS = 10  # the page holds the agent jobs of this many latest iterations: a long run's
+# pages would otherwise grow with every iteration, each one written after every iteration
 
 
 def corners(ds) -> list[list[float]] | None:
@@ -124,7 +126,7 @@ def prompt_span(evs: list[dict]) -> tuple[float, float] | None:
     return (min(starts), max(ends)) if starts and ends else None
 
 
-@cache
+@lru_cache(maxsize=1024)
 def _job(run_dir: Path, t: int, stage: str, _mtime: float | None) -> tuple[list[dict], dict | None]:
     """Segments: the tool calls, and the gaps around them cut at the prompt's measured
     boundaries into boot, model time and exit. A stream without boundaries (Claude, Codex, a
@@ -451,7 +453,9 @@ def collect(project: Project, t: int) -> dict:
     mem = Memory(project.root)  # the page shows everything the log holds, ablation or not
     recs = mem.records()
     flat = sorted((e for r in recs for e in events(r, side, runs)), key=lambda e: e["n"])
-    profile, jobs = collect_timing(project, runs)
+    first = max(0, t - JOB_ITERS + 1)
+    recent = {k: v for k, v in runs.items() if v[0] >= first}
+    profile, jobs = collect_timing(project, recent)
     for e in flat:  # the tool call that wrote the event, for the page to highlight
         if e["job"] in jobs:
             e["step"] = step_of(jobs[e["job"]]["steps"], e["t"])
@@ -460,6 +464,7 @@ def collect(project: Project, t: int) -> dict:
         "image": project.meta["image"],
         "root": str(project.root),
         "iteration": t,
+        "jobs_from": first,
         "depth": quadtree.depth(side),
         "corners": corners(pipeline.dataset),
         "classes": list(pipeline.classes),

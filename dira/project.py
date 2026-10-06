@@ -45,6 +45,8 @@ LEGACY = {
     "early_stop": True,
     "ablation": config.ABLATION | LEGACY_ABLATION,
     "max_tiles": 0,
+    "cache_gb": 0.0,
+    "keep_maps": 0,
 }
 _PIPELINES: dict[tuple, Pipeline] = {}
 # drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
@@ -62,6 +64,8 @@ RESUMABLE = (
     "name",
     "seed_from",
     "continue_from",
+    "cache_gb",
+    "keep_maps",
 )
 RETIRED = ("domain",)  # project keys a run no longer reads: ignored when comparing settings
 
@@ -328,7 +332,9 @@ class Project:
             from dira.tiles import FeatureStore
 
             ds = self.pipeline.dataset
-            store = FeatureStore(ds, self.pipeline.encoder, self.snapshot.cache_dir / "cells")
+            cells = self.snapshot.cache_dir / "cells"
+            cap = int(self.k["cache_gb"] * 1e9)
+            store = FeatureStore(ds, self.pipeline.encoder, cells, max_bytes=cap)
             self._features = store
             return store
         path = self.root / "features.npy"
@@ -453,6 +459,20 @@ class Project:
         from dira.agents import acp, runners
 
         return acp.pool_for(self, runners.get(self.k["runner"]))
+
+    def mapped(self) -> list[tuple[int, Path]]:
+        """The iterations whose map is on disk."""
+        from dira.domain import MAP
+
+        return [(t, d) for t, d in self.iterations() if (d / MAP).exists()]
+
+    def tidy(self) -> None:
+        """Delete the maps of all but the latest `keep_maps` iterations (0: keep every one)."""
+        from dira import domain
+
+        if self.k["keep_maps"]:
+            for _, d in self.mapped()[: -self.k["keep_maps"]]:
+                domain.drop(d)
 
     def recycle(self) -> None:
         """Drop this iteration's Copilot process; the next one starts fresh (`acp.Pool.recycle`)."""

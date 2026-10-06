@@ -165,7 +165,7 @@ const D = JSON.parse(document.getElementById('data').textContent);
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 $('#name').textContent = `${D.name} · iteration ${D.iteration}`;
-$('#sub').textContent = `${D.image} · run state ${D.root}`;
+$('#sub').textContent = `${D.image} · run state ${D.root}` + (D.jobs_from ? ` · agent jobs from iteration ${D.jobs_from} on` : '');
 $('#classes').innerHTML = D.classes.map((c, i) => `<span><i class="sw" style="background:${D.colors[i]}"></i>${esc(c)}</span>`).join('');
 
 /* ================= shared memory on the map ================= */

@@ -25,6 +25,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -34,7 +35,7 @@ import rasterio
 from rasterio.transform import Affine
 from rasterio.windows import Window
 
-from dira.core import part_path
+from dira.core import evict_oldest, part_path
 from dira.domain import ByUnit
 from dira.raster import (
     VALID_SHARE,
@@ -817,9 +818,10 @@ def as_tiled(ds) -> TiledDataset:
 class FeatureStore:
     """A tiled dataset's features, indexed like the dense (n_units, d) array: `F[units]`. Each
     cell is encoded once (`encoder.encode_block`) into `root/<cell>-<key>.npy`, the key hashing
-    what the block read, so new or replaced tiles re-encode only the cells they touch."""
+    what the block read, so new or replaced tiles re-encode only the cells they touch. With
+    `max_bytes`, the cell files read longest ago go once the folder outgrows it (to 90%)."""
 
-    def __init__(self, ds, encoder, root: Path, cache: int = 64):
+    def __init__(self, ds, encoder, root: Path, cache: int = 64, max_bytes: int = 0):
         ds = as_tiled(ds)
         if not hasattr(encoder, "encode_block"):
             raise TypeError(
@@ -831,6 +833,9 @@ class FeatureStore:
         self._keys: dict[tuple[int, int], str] = {}
         self._cache = cache
         self._lock = threading.Lock()
+        self.max_bytes = max_bytes
+        self._bytes: int | None = None  # the folder's size, counted at a capped store's first write
+        self._trimming = threading.Lock()
 
     def path(self, cell: int) -> Path:
         key = (int(cell), self.ds.epoch)
@@ -849,20 +854,51 @@ class FeatureStore:
             if hit is not None:
                 self._open.move_to_end(str(path))
                 return hit
-        if not path.exists():
+        try:
+            X = np.load(path)  # whole: a memory map opens slower than a cell file reads
+            if self.max_bytes:
+                with suppress(OSError):
+                    os.utime(path)  # read now: the trim drops the cells read longest ago
+        except FileNotFoundError:  # never encoded, or trimmed
             r0, c0, r1, c1 = self.ds.cell_box(cell)
             X = np.asarray(self.encoder.encode_block(r0, c0, r1 - r0, c1 - c0), dtype=np.float32)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = part_path(path)
             np.save(tmp, X)
             os.replace(tmp, path)
-        else:
-            X = np.load(path)  # whole: a memory map opens slower than a cell file reads
+            if self.max_bytes:
+                self._wrote(path.stat().st_size)
         with self._lock:
             self._open[str(path)] = X
             while len(self._open) > self._cache:
                 self._open.popitem(last=False)
         return X
+
+    def _wrote(self, size: int) -> None:
+        with self._lock:
+            if self._bytes is not None:
+                self._bytes += size
+            due = self._bytes is None or self._bytes > self.max_bytes
+        if due and self._trimming.acquire(blocking=False):  # one trim at a time
+            try:
+                first = self._bytes is None
+                self._bytes = self.trim(self.max_bytes if first else int(self.max_bytes * 0.9))
+            finally:
+                self._trimming.release()
+
+    def trim(self, max_bytes: int) -> int:
+        """Delete the cell files read longest ago until the folder holds at most `max_bytes`;
+        returns the bytes left. A deleted cell encodes again the next time it is read."""
+        files = []
+        try:
+            with os.scandir(self.root) as it:
+                for e in it:
+                    if e.name.endswith(".npy") and e.is_file():
+                        st = e.stat()
+                        files.append((st.st_mtime, st.st_size, e.path))
+        except FileNotFoundError:
+            return 0
+        return evict_oldest(files, max_bytes)
 
     def ensure(self, cells) -> None:
         """Fetch the tiles the cells not yet encoded read, side by side; they encode when read."""

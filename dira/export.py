@@ -258,10 +258,10 @@ def write_report(project: Project, t: int, out: Path) -> Path:
 def export(project: Project, t: int | None = None, out: Path | None = None) -> dict:
     t = project.iteration if t is None else int(t)
     if not (project.it_dir(t) / "map_class.npy").exists():
-        done = [i for i, d in project.iterations() if (d / "map_class.npy").exists()]
+        done = project.mapped()
         if not done:
             raise FileNotFoundError(f"no map yet under {project.root}")
-        t = done[-1]
+        t = done[-1][0]
     out = Path(out) if out is not None else Path(project.meta["out_dir"])
     out.mkdir(parents=True, exist_ok=True)
     f = {k: out / v for k, v in FILES.items()}

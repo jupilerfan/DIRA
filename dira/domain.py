@@ -17,6 +17,8 @@ import numpy as np
 
 DOMAIN = "domain.npy"
 TILES = "domain_tiles.json"
+MAP = "map_class.npy"
+UNC = "uncertainty.npy"
 
 
 def positions(sorted_units: np.ndarray, units) -> tuple[np.ndarray, np.ndarray]:
@@ -84,8 +86,15 @@ def save(
         put(DOMAIN, np.asarray(units, dtype=np.int64))
     if tiles is not None:
         write_atomic(it / TILES, json.dumps(sorted(tiles)))
-    put("uncertainty.npy", np.asarray(unc, dtype=np.float32))
-    put("map_class.npy", np.asarray(map_class, dtype=np.int16))
+    put(UNC, np.asarray(unc, dtype=np.float32))
+    put(MAP, np.asarray(map_class, dtype=np.int16))
+
+
+def drop(it: Path) -> None:
+    """Delete an iteration's map, map_class.npy first: a reader that sees it sees the rest. The
+    list of tiles it mapped stays."""
+    for name in (MAP, UNC, DOMAIN):
+        (it / name).unlink(missing_ok=True)
 
 
 def load_map(it: Path):

@@ -76,3 +76,21 @@ def test_diagnostics_page(synthetic_project):
     assert boot["t1"] - boot["t0"] == 3.0 and boot["stage"] == "label"
     assert [s["cat"] for s in spans if s["lane"] == "0/judge"] == ["job"]
     assert d["jobs"]["j0_00"]["calls"] == 3 and d["jobs"]["judge0"]["stage"] == "judge"
+
+
+def test_diagnostics_holds_the_jobs_of_the_latest_iterations(synthetic_project, monkeypatch):
+    import shutil
+
+    from dira import diagnostics
+
+    p = synthetic_project
+    fabricate(p, n_mistakes=3)
+    fabricate_run(p)
+    src = p.it_dir(0) / "runs" / "label" / "j0_00"
+    for t in (1, 2):
+        shutil.copytree(src, p.it_dir(t) / "runs" / "label" / f"j{t}_00")
+    monkeypatch.setattr(diagnostics, "JOB_ITERS", 2)
+    d = diagnostics.collect(p, 2)
+    assert d["jobs_from"] == 1 and {"j1_00", "j2_00"} <= set(d["jobs"])
+    assert not {"j0_00", "judge0"} & set(d["jobs"])
+    assert not [s for s in d["profile"]["spans"] if s["lane"].startswith("0/")]

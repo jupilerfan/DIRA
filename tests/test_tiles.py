@@ -75,6 +75,45 @@ def test_feature_cache_follows_tile_versions(world, tiles, tmp_path):
     assert 0 < len(changed) < tiled.n_cells
 
 
+def test_a_capped_feature_cache_drops_the_cells_read_longest_ago(world, tiles, tmp_path):
+    import os
+
+    _, tiled = pair(world, tiles)
+    enc = PixelStatsEncoder(tiled)
+    units = tiled.units_in(range(tiled.n_cells))
+    before = FeatureStore(tiled, enc, tmp_path / "free", cache=0)[units]
+    size = next((tmp_path / "free").glob("*.npy")).stat().st_size
+    cap = 3 * size
+    store = FeatureStore(tiled, enc, tmp_path / "cells", cache=0, max_bytes=cap)
+    np.testing.assert_array_equal(store[units], before)
+    files = sorted((tmp_path / "cells").glob("*.npy"))
+    assert 0 < len(files) * size <= cap  # trimmed as it wrote
+    for i, f in enumerate(files):  # read in this order, the first longest ago
+        os.utime(f, (1000 + i, 1000 + i))
+    store.cell(int(files[0].name.split("-")[0]))  # read again just now: kept
+    assert store.trim(size) == size
+    assert [f.name for f in (tmp_path / "cells").glob("*.npy")] == [files[0].name]
+    np.testing.assert_array_equal(store[units], before)  # the rest encode again
+
+
+def test_a_run_holds_its_disk_to_its_caps(tiles, tmp_path):
+    cfg = write_project(tmp_path / "dira", tiles, test=True)
+    config.save(cfg.project_dir, project={"cache_gb": 1e-9, "keep_maps": 2})
+    cfg = config.load(cfg.project_dir)
+    loop.create(cfg.run_root, cfg)
+    p = Project(cfg.run_root)
+    assert (p.k["cache_gb"], p.k["keep_maps"]) == (1e-9, 2)
+    ds = as_tiled(p.pipeline.dataset)
+    units = ds.units_in(range(ds.n_cells))
+    p.features()[units]
+    assert not list((cfg.cache_dir / "cells").glob("*.npy"))  # 1 byte holds no cell
+    for t in range(4):
+        domain.save(p.it_dir(t), units, np.zeros(len(units), np.int16), np.zeros(len(units)), [])
+    p.tidy()
+    assert [t for t, _ in p.mapped()] == [2, 3]
+    assert not (p.it_dir(0) / domain.DOMAIN).exists() and domain.tiles(p.it_dir(0)) == []
+
+
 def test_cells_open_only_on_arrived_tiles(world, tiles, tmp_path):
     _, full = pair(world, tiles)
     spec = full.grid_spec()

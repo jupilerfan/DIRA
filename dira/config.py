@@ -252,7 +252,14 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         # a tiled grid maps at most this many tiles with data a round, 0 every one; the tiles
         # holding labels always
         "max_tiles": int(p.get("max_tiles") or 0),
+        # disk caps, 0 for none: a tiled run's feature cache in GB (the cells read longest ago
+        # go), and the iterations whose maps are kept (the latest ones)
+        "cache_gb": float(p.get("cache_gb") or 0),
+        "keep_maps": int(p.get("keep_maps") or 0),
     }
     if k["max_tiles"] < 0:
         raise ValueError(f"[project] max_tiles must be 0 (every tile) or more: {k['max_tiles']}")
+    for key in ("cache_gb", "keep_maps"):
+        if k[key] < 0:
+            raise ValueError(f"[project] {key} must be 0 (no cap) or more: {k[key]}")
     return k | dict(cfg["advanced"])

@@ -126,3 +126,17 @@ def part_path(path: Path) -> Path:
     """A temp name beside `path` for a large file written then `os.replace`d into place; the
     process id keeps concurrent writers apart."""
     return path.with_name(f"{path.stem}.{os.getpid()}.part{path.suffix}")
+
+
+def evict_oldest(files, budget: float) -> int:
+    """Delete the files read longest ago until the rest fit `budget` bytes; `files` holds
+    (mtime, size, path). Returns the bytes left."""
+    total = sum(f[1] for f in files)
+    if total <= budget:
+        return total
+    for _, size, path in sorted(files, key=lambda f: f[0]):
+        if total <= budget:
+            break
+        Path(path).unlink(missing_ok=True)  # an open handle keeps reading the unlinked file
+        total -= size
+    return total

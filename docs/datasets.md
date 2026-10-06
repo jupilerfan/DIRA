@@ -3,8 +3,8 @@
 DIRA reads one GeoTIFF: a static multiband image, or a time-major stack of period composites
 (T dates x B bands, plane `t * B + b + 1`) whose band descriptions read `"{time}_{band}"`
 or whose JSON tags `times` and `bands` list the axes. Each time is an ISO date
-(`"2024-06-15"`) or an ISO interval of dates (`"2024-06-01/2024-06-30"`); sow's half-month keys
-(`2024_bw10`, the first half of June) read as their interval. Labelers name dates, never step
+(`"2024-06-15"`) or an ISO interval of dates (`"2024-06-01/2024-06-30"`); sow's window keys
+(biweekly `2024_bw10`, monthly `2024_m06`, daily `2024_d153`) read as their dates. Labelers name dates, never step
 numbers. A JSON tag `qc` of the form
 `{"2024-06-01/2024-06-30": {"valid_frac": 0.97, "n_scenes": 4}, ...}`, keyed by the file's own
 time labels, ranks the dates and adds a `scenes` column to the labelers' table.

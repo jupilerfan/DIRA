@@ -198,8 +198,8 @@ The built-in `dira.RasterDataset` reads one GeoTIFF, static or a time-major stac
 steps x B bands, plane `t * B + b + 1`. It takes `bounds` from the file. It detects a stack
 from the JSON tags `times` (or `biweeks`) and `bands`, or from band descriptions named
 `"{time}_{band}"` where the same B band suffixes repeat for each time; `times=` and `bands=`
-override that. Each time must be an ISO date or interval of dates; sow's half-month keys
-(`2025_bw13`, the second half of July) read as their interval. Override `plane_index(t, b)`
+override that. Each time must be an ISO date or interval of dates; sow's window keys
+(`2025_bw13`, `2025_m07`, `2025_d196`) read as their dates. Override `plane_index(t, b)`
 for another plane order and `planes(arr)` to scale raw values. `PixelStatsEncoder` uses every
 plane, so a stack's features hold the whole series. A Sentinel-2 stack quantized to uint8
 (reflectance `(q - 1) / 254`, 0 for no data) needs only `planes`; build it in place of

@@ -74,9 +74,10 @@ def test_a_single_image_shows_the_clearest_step(stack):
 
 def test_explicit_times_and_bands(tmp_path):
     plain = rasters.stack(tmp_path / "plain.tif", descriptions=False)
-    dates = ["2024-05-01", "2024-05-16/2024-05-31", "2024_bw10"]
+    dates = ["2024-05-01/2024-05-15", "2024_m06", "2024_bw18"]  # sow's keys read as sow dates them
     ds = raster.RasterDataset(plain, times=dates, bands=list("wxyz"), cache_dir=tmp_path)
-    assert ds.times == [*dates[:2], "2024-06-01/2024-06-15"] and list(ds.bands) == list("wxyz")
+    sow = ["2024-06-01/2024-06-30", "2024-09-30/2024-10-14"]  # a leap year shifts the biweeks
+    assert ds.times == [dates[0], *sow] and list(ds.bands) == list("wxyz")
     with pytest.raises(ValueError, match="not a date"):  # a step needs a date
         raster.RasterDataset(plain, times=["a", "b", "c"], cache_dir=tmp_path)
     assert raster.RasterDataset(plain, cache_dir=tmp_path).times is None  # nothing to detect

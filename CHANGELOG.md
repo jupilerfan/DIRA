@@ -24,9 +24,10 @@ All notable changes to DIRA are listed here. The format follows
 ### Changed
 
 - Time is dates, never step numbers. A stack's `times` are ISO dates or intervals of dates
-  (sow's half-month keys `YYYY_bwNN` read as their interval; other labels are an error), `read`
-  takes `period` as dates and ranges (`"2025-07-20"`, `"2025-06-01/2025-08-31"`), and tables,
-  captions and `stat = "peak"` or `"trough"` report dates.
+  (sow's window keys `YYYY_bwNN`, `YYYY_mMM` and `YYYY_dDDD` read as their dates; other labels
+  are an error), `read` takes `period` as dates and ranges (`"2025-07-20"`,
+  `"2025-06-01/2025-08-31"`), and tables, captions and `stat = "peak"` or `"trough"` report
+  dates.
 - Every `read` call names its place with `lon` and `lat`; `read` no longer reads at a bound
   site without them. A job's allow list (`read.Places`) takes its site, an open practice place
   and, with `[ablation] at`, any other point. Claims, pins and defended reviews give the new

@@ -20,14 +20,21 @@ import re
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 from functools import cached_property
 from typing import Any
 
 import numpy as np
 
 IO_LOCK = threading.Lock()  # around every dataset read from the unit server's threads
-HALF_MONTH = re.compile(r"^(\d{4})_bw(\d{2})$")  # sow's composite keys: YYYY_bwNN, NN from 00
+SOW_KEY = re.compile(r"^(\d{4})_(bw|m|d)(\d{2,3})$")  # sow's windows: YYYY_bwNN, _mMM, _dDDD
+# sow's 24 biweekly windows, as days of the year (sow/plan.py BIWEEKS_DOY)
+SOW_BIWEEKS = (
+    (1, 15), (16, 31), (32, 46), (47, 59), (60, 74), (75, 90), (91, 105), (106, 120),
+    (121, 135), (136, 151), (152, 166), (167, 181), (182, 196), (197, 212), (213, 227),
+    (228, 243), (244, 258), (259, 273), (274, 288), (289, 304), (305, 319), (320, 334),
+    (335, 349), (350, 366),
+)  # fmt: skip
 DATES = 'an ISO date ("2025-07-16") or an ISO interval of dates ("2025-07-16/2025-07-31")'
 
 
@@ -44,20 +51,26 @@ def span(label: str) -> tuple[date, date]:
 
 
 def iso_time(label: str) -> str:
-    """A time label as DIRA states it to agents: an ISO date or interval as it is; sow's
-    half-month composite key `YYYY_bwNN` (NN from 00: the first and second halves of each
-    month) as its interval; a ValueError for anything else."""
-    m = HALF_MONTH.match(str(label).strip())
-    if m:
-        year, (month, half) = int(m.group(1)), divmod(int(m.group(2)), 2)
-        month += 1
-        if month > 12:
-            raise ValueError(f"{label!r} names a half-month past December")
-        first = 1 if half == 0 else 16
-        last = 15 if half == 0 else calendar.monthrange(year, month)[1]
-        return f"{date(year, month, first)}/{date(year, month, last)}"
-    span(label)
-    return str(label).strip()
+    """A time label as DIRA states it to agents: an ISO date or interval as it is; a window key
+    of sow (biweekly `YYYY_bwNN`, monthly `YYYY_mMM`, daily `YYYY_dDDD`) as its dates; a
+    ValueError for anything else."""
+    m = SOW_KEY.match(str(label).strip())
+    if not m:
+        span(label)
+        return str(label).strip()
+    year, kind, n = int(m.group(1)), m.group(2), int(m.group(3))
+    days = 366 if calendar.isleap(year) else 365
+
+    def day(doy: int) -> date:
+        return date(year, 1, 1) + timedelta(days=min(doy, days) - 1)
+
+    if kind == "m" and 1 <= n <= 12:
+        return f"{date(year, n, 1)}/{date(year, n, calendar.monthrange(year, n)[1])}"
+    if kind == "bw" and n < len(SOW_BIWEEKS):
+        return f"{day(SOW_BIWEEKS[n][0])}/{day(SOW_BIWEEKS[n][1])}"
+    if kind == "d" and 1 <= n <= days:
+        return str(day(n))
+    raise ValueError(f"{label!r} names no window of sow")
 
 
 class Dataset(ABC):

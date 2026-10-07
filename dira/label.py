@@ -126,6 +126,8 @@ def import_run(project: Project, donor: Path) -> dict:
         mem.add(x.kind, x.path, f"{by}/{x.creator}", 0, x.text, x.unit, x.meta)
     jobs = [f"{by}:{j}" for j in rows["job"]]
     project.write_labels(rows.assign(iteration=0, dropped=False, job=jobs)[LABEL_COLUMNS])
+    project.meta["constants"]["n_max"] += len(rows)  # the label budget is for new labels
+    project.save()
     return {
         "donor": str(donor),
         "n": int(len(rows)),

@@ -48,7 +48,9 @@ def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, mon
     before = p.active_labels().drop_duplicates("unit", keep="last")
 
     cfg = config.load(p.snapshot.project_dir)
-    config.save(cfg.project_dir, project={"name": "s2", "continue_from": str(p.root)})
+    # two labelers a round: the carried labels alone exceed what the new run labels
+    new = {"name": "s2", "continue_from": str(p.root), "labelers": 2}
+    config.save(cfg.project_dir, project=new)
     cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)
     q = Project(cfg.run_root)
@@ -63,6 +65,8 @@ def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, mon
 
     r = loop.iterate(q)  # nothing left to label at iteration 0: it trains on the carried labels
     assert r["label"]["n"] == 0 and r["train"]["n_labels"] == len(after)
+    assert q.k["n_max"] == q.k["batch_size"] * q.k["max_iters"] + len(after)
+    assert not r["sample"]["stop"], r["sample"]["reason"]
 
 
 def test_a_user_label_made_during_a_wave_outranks_the_labeler(

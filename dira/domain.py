@@ -5,7 +5,8 @@
 computes `x[units]` on demand, `UnitMap` holds values at some units (a tiled run's domain) and a
 fill elsewhere. Both index like the dense arrays they stand in for, so `x[units]` code serves
 either. An iteration's map is dense (`map_class.npy` over every unit) or, beside `domain.npy`,
-aligned to the domain's sorted units, and `domain_tiles.json` lists the tiles it maps."""
+aligned to the domain's sorted units, `domain_tiles.json` lists the tiles it maps and
+`tile_classes.json` counts each tile's units per class."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import numpy as np
 
 DOMAIN = "domain.npy"
 TILES = "domain_tiles.json"
+TILE_CLASSES = "tile_classes.json"
 MAP = "map_class.npy"
 UNC = "uncertainty.npy"
 PROBS = "probs.npy"
@@ -74,10 +76,12 @@ def save(
     unc: np.ndarray,
     tiles: list[str] | None = None,
     probs: np.ndarray | None = None,
+    counts: dict[str, list[int]] | None = None,
 ) -> None:
     """An iteration's map: dense when `units` is None, else aligned to the domain's units, with
-    the class probabilities behind it (`probs`, float16). Each file lands whole, map_class.npy
-    last: a reader that sees it sees the rest."""
+    the class probabilities behind it (`probs`, float16) and each tile's units per class
+    (`counts`). Each file lands whole, map_class.npy last: a reader that sees it sees the
+    rest."""
     from dira.core import part_path, write_atomic
 
     def put(name: str, a: np.ndarray) -> None:
@@ -89,6 +93,7 @@ def save(
         put(DOMAIN, np.asarray(units, dtype=np.int64))
     if tiles is not None:
         write_atomic(it / TILES, json.dumps(sorted(tiles)))
+        write_atomic(it / TILE_CLASSES, json.dumps(counts or {}))
     if probs is not None:
         put(PROBS, np.asarray(probs, dtype=np.float16))
     put(UNC, np.asarray(unc, dtype=np.float32))
@@ -143,3 +148,10 @@ def tiles(it: Path) -> list[str] | None:
     """The tiles an iteration mapped; None before any map or on a dense grid."""
     path = it / TILES
     return json.loads(path.read_text()) if path.exists() else None
+
+
+def tile_classes(it: Path) -> dict[str, list[int]]:
+    """Each tile's units per class in an iteration's map; none before any map, on an empty map
+    or on a dense grid."""
+    path = it / TILE_CLASSES
+    return json.loads(path.read_text()) if path.exists() else {}

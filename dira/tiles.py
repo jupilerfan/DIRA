@@ -640,29 +640,23 @@ class TiledDataset(RasterDataset):
         self.refresh()
         return [t.id for t in self._tiles if t.version is not None and (t.full or not full)]
 
-    def tiles_at(self, units) -> list[str]:
-        """Arrived tiles whose `tile_boxes` hold `units`, one per unit (the first): the tiles
-        whose maps cover them."""
-        held = set(self.tile_of(np.unique(np.asarray(units, dtype=np.int64))))
-        return [t for t in self._tile_index()[0] if t in held]
-
-    def tile_of(self, units) -> list[str | None]:
-        """Per unit, the first arrived tile whose `tile_boxes` hold it (None outside them)."""
-        ids, _, index = self._tile_index()
-        u = np.asarray(units, dtype=np.int64).ravel()
-        rows, cols = np.divmod(u, int(self.side))
-        q, i = index.pairs(np.stack([rows, cols, rows + 1, cols + 1], axis=1))
-        units_at, first = np.unique(q, return_index=True)  # pairs come sorted: the lowest
-        out: list[str | None] = [None] * len(u)
-        for unit, k in zip(units_at, i[first]):
-            out[int(unit)] = ids[int(k)]
-        return out
-
-    def signatures(self) -> dict[str, np.ndarray]:
-        """Arrived tiles' signatures (their source's `signatures()`, e.g. the mean of each
-        tile's embeddings); none when the source keeps none."""
-        get = getattr(self.tile_source, "signatures", None)
-        return get() if get is not None else {}
+    def class_counts(self, units, map_class, tiles: Sequence[str], k: int) -> dict:
+        """Each of `tiles`' units per class (k of them) in a map over sorted `units` (-1: none),
+        summed row by row over its `tile_boxes`: a unit on two tiles' edges counts for both."""
+        ids, boxes = self.tile_boxes()
+        want = set(tiles)
+        at = np.array([j for j, t in enumerate(ids) if t in want], dtype=np.int64)
+        r0, c0, r1, c1 = boxes[at].T if len(at) else np.zeros((4, 0), dtype=np.int64)
+        n = r1 - r0
+        tile = np.repeat(np.arange(len(at)), n)
+        start = (np.repeat(r0, n) + _within(n)) * int(self.side)
+        lo = np.searchsorted(units, start + np.repeat(c0, n))
+        hi = np.searchsorted(units, start + np.repeat(c1, n))
+        out = np.zeros((len(at), k), dtype=np.int64)
+        for c in range(k):
+            cum = np.concatenate([[0], np.cumsum(map_class == c, dtype=np.int32)])
+            out[:, c] = np.bincount(tile, weights=cum[hi] - cum[lo], minlength=len(at))
+        return {ids[j]: row.tolist() for j, row in zip(at.tolist(), out) if row.any()}
 
     def units_of_tiles(self, tiles: Sequence[str]) -> np.ndarray:
         """The valid units in the `tile_boxes` of the arrived `tiles`: a tile's map covers it

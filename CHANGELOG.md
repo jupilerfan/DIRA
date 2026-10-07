@@ -23,6 +23,12 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Changed
 
+- A capped tiled run (`[project] max_tiles`) picks its tiles by the last map's class entropy:
+  until the cap each iteration adds new tiles, then the 10% of mapped tiles whose map is least
+  mixed (entropy over every class) give way to tiles never mapped, at least one. A tile that
+  leaves does not come back, and tiles holding labels no longer keep their seat. Each tiled map
+  writes `tile_classes.json`, its units per class per tile. The embedding-signature ranker and
+  `TiledDataset.signatures()` are gone.
 - Cells are now blocks, so "cell" no longer means both a tile in a sow grid and DIRA's group of
   units. Config keys `block_m`, `seed_blocks`, `new_blocks_per_iter`, `[ablation]
   holdout_blocks`; the CLI's `--block-m`; `inspect` reports `block_m`, `block_units`,

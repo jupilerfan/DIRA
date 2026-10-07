@@ -219,12 +219,13 @@ class Project:
 
     def domain_tiles(self) -> list[str]:
         """The tiles a tiled run maps this iteration, at most `max_tiles` of the arrived ones (0:
-        all): a tile holding each label not dropped (abstentions too), past the cap if need be,
-        then the last iteration's tiles, then the rest in a fixed shuffled order. The seed
-        iteration keeps to whole tiles (the area clips none of them) while any has arrived."""
+        all): until the cap the last iteration's tiles and new ones, then `tilerank` swaps the
+        least diverse of the last map for new ones. New tiles are those never mapped, in a fixed
+        shuffled order. The seed iteration keeps to whole tiles (the area clips none of them)
+        while any has arrived."""
         import hashlib
 
-        from dira import domain
+        from dira import domain, tilerank
         from dira.tiles import as_tiled
 
         ds = as_tiled(self.pipeline.dataset)
@@ -232,40 +233,23 @@ class Project:
         cap = int(self.k["max_tiles"])
         if not cap:
             return arrived
-        df = self.labels()
-        kept = df.loc[~df["dropped"].astype(bool)]
-        units = kept["unit"].to_numpy(dtype=np.int64)
-        out = ds.tiles_at(units) if len(units) else []
-        last = domain.tiles(self.it_dir(self.iteration - 1)) if self.iteration else None
+        last: list[str] = []
+        seen: set[str] = set()
+        src = None  # the last iteration that mapped tiles: its tiles and their class counts
+        for t in range(self.iteration):
+            got = domain.tiles(self.it_dir(t))
+            if got is not None:
+                last, src = got, t
+                seen.update(got)
         seed = self.k["seed"]
-        ok = set(arrived) - set(out)
-        free = max(cap - len(out), 0)
-        rest = sorted(
-            arrived,
+        new = sorted(
+            (t for t in arrived if t not in seen),
             key=lambda t: hashlib.sha1(f"{seed}:{t}".encode(), usedforsecurity=False).digest(),
         )
-        sig = ds.signatures()
-        if not sig:
-            extra = [t for t in dict.fromkeys([*(last or []), *rest]) if t in ok]
-            return out + extra[:free]
-        # half the room for last round's tiles, the rest ranked by signature (then the tiles
-        # with none, in the fixed order)
-        from collections import Counter, defaultdict
-
-        from dira import tilerank
-
-        stay = [t for t in (last or []) if t in ok][: free // 2]
-        held = set(stay)
-        labeled: defaultdict[str, Counter] = defaultdict(Counter)
-        for tile, cls in zip(ds.tile_of(units), kept["label"].astype(int)):
-            if tile is not None and cls >= 0:  # abstentions say nothing of a class
-                labeled[tile][str(cls)] += 1
-        pool = [t for t in arrived if t in sig and t not in held and t in ok]
-        pool += [t for t in labeled if t in sig and t not in ok]
-        vectors = np.array([sig[t] for t in pool], dtype=np.float32)
-        picked = tilerank.rank(pool, vectors, free - len(stay), dict(labeled), seed)
-        unsigned = [t for t in rest if t in ok and t not in sig and t not in held]
-        return out + stay + (picked + unsigned)[: free - len(stay)]
+        ok = set(arrived)
+        counts = domain.tile_classes(self.it_dir(src)) if src is not None else {}
+        H = tilerank.entropy(counts, len(self.pipeline.classes))
+        return tilerank.next_tiles([t for t in last if t in ok], H, new, cap)
 
     def domain_units(self, tiles: list[str] | None = None) -> np.ndarray:
         """A tiled run's units: every valid unit of `tiles` (this iteration's domain tiles by

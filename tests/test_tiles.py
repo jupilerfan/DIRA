@@ -228,8 +228,6 @@ def test_a_tile_maps_whole_blocks_on_its_edges_included(world, tmp_path):
     np.testing.assert_array_equal(ds.units_of_tiles([tid]), have)
     by_centre = np.isin(have, ds.units_in(ds.available_blocks([tid])))
     assert not by_centre.all()  # blocks by centre miss the strip past the last one it holds
-    edge = have[~by_centre]  # a label there: its tile maps it
-    assert edge[0] in ds.units_of_tiles(ds.tiles_at(edge[:1]))
 
 
 def test_blocks_along_a_missing_tile_map_their_arrived_part(world, tmp_path):
@@ -271,49 +269,50 @@ def write_labels(p: Project, units, truth: np.ndarray) -> None:
     p.write_labels(df)
 
 
-def test_max_tiles_domain_keeps_labeled_then_last_tiles(world, tiles, tmp_path):
+def test_max_tiles_domain_fills_the_cap_and_counts_classes_per_tile(world, tiles, tmp_path):
     truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
     p = tiled_project(tmp_path, tiles, max_tiles=2)
     ds = as_tiled(p.pipeline.dataset)
-    first, last = ds.n_blocks - 1, 0
-    a, b = ds.tiles_of([first]), ds.tiles_of([last])
-    write_labels(p, ds.units_in([first])[::20], truth)
+    write_labels(p, ds.units_in([ds.n_blocks - 1])[::20], truth)
     summary = train.train(p)
     got = mapped(p.it_dir(0))
-    assert summary["domain_tiles"] == 2 and set(a) <= set(got)
+    assert summary["domain_tiles"] == 2
     units = np.load(p.it_dir(0) / domain.DOMAIN)
     np.testing.assert_array_equal(units, ds.units_of_tiles(got))
     assert set(p.candidates().tolist()) == set(units.tolist())
+    counts, k = domain.tile_classes(p.it_dir(0)), len(p.pipeline.classes)
+    assert set(counts) == set(got)
+    for t in got:  # every class, absent ones too, over the tile's own units
+        c = domain.load_map(p.it_dir(0))[ds.units_of_tiles([t])]
+        assert counts[t] == np.bincount(c[c >= 0], minlength=k).tolist()
     from dira import export
 
     res = export.export(p, 0)
     index = json.loads((Path(res["out_dir"]) / "tiles.json").read_text())
     assert index["domain_units"] == len(units) and set(index["tiles"]) >= set(got)
 
-    other = sorted(set(ds.arrived_tiles()) - set(got))[0]
-    (p.it_dir(0) / domain.TILES).write_text(json.dumps([*a, other]))
-    p.meta["iteration"] = 1
-    p.save()
-    assert p.domain_tiles() == [*a, other]  # the last iteration's tiles, not the fixed order
-    write_labels(p, np.r_[ds.units_in([first])[::20], ds.units_in([last])[::20]], truth)
-    assert set(p.domain_tiles()) == set(a) | set(b)  # labeled tiles win the cap
-    p.meta["constants"]["max_tiles"] = 1
-    assert set(p.domain_tiles()) == set(a) | set(b)  # and pass it
 
-
-def test_capped_domain_takes_the_least_alike_tile_by_signature(world, tiles, tmp_path, monkeypatch):
+def test_at_the_cap_the_least_diverse_tile_leaves_for_good(world, tiles, tmp_path):
     truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
     p = tiled_project(tmp_path, tiles, max_tiles=2)
     ds = as_tiled(p.pipeline.dataset)
-    units = ds.units_in([ds.n_blocks - 1])[::20]
-    write_labels(p, units, truth)
-    held = ds.tiles_at(units)  # the labeled tiles, in the domain whatever the cap
-    p.meta["constants"]["max_tiles"] = len(held) + 1
-    others = sorted(set(ds.arrived_tiles()) - set(held))
-    sig = {t: np.zeros(4) for t in held} | {t: np.full(4, 0.1 * i) for i, t in enumerate(others)}
-    sig[others[-1]] = np.full(4, 9.0)  # a landscape unlike the labeled ones
-    monkeypatch.setattr(TiledDataset, "signatures", lambda self: sig)
-    assert p.domain_tiles() == [*held, others[-1]]
+    first = p.domain_tiles()
+    a, b, c, d = order = first + [t for t in ds.arrived_tiles() if t not in first]
+    assert len(set(order)) == 4
+    write_labels(p, ds.units_of_tiles([a])[::50], truth)
+    k = len(p.pipeline.classes)
+    one, mixed = [9] + [0] * (k - 1), [3] * k
+    domain.save(p.it_dir(0), None, np.zeros(1), np.zeros(1), [a, b], None, {a: one, b: mixed})
+    p.meta["iteration"] = 1
+    assert set(p.domain_tiles()) == {b, c}  # a holds labels, and still leaves
+    domain.save(p.it_dir(1), None, np.zeros(1), np.zeros(1), [b, c], None, {b: one, c: mixed})
+    p.meta["iteration"] = 2
+    assert set(p.domain_tiles()) == {c, d}
+    domain.save(p.it_dir(2), None, np.zeros(1), np.zeros(1), [c, d], None, {c: one, d: mixed})
+    p.meta["iteration"] = 3
+    assert set(p.domain_tiles()) == {c, d}  # no new tile: a and b never come back
+    domain.save(p.it_dir(3), None, np.zeros(1), np.zeros(1), [c, d])  # an empty map
+    assert domain.tile_classes(p.it_dir(3)) == {}
 
 
 def test_the_seed_maps_whole_tiles_then_every_arrived_tile(tiles, tmp_path):

@@ -240,7 +240,7 @@ def train(project: Project) -> dict:
 
 def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarray, dict]:
     """A tiled run's map: the model over the domain's units, chunk by chunk, despeckled as the
-    dense map is; saved beside domain.npy."""
+    dense map is; saved beside domain.npy, with each tile's units per class."""
     from dira.tiles import as_tiled, by_block
 
     ds = as_tiled(project.pipeline.dataset)
@@ -253,7 +253,8 @@ def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarr
     map_class = np.full(len(units), -1, dtype=np.int16)
     unc = np.full(len(units), np.nan, dtype=np.float32)
     n = len(units)
-    probs = np.full((n, len(project.pipeline.classes)), np.nan, dtype=np.float16)
+    k = len(project.pipeline.classes)
+    probs = np.full((n, k), np.nan, dtype=np.float16)
     for i in range(0, n, CHUNK):  # units mapped so far, of how many, over how many tiles
         project.progress(mapped=[i, n], map_tiles=len(tiles))
         P = model.predict_proba(F[units[i : i + CHUNK]])
@@ -264,6 +265,7 @@ def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarr
     order = np.argsort(units, kind="stable")
     units, map_class, unc, probs = units[order], map_class[order], unc[order], probs[order]
     map_class = despeckle_blocks(units, map_class, int(ds.side), int(ds.block_units))
-    domain.save(project.it_dir(), units, map_class, unc, tiles, probs)
+    counts = ds.class_counts(units, map_class, tiles, k)
+    domain.save(project.it_dir(), units, map_class, unc, tiles, probs, counts)
     extra = {"domain_tiles": len(tiles), "domain_blocks": len(groups), "domain_units": len(units)}
     return map_class, unc, extra

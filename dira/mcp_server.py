@@ -235,8 +235,9 @@ planned tile; `grid=` (the `grid_spec()` saved in `[project] grid`) pins it, so 
 move. No array over every unit exists: `valid`, `unit_block` and `unit_xy` are computed per unit
 on demand, `units_in(blocks)` lists a block's valid units, and a block exists once every tile under
 it has arrived. Each iteration maps whole tiles, its domain: every arrived tile, or with
-`[project] max_tiles = N` at most N of them (the tiles holding labels always, then the last
-iteration's). A tile that arrives mid-iteration joins at the next map. The samplers and the
+`[project] max_tiles = N` at most N of them: new tiles until the cap, then each iteration the
+10% of mapped tiles with the lowest class entropy in the last map give way to tiles never mapped.
+A tile that arrives mid-iteration joins at the next map. The samplers and the
 judge's views pick from the domain, and the export writes one COG per tile under
 `out/<name>/tiles/`; large-scale inference maps the rest.
 

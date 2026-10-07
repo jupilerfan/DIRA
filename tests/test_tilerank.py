@@ -1,28 +1,28 @@
-import numpy as np
+import pytest
 
 from dira import tilerank
 
 
-def world(seed=0):
-    """2,000 tiles: 1,950 of one landscape, 50 of a rare one (its signatures elsewhere)."""
-    rng = np.random.default_rng(seed)
-    common = rng.normal(0.0, 1.0, (1950, 32))
-    rare = rng.normal(0.0, 1.0, (50, 32)) + 8.0
-    ids = [f"t{i:04d}" for i in range(2000)]
-    return ids, np.vstack([common, rare]), set(ids[1950:])
+def test_under_the_cap_new_tiles_fill_the_free_seats():
+    assert tilerank.next_tiles(["a"], {"a": 0.0}, ["b", "c", "d"], 3) == ["a", "b", "c"]
 
 
-def test_with_no_labels_the_picks_cover_a_rare_landscape():
-    ids, vectors, rare = world()
-    picked = tilerank.rank(ids, vectors, 10, seed=1)
-    assert len(picked) == len(set(picked)) == 10 and rare & set(picked[:3])
-    # by chance, 10 of these 2,000 tiles hold a rare one 22% of the time
+def test_at_the_cap_the_least_diverse_tenth_leaves_for_new_tiles():
+    last = [f"t{i:02d}" for i in range(20)]
+    H = {t: float(i) for i, t in enumerate(last)}  # t00, t01 the least diverse
+    got = tilerank.next_tiles(last, H, ["n0", "n1", "n2"], 20)
+    assert len(got) == 20 and set(last) - set(got) == {"t00", "t01"}
+    assert {"n0", "n1"} <= set(got) and "n2" not in got
 
 
-def test_labels_send_the_picks_to_tiles_like_those_of_the_rare_class():
-    ids, vectors, rare = world()
-    common = [t for t in ids if t not in rare]
-    labeled = {t: {"0": 10} for t in common[:20]} | {sorted(rare)[0]: {"1": 2}}
-    picked = tilerank.rank(ids, vectors, 20, labeled, seed=1)
-    assert not set(picked) & set(labeled)
-    assert len(rare & set(picked)) >= 10  # every other pick goes to the likeliest rare tile
+def test_a_small_cap_still_swaps_one_tile_and_none_without_new_tiles():
+    H = {"a": 0.9, "b": 0.1, "c": 0.5}
+    assert set(tilerank.next_tiles(["a", "b", "c"], H, ["n"], 3)) == {"a", "c", "n"}
+    assert set(tilerank.next_tiles(["a", "b", "c"], H, [], 3)) == {"a", "b", "c"}
+    assert tilerank.next_tiles(["a", "b", "c"], {}, ["n"], 3) == ["a", "b", "c"]  # no map
+
+
+def test_entropy_counts_every_class_and_runs_from_0_to_1():
+    H = tilerank.entropy({"one": [9, 0, 0, 0], "two": [3, 3, 0, 0], "all": [2, 2, 2, 2]}, 4)
+    assert H["one"] == 0.0 and H["two"] == pytest.approx(0.5) and H["all"] == pytest.approx(1.0)
+    assert tilerank.entropy({}, 4) == {}

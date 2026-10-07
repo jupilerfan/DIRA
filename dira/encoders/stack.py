@@ -15,7 +15,7 @@ class StackEncoder:
 
     @property
     def concurrent(self) -> bool:
-        """Its blocks encode side by side when every part's do."""
+        """Its tiles encode side by side when every part's do."""
         return all(getattr(e, "concurrent", False) for e in self.encoders)
 
     def encode_all(self) -> np.ndarray:

@@ -81,12 +81,8 @@ class Pipeline:
 
     @property
     def dataset(self) -> Dataset:
-        """The pipeline's own imagery: geometry, block views and the film come from it."""
+        """The pipeline's own imagery: geometry, tiles, views and the film come from it."""
         return self.datasets[0]
-
-    @property
-    def unit_block(self) -> np.ndarray:
-        return self.dataset.unit_block
 
     @property
     def unit_xy(self) -> np.ndarray | None:
@@ -100,26 +96,17 @@ class Pipeline:
     def n_units(self) -> int:
         return self.dataset.n_units
 
-    @property
-    def block_ids(self) -> list[int]:
-        if self.dataset.tiled:
-            raise ValueError("a tiled grid has no list of every block: use the run's domain")
-        return list(range(self.dataset.n_blocks))
-
-    def units_in(self, blocks) -> np.ndarray:
-        return self.dataset.units_in(blocks)
-
     def xy(self) -> np.ndarray:
         if self.unit_xy is None:
             raise ValueError(f"pipeline {self.name} has no unit_xy")
         return self.unit_xy
 
     def site(self, unit: int, map_class=None, unc=None) -> dict:
-        """A task's site fields: block and coordinates, plus the map's class and uncertainty at
+        """A task's site fields: tile and coordinates, plus the map's class and uncertainty at
         the unit when a map is given."""
         ll = self.dataset.lonlat(int(unit))
         meta = {
-            "block": int(self.unit_block[unit]),
+            "tile": str(self.dataset.tile_of([int(unit)])[0]),
             "lon": None if ll is None else round(ll[0], 5),
             "lat": None if ll is None else round(ll[1], 5),
         }

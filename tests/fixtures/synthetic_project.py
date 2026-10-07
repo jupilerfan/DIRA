@@ -17,7 +17,6 @@ from dira import config, loop
 from dira.agents.runner import Result
 from dira.memory import Memory
 from dira.project import Project
-from dira.samplers import seed
 from tests.conftest import make_project_dir
 
 
@@ -33,14 +32,13 @@ def project(
 
 
 def fabricate(p: Project, n_mistakes: int) -> pd.DataFrame:
-    """Iteration 0 as if labeled and trained: 20 labels in opened blocks, an oof table with
+    """Iteration 0 as if labeled and trained: 20 labels in three tiles, an oof table with
     `n_mistakes` confident disagreements, a map and an uncertainty field."""
     rng = np.random.default_rng(0)
     pipeline = p.pipeline
     k = len(pipeline.classes)
-    seed.open_blocks(p, 3, p.rng(salt=0))
-    blocks = p.meta["active_blocks"]
-    units = rng.choice(pipeline.units_in(blocks), 20, replace=False)
+    tiles = [str(t) for t in p.rng(salt=0).permutation(p.train_tiles)[:3]]
+    units = rng.choice(pipeline.dataset.units_of_tiles(tiles), 20, replace=False)
     labels = rng.integers(0, k, 20)
     df = pd.DataFrame(
         {
@@ -114,7 +112,7 @@ def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
             f.write(json.dumps({"t": t0 + at, "tool": tool, "dur_ms": ms}) + "\n")
     result(it / "runs" / "judge", 22, 29, {"score": 5, "improve": "x", "views": []}, 0.2)
     m = Memory(p.root)
-    tid = m.add("label", "1/1/1", "seed", 0, unit=650, meta={"block": 1})
+    tid = m.add("label", "1/1/1", "seed", 0, unit=650, meta={"tile": "r0c1"})
     m.pick([tid], "j0_00")
     m.done(tid, "j0_00", "label: forest (high). green")
     m.add("note", "1/1", "j0_00", 0, "green is forest")

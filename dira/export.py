@@ -28,7 +28,7 @@ FILES = {
     "html": "diagnostics.html",
 }
 CV_NOTE = (
-    "CV F1 is cross-validation on the agent's own labels (block-grouped folds), not accuracy "
+    "CV F1 is cross-validation on the agent's own labels (tile-grouped folds), not accuracy "
     "against ground truth."
 )
 
@@ -85,12 +85,12 @@ def write_map(project: Project, t: int, out: Path) -> Path:
 
 
 def write_tiles(project: Project, t: int, out: Path) -> Path:
-    """A tiled run's map as one COG per tile under `out/tiles/` (the tiles holding a domain
-    block; the rest are gone), listed in `out/tiles.json`."""
+    """A tiled run's map as one COG per tile under `out/tiles/` (the tiles holding a mapped
+    unit; the rest are gone), listed in `out/tiles.json`."""
     from rasterio.transform import Affine
 
     from dira.predict import write_codes
-    from dira.tiles import as_tiled, holding
+    from dira.tiles import as_tiled
 
     pipeline = project.pipeline
     ds = as_tiled(pipeline.dataset)
@@ -98,12 +98,12 @@ def write_tiles(project: Project, t: int, out: Path) -> Path:
     tdir = out / "tiles"
     tdir.mkdir(parents=True, exist_ok=True)
     ids, boxes = ds.tile_boxes()
-    blocks = np.unique(ds.block_of(mc.units))
     meta = {"classes": pipeline.classes, "colors": pipeline.colors, "iteration": t}
     listed = {}
-    touched = holding(boxes, blocks, int(ds.blocks_side), int(ds.block_units))
-    for tid, (r0, c0, r1, c1), hit in zip(ids, boxes, touched):
-        if not hit:
+    hit = np.unique(ds.tile_index(mc.units))
+    touched = {ids[j] for j in hit[hit >= 0]}
+    for tid, (r0, c0, r1, c1) in zip(ids, boxes):
+        if tid not in touched:
             continue
         rows = np.arange(r0, r1, dtype=np.int64)
         cols = np.arange(c0, c1, dtype=np.int64)
@@ -204,10 +204,10 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         f"- Classes: {', '.join(pipeline.classes)}",
         f"- Unit: {ds.unit_m:g} m; "
         + (
-            f"tiled grid, domain {cv.get('domain_blocks', 0)} blocks, "
+            f"tiled grid, domain {cv.get('domain_tiles', 0)} tiles, "
             f"{cv.get('domain_units', 0)} units"
             if ds.tiled
-            else f"grid {ds.side} x {ds.side} units, {ds.n_blocks} blocks"
+            else f"grid {ds.side} x {ds.side} units, {ds.n_tiles} tiles"
         ),
         f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}",
         f"- Runner: {k.get('runner')} (labelers {k.get('model')}, judge {k.get('judge_model')})",

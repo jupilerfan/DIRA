@@ -56,28 +56,37 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
         raise ValueError(f"{ds.name}.read(bands=[{first!r}]) -> {one.shape}, expected (T, 1, H, W)")
 
 
-TILED_BLOCKS = 2  # blocks a tiled check encodes: the contract, not the whole area
+CHECK_UNITS = 32  # the box a tiled check encodes: the contract, not the whole area
+
+
+def _box(ds) -> tuple[tuple[int, int, int, int], np.ndarray]:
+    """(row0, col0, rows, cols) of a CHECK_UNITS-wide box at the centre of a random arrived
+    tile with imagery, and its units in id order."""
+    tiles = ds.random_tiles(1, np.random.default_rng(0))
+    if not tiles:
+        raise ValueError("no arrived tile holds a valid unit")
+    r0, c0, r1, c1 = ds.tile_box(tiles[0])
+    h, w = min(CHECK_UNITS, r1 - r0), min(CHECK_UNITS, c1 - c0)
+    r0, c0 = (r0 + r1 - h) // 2, (c0 + c1 - w) // 2
+    rows, cols = np.arange(r0, r0 + h, dtype=np.int64), np.arange(c0, c0 + w, dtype=np.int64)
+    return (r0, c0, h, w), (rows[:, None] * int(ds.side) + cols[None, :]).ravel()
 
 
 def _pool(pipeline: Pipeline) -> np.ndarray:
-    """The units the check exercises: every valid one, or on a tiled grid those of a couple
-    of random blocks of arrived tiles."""
+    """The units the check exercises: every valid one, or on a tiled grid the valid ones of a
+    box in an arrived tile."""
     ds = pipeline.dataset
     if not ds.tiled:
         return ds.valid_units
-    from dira.tiles import as_tiled
-
-    tds = as_tiled(ds)
-    blocks = tds.random_blocks(TILED_BLOCKS, np.random.default_rng(0))
-    tds.prefetch(blocks)
-    return tds.units_in(blocks)
+    units = _box(ds)[1]
+    return units[ds.valid[units]]  # ty: ignore[not-subscriptable]
 
 
 def _view(ds: Dataset, u: int) -> tuple[tuple[float, float], float]:
     """A wide view the judge could ask for, as a WGS84 point and a width: the whole grid, or on
-    a tiled grid two blocks around `u`."""
+    a tiled grid twice the checked box around `u`."""
     if ds.tiled:
-        return ds.center(u), 2 * int(ds.block_units) * float(ds.unit_m)
+        return ds.center(u), 2 * CHECK_UNITS * float(ds.unit_m)
     from dira.spatial import square_of
 
     lon, lat, width_m = square_of(ds, "")
@@ -119,7 +128,7 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
         "side": side,
         "unit_m": float(ds.unit_m),
         "n_units": n,
-        "n_blocks": ds.n_blocks,
+        "n_tiles": ds.n_tiles,
         "bands": list(ds.bands),
         "times": len(ds.times) if ds.times else 0,
         "crs": str(getattr(ds, "crs", "")),
@@ -133,12 +142,14 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
     return u
 
 
-def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray, cfg: Config):
+def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray):
     t0 = time.perf_counter()
     if pipeline.dataset.tiled:
-        from dira.tiles import FeatureStore
+        from dira.domain import UnitMap
 
-        X = FeatureStore(pipeline.dataset, pipeline.encoder, cfg.cache_dir / "blocks")
+        box, units = _box(pipeline.dataset)
+        F = pipeline.encoder.encode_box(*box)  # ty: ignore[unresolved-attribute]
+        X = UnitMap(units, np.asarray(F, dtype=np.float32), np.nan)
         sample = np.asarray(X[pool], dtype=np.float32)
         out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
         _features(sample, out, [len(pool), sample.shape[1]], False)
@@ -167,7 +178,7 @@ def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> 
     out["encoder"] = {
         "shape": shape,
         "nan_share": round(nan_share, 3),
-        "nan_blocks": round(float(missing.mean()), 3),
+        "nan_values": round(float(missing.mean()), 3),
         "memmap": memmap,
     }
 
@@ -188,7 +199,8 @@ def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) ->
     if P.shape != (len(units), k) or not np.allclose(P.sum(1), 1.0, atol=1e-3):
         raise ValueError(f"predict_proba -> {P.shape}, rows must sum to 1 over {k} classes")
     t0 = time.perf_counter()
-    cv, _ = cross_validate(pipeline.trainer, Xs, y, pipeline.unit_block[units], k, seed=0, w=w)
+    groups = pipeline.dataset.tile_index(units)
+    cv, _ = cross_validate(pipeline.trainer, Xs, y, groups, k, seed=0, w=w)
     out["timings"]["cv_s"] = round(time.perf_counter() - t0, 3)
     out["trainer"] = {
         "proba_shape": list(P.shape),
@@ -211,7 +223,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, cfg: Config, pool: np.ndarray) ->
         cand = np.asarray(pool, dtype=np.int64)
         probs = UnitMap(cand, rng.dirichlet(np.ones(k), size=len(cand)), np.nan)
     else:
-        cand = pipeline.units_in(pipeline.block_ids[:4])  # a few blocks: enough for the contract
+        cand = ds.units_of_tiles(ds.tile_ids()[:4])  # a few tiles: enough for the contract
         probs = np.full((pipeline.n_units, k), np.nan, dtype=np.float32)
         probs[cand] = rng.dirichlet(np.ones(k), size=len(cand))
     ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out
@@ -261,7 +273,7 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         pool = _pool(pipeline)
         _dataset(pipeline, out, pool)
         step = "encoder"
-        X = _encoder(pipeline, out, pool, cfg)
+        X = _encoder(pipeline, out, pool)
         step = "trainer"
         _trainer(pipeline, X, out, n_fake, pool)
         step = "sampler"

@@ -16,7 +16,7 @@ import rasterio
 from dira import check, config, domain, loop, quadtree, train
 from dira.demo import write_project
 from dira.encoders.pixels import PixelStatsEncoder
-from dira.model import despeckle_3x3, despeckle_blocks
+from dira.model import despeckle_3x3, despeckle_sparse
 from dira.predict import load_bundle, predict_tiles, save_bundle
 from dira.project import Project
 from dira.raster import RasterDataset
@@ -35,7 +35,7 @@ def pair(world, tiles):
 
 def test_tiled_grid_and_windows_match_the_raster(world, tiles):
     dense, tiled = pair(world, tiles)
-    assert (tiled.side, tiled.blocks_side) == (dense.side, dense.blocks_side)
+    assert tiled.side == dense.side
     assert tuple(tiled.unit_transform) == pytest.approx(tuple(dense.unit_transform))
     side = int(dense.side)
     for u in (0, 31 * side + 31, 32 * side + 32, 31 * side + 32, side * side - 1):
@@ -48,52 +48,53 @@ def test_tiled_grid_and_windows_match_the_raster(world, tiles):
 
 
 class SideBySide(PixelStatsEncoder):
-    concurrent = True  # the store encodes its blocks on every core
+    concurrent = True  # the store encodes its tiles on every core
 
 
 @pytest.mark.parametrize("encoder", [PixelStatsEncoder, SideBySide])
 def test_tiled_features_match_dense(world, tiles, tmp_path, encoder):
     dense, tiled = pair(world, tiles)
     F = PixelStatsEncoder(dense).encode_all()
-    store = FeatureStore(tiled, encoder(tiled), tmp_path / "blocks")
-    units = tiled.units_in(range(tiled.n_blocks))
+    store = FeatureStore(tiled, encoder(tiled), tmp_path / "tiles")
+    units = tiled.units_of_tiles(tiled.tile_ids())
     np.testing.assert_allclose(store[units], F[units], rtol=1e-5, atol=1e-5)
     assert store[int(units[7])].shape == (F.shape[1],)
 
 
-def test_feature_cache_follows_tile_versions(world, tiles, tmp_path):
-    _, tiled = pair(world, tiles)
-    store = FeatureStore(tiled, PixelStatsEncoder(tiled), tmp_path / "blocks")
-    before = {c: store.path(c).name for c in range(tiled.n_blocks)}
-    store.ensure(range(tiled.n_blocks))
-    tile = Path(tiles.replace("{id}", "r001_c000"))  # the top-left tile, rewritten brighter
+def test_feature_cache_follows_tile_versions(world, tmp_path):
+    tiles = cut_world(world, tmp_path / "tiles", n=3)
+    tiled = TiledDataset(FolderTiles(tiles), 10.0)
+    store = FeatureStore(tiled, PixelStatsEncoder(tiled), tmp_path / "cache")
+    ids = tiled.tile_ids()
+    before = {t: store.path(t).name for t in ids}
+    store.ensure(ids)
+    tile = Path(tiles.replace("{id}", "r002_c000"))  # the top-left tile, rewritten brighter
     with rasterio.open(tile, "r+") as dst:
         dst.write(np.clip(dst.read().astype(int) + 40, 0, 255).astype(np.uint8))
     tiled.refresh(force=True)
-    after = {c: store.path(c).name for c in range(tiled.n_blocks)}
-    changed = {c for c in before if before[c] != after[c]}
-    assert 0 in changed and tiled.n_blocks - 1 not in changed  # its corner block, not the far one
-    assert 0 < len(changed) < tiled.n_blocks
+    changed = {t for t in ids if store.path(t).name != before[t]}
+    assert "r002_c000" in changed and "r000_c002" not in changed  # it and its neighbours only
+    assert 0 < len(changed) < len(ids)
 
 
-def test_a_capped_feature_cache_drops_the_blocks_read_longest_ago(world, tiles, tmp_path):
+def test_a_capped_feature_cache_drops_the_tiles_read_longest_ago(world, tiles, tmp_path):
     import os
 
     _, tiled = pair(world, tiles)
     enc = PixelStatsEncoder(tiled)
-    units = tiled.units_in(range(tiled.n_blocks))
+    units = tiled.units_of_tiles(tiled.tile_ids())
     before = FeatureStore(tiled, enc, tmp_path / "free", cache=0)[units]
-    size = next((tmp_path / "free").glob("*.npy")).stat().st_size
-    cap = 3 * size
-    store = FeatureStore(tiled, enc, tmp_path / "blocks", cache=0, max_bytes=cap)
+    big = max(f.stat().st_size for f in (tmp_path / "free").glob("*.npy"))
+    cap = 3 * big
+    store = FeatureStore(tiled, enc, tmp_path / "tiles", cache=0, max_bytes=cap)
     np.testing.assert_array_equal(store[units], before)
-    files = sorted((tmp_path / "blocks").glob("*.npy"))
-    assert 0 < len(files) * size <= cap  # trimmed as it wrote
+    files = sorted((tmp_path / "tiles").glob("*.npy"))
+    assert 0 < sum(f.stat().st_size for f in files) <= cap  # trimmed as it wrote
     for i, f in enumerate(files):  # read in this order, the first longest ago
         os.utime(f, (1000 + i, 1000 + i))
-    store.block(int(files[0].name.split("-")[0]))  # read again just now: kept
-    assert store.trim(size) == size
-    assert [f.name for f in (tmp_path / "blocks").glob("*.npy")] == [files[0].name]
+    store.tile(files[0].name.split("-")[0])  # read again just now: kept
+    assert store.trim(big) == files[0].stat().st_size
+    assert [f.name for f in (tmp_path / "tiles").glob("*.npy")] == [files[0].name]
     np.testing.assert_array_equal(store[units], before)  # the rest encode again
 
 
@@ -105,9 +106,9 @@ def test_a_run_holds_its_disk_to_its_caps(tiles, tmp_path):
     p = Project(cfg.run_root)
     assert (p.k["cache_gb"], p.k["keep_maps"]) == (1e-9, 2)
     ds = as_tiled(p.pipeline.dataset)
-    units = ds.units_in(range(ds.n_blocks))
+    units = ds.units_of_tiles(ds.tile_ids())
     p.features()[units]
-    assert not list((cfg.cache_dir / "blocks").glob("*.npy"))  # 1 byte holds no block
+    assert not list((cfg.cache_dir / "tiles").glob("*.npy"))  # 1 byte holds no tile
     for t in range(4):
         domain.save(p.it_dir(t), units, np.zeros(len(units), np.int16), np.zeros(len(units)), [])
     p.tidy()
@@ -115,37 +116,34 @@ def test_a_run_holds_its_disk_to_its_caps(tiles, tmp_path):
     assert not (p.it_dir(0) / domain.DOMAIN).exists() and domain.tiles(p.it_dir(0)) == []
 
 
-def test_blocks_open_only_on_arrived_tiles(world, tiles, tmp_path):
+def test_only_arrived_tiles_hold_units(world, tiles, tmp_path):
     _, full = pair(world, tiles)
     spec = full.grid_spec()
     held = tmp_path / "held.tif"
     # the bottom-right tile: planned, not arrived
     shutil.move(tiles.replace("{id}", "r000_c001"), held)
     ds = TiledDataset(FolderTiles(tiles), 10.0, grid=spec)
-    assert len(ds.tile_source.tiles()) == 4
-    blocks = ds.available_blocks()
-    corner = ds.n_blocks - 1
-    assert corner not in blocks and 0 in blocks
-    assert not ds.valid_at([int(ds.side) ** 2 - 1]).any()
-    picked = ds.random_blocks(50, np.random.default_rng(0))
-    assert corner not in picked and set(picked) <= set(blocks.tolist())
+    assert len(ds.tile_source.tiles()) == 4 == ds.n_tiles and len(ds.tile_ids()) == 3
+    assert "r000_c001" not in ds.tile_ids() and not ds.valid_at([int(ds.side) ** 2 - 1]).any()
+    assert ds.tile_of([int(ds.side) ** 2 - 1]).tolist() == [None]
+    assert sorted(ds.random_tiles(50, np.random.default_rng(0))) == sorted(ds.tile_ids())
     shutil.move(held, tiles.replace("{id}", "r000_c001"))
     ds.refresh(force=True)
-    assert corner in ds.available_blocks()
+    assert "r000_c001" in ds.random_tiles(50, np.random.default_rng(0))
 
 
-def test_unit_lookups_and_despeckle_over_blocks():
+def test_unit_lookups_and_despeckle_over_patches():
     m = domain.UnitMap(np.array([3, 7, 9]), np.array([1, 2, 0]), -1)
     assert m[7] == 2 and m[4] == -1
     np.testing.assert_array_equal(m[np.array([[9, 3], [5, 7]])], [[0, 1], [-1, 2]])
     assert domain.ByUnit(lambda u: u * 2)[np.array([1, 2])].tolist() == [2, 4]
     rng = np.random.default_rng(0)
-    side, cu = 32, 8
+    side = 32
     full = rng.integers(0, 3, side * side).astype(np.int16)
     full[rng.random(side * side) < 0.1] = -1
     units = np.flatnonzero(full >= 0)
     np.testing.assert_array_equal(
-        despeckle_blocks(units, full[units], side, cu), despeckle_3x3(full, side)[units]
+        despeckle_sparse(units, full[units], side, patch=8), despeckle_3x3(full, side)[units]
     )
 
 
@@ -204,49 +202,41 @@ def test_tiled_all_matches_dense_map_and_predict_tiles(world, tiles, tmp_path):
             assert (code[mapped] == np.asarray(mc[ids])[mapped]).mean() > 0.99
 
 
-def test_blocks_straddling_tiles_are_available(world, tmp_path):
+def test_tiles_cover_every_unit_and_a_tile_maps_its_edges(world, tmp_path):
     dense = RasterDataset(world, 10.0)
     ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "tiles", n=3)), 10.0)
-    have = [c for c in range(dense.n_blocks) if len(dense.units_in(c))]
-    assert ds.available_blocks().tolist() == have  # tile edges cut through blocks here
-    tiles = ds.arrived_tiles()
-    assert set(ds.tiles_of(have)) == set(tiles)
-    picked = ds.random_blocks(3, np.random.default_rng(0), tiles=tiles[:2])
-    assert len(set(picked)) == 3 and set(ds.tiles_of(picked)) >= set(tiles[:2])
-    assert set(picked) <= set(ds.available_blocks(tiles[:2]).tolist())
-
-
-def test_a_tile_maps_whole_blocks_on_its_edges_included(world, tmp_path):
-    dense = RasterDataset(world, 10.0)
-    ds = TiledDataset(FolderTiles(cut_world(world, tmp_path / "tiles", n=3)), 10.0)
-    tid = "r000_c000"  # a third of the world across, in a grid of quarters
+    every = dense.valid_units
+    np.testing.assert_array_equal(ds.units_of_tiles(ds.tile_ids()), every)
+    assert None not in set(ds.tile_of(every))
+    tid = "r001_c001"  # the middle third of the world, cut through units on its edges
     bounds = next(t.bounds for t in ds.tile_source.tiles() if t.id == tid)
     r0, c0, r1, c1 = unit_boxes(np.array([bounds]), ds.grid_spec())[0]
     side = int(ds.side)
     box = (np.arange(r0, r1)[:, None] * side + np.arange(c0, c1)[None, :]).ravel()
-    have = np.intersect1d(box, dense.units_in(range(dense.n_blocks)))
-    np.testing.assert_array_equal(ds.units_of_tiles([tid]), have)
-    by_centre = np.isin(have, ds.units_in(ds.available_blocks([tid])))
-    assert not by_centre.all()  # blocks by centre miss the strip past the last one it holds
+    np.testing.assert_array_equal(ds.units_of_tiles([tid]), np.intersect1d(box, every))
+    first = ds.tile_of(ds.units_of_tiles([tid]))
+    assert tid in set(first) and len(set(first)) > 1  # an edge unit reads from its first tile
+    two = ds.random_tiles(3, np.random.default_rng(0), tiles=ds.tile_ids()[:2])
+    assert sorted(two) == ds.tile_ids()[:2]
 
 
-def test_blocks_along_a_missing_tile_map_their_arrived_part(world, tmp_path):
+def test_tiles_around_a_missing_one_map_now_and_encode_again_when_it_lands(world, tmp_path):
     tiles = cut_world(world, tmp_path / "tiles", n=3)
     full = TiledDataset(FolderTiles(tiles), 10.0)
-    blocks = np.unique(full.block_of(full.units_of_tiles(["r001_c001"])))
-    whole = {int(c): full.block_valid(c) for c in blocks}
-    late = tiles.replace("{id}", "r001_c001")
+    near = ["r001_c000", "r001_c002", "r000_c001", "r002_c001"]
+    whole = {t: full.tile_valid(t) for t in near}
+    late = tiles.replace("{id}", "r001_c001")  # the middle tile
     shutil.move(late, tmp_path / "held.tif")
     ds = TiledDataset(FolderTiles(tiles), 10.0, grid=full.grid_spec())
-    store = FeatureStore(ds, PixelStatsEncoder(ds), tmp_path / "blocks")
-    part = [c for c in whole if 0 < ds.block_valid(c).sum() < whole[c].sum()]
-    assert part  # the arrived part of a straddling block maps before its other tile lands
-    names = {c: store.path(c).name for c in part}
+    assert not len(ds.units_of_tiles(["r001_c001"]))
+    store = FeatureStore(ds, PixelStatsEncoder(ds), tmp_path / "cache")
+    names = {t: store.path(t).name for t in near}
+    for t in near:  # a neighbour's own pixels map before the middle lands
+        np.testing.assert_array_equal(ds.tile_valid(t), whole[t])
     shutil.move(tmp_path / "held.tif", late)
     ds.refresh(force=True)
-    for c in part:
-        assert store.path(c).name != names[c]  # encoded again once the tile lands
-        np.testing.assert_array_equal(ds.block_valid(c), whole[c])
+    for t in near:  # its features read a unit of margin into the middle: encoded again
+        assert store.path(t).name != names[t]
 
 
 def mapped(it: Path) -> list[str]:
@@ -273,7 +263,7 @@ def test_max_tiles_domain_fills_the_cap_and_counts_classes_per_tile(world, tiles
     truth = np.load(world.with_name("truth.npy")).reshape(-1).astype(int)
     p = tiled_project(tmp_path, tiles, max_tiles=2)
     ds = as_tiled(p.pipeline.dataset)
-    write_labels(p, ds.units_in([ds.n_blocks - 1])[::20], truth)
+    write_labels(p, ds.units_of_tiles(["r000_c001"])[::20], truth)
     summary = train.train(p)
     got = mapped(p.it_dir(0))
     assert summary["domain_tiles"] == 2
@@ -338,7 +328,7 @@ def test_tile_landing_mid_run_joins_the_next_map(world, tiles, tmp_path):
     shutil.move(late, tmp_path / "held.tif")
     p = tiled_project(tmp_path, tiles)
     ds = as_tiled(p.pipeline.dataset)
-    write_labels(p, ds.units_in([0])[::10], truth)
+    write_labels(p, ds.units_of_tiles(["r001_c000"])[::10], truth)
     train.train(p)
     assert "r000_c001" not in mapped(p.it_dir(0))
     n = len(np.load(p.it_dir(0) / domain.DOMAIN))
@@ -354,11 +344,12 @@ def test_tile_landing_mid_run_joins_the_next_map(world, tiles, tmp_path):
     assert np.isin(units, np.load(p.it_dir(0) / domain.DOMAIN)).mean() < 0.2  # its edges only
 
 
-def test_check_on_tiles_encodes_two_blocks(tiles, tmp_path):
+def test_check_on_tiles_encodes_one_small_box(tiles, tmp_path):
     cfg = write_project(tmp_path / "dira", tiles, test=True)
     out = check.check(cfg)
     assert out["ok"], out["errors"]
-    assert out["dataset"]["tiled"] and len(list((cfg.cache_dir / "blocks").glob("*.npy"))) <= 2
+    assert out["dataset"]["tiled"] and 0 < out["dataset"]["checked_units"] <= check.CHECK_UNITS**2
+    assert not list(cfg.cache_dir.glob("tiles/*.npy"))
 
 
 def test_tiled_loop_iteration_with_fake_agents(world, tiles, tmp_path, monkeypatch):
@@ -384,9 +375,9 @@ def test_tiled_loop_iteration_with_fake_agents(world, tiles, tmp_path, monkeypat
         nxt = json.loads((d / "next.json").read_text())
         ds = as_tiled(p.pipeline.dataset)
         fresh = np.array(nxt.get("uncertain", []), dtype=np.int64)  # the last one stops
-        assert set(ds.block_of(fresh).tolist()) <= set(ds.block_of(units).tolist())
+        assert np.isin(fresh, units).all()
         assert sorted(mapped(d)) == sorted(ds.arrived_tiles())  # max_tiles 0: all
-        assert len(units) == len(ds.units_in(ds.available_blocks()))
+        assert len(units) == len(ds.units_of_tiles(ds.tile_ids()))
         judge = json.loads((d / "judge.json").read_text())
         for m in judge["panels_meta"]:  # every view the judge saw is on the map
             assert np.isin(quadtree.unit_grid(ds, m["path"]), units).any()

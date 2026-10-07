@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """Task records for the spatial memory: one per sampler pick, created by that sampler. A unit pick
-is a `label` task, or a `review` when its meta asks for one, at the unit's leaf view with its block
+is a `label` task, or a `review` when its meta asks for one, at the unit's leaf view with its tile
 and coordinates (never the map's guess, so a fresh labeler decides from the imagery alone); an
 area pick is an `explore` task at its view with its hint as the task line."""
 

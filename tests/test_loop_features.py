@@ -16,14 +16,14 @@ MEMORY = {"unit-read_memory", "unit-claim_task", "unit-write_memory", "unit-revi
 
 def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv, FAKE_ERROR="0.3", FAKE_NOTE="1", FAKE_EXPLORE="1")
-    p = project(tmp_path, world, advanced={"new_blocks_per_iter": 2}, labelers=8)
+    p = project(tmp_path, world, labelers=8)
     k = p.k
     log = loop.run(p, 2)
     it, it1 = p.root / "iterations" / "000", p.root / "iterations" / "001"
     assert log[0]["label"]["failed"] == 0 and log[0]["label"]["notes"] >= 1
     assert log[0]["label"]["found"] == 0 and log[1]["label"]["found"] == 1
     assert all(lg["label"]["unclaimed"] == 0 and lg["label"]["unlocated"] == 0 for lg in log)
-    assert log[0]["label"]["seed"]["blocks"] and "seed" not in log[1]["label"]
+    assert log[0]["label"]["seed"]["tiles"] and "seed" not in log[1]["label"]
     explorers, reviewers = [], []
     for d in sorted((it1 / "runs" / "label").glob("*")):
         recs = read_jsonl(d / "tools.jsonl")

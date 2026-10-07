@@ -196,7 +196,7 @@ def predict_tiles(
         if skip_done and path.exists():
             out.append(path)
             continue
-        r0, c0, r1, c1 = ds.tile_units(tid)
+        r0, c0, r1, c1 = ds.own_box(tid)
         code, conf = predict_box(b, r0, c0, r1, c1, rows)
         transform = ds.unit_transform * Affine.translation(c0, r0)
         out.append(write_codes(path, code, conf, ds.crs, transform, b.meta))

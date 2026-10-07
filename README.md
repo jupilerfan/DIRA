@@ -107,7 +107,7 @@ from dira import (JudgeSampler, MistakeSampler, Pipeline, PixelStatsEncoder, Ran
 
 def build(cfg) -> Pipeline:
     p = cfg["project"]
-    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), block_m=p.get("block_m"),
+    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), tile_m=p.get("tile_m"),
                          cache_dir=cfg.cache_dir)
     return Pipeline(
         name=cfg.name,
@@ -121,11 +121,11 @@ def build(cfg) -> Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. A pipeline `Practice` (places of another period with known classes) lets an unsure labeler practice on one before it labels its own site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and blocks over it and finds the units with imagery. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. A pipeline `Practice` (places of another period with known classes) lets an unsure labeler practice on one before it labels its own site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
 
 Built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`, `Landsat5`, `Landsat4`) subclass `RasterDataset` and declare only what their bands mean: names, physical units, true color, and stretch. `inspect` suggests one from the band descriptions and `setup(dataset=...)` builds it. See [docs/datasets.md](docs/datasets.md) to use or add one.
 
-For areas too large for one file, `TiledDataset` reads tiles on one pixel lattice (a folder, or a pattern like `tiles/{id}/<key>.tif`, with an optional `grid.geojson` plan of every tile), fetched through a tile source when first read. No array spans every unit: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map; features are encoded and cached per block (`encode_box`; `[project] cache_gb` caps that cache, dropping the blocks read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `python -m dira.predict` maps whole tiles with a saved model bundle, for example on a cluster. Point `[project] image` at the tile folder or pattern (`data/tiles/{id}/s2.tif`) and `setup` writes the tiled pipeline.
+For areas too large for one file, `TiledDataset` reads tiles on one pixel lattice (a folder, or a pattern like `tiles/{id}/<key>.tif`, with an optional `grid.geojson` plan of every tile), fetched through a tile source when first read. No array spans every unit: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map; features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `python -m dira.predict` maps whole tiles with a saved model bundle, for example on a cluster. Point `[project] image` at the tile folder or pattern (`data/tiles/{id}/s2.tif`) and `setup` writes the tiled pipeline.
 
 ### Encoder: turn imagery into features
 
@@ -173,10 +173,9 @@ once at the end of each epoch; the other samplers run after every iteration. Set
 `iters_per_epoch = 0` in `[project]` to run without the judge sampler.
 
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
-`timeout_s`, `effort`, `seed_blocks`, `new_blocks_per_iter`, `min_sep_m`,
-`similarity_uncertainty_split`, and `early_stop` (`false` runs to the iteration cap instead of
-stopping on a plateau). The first batch opens `seed_blocks` random blocks (default: one per
-labeler) and puts one site in each; every later iteration opens `new_blocks_per_iter` more.
+`timeout_s`, `effort`, `min_sep_m`, `similarity_uncertainty_split`, and `early_stop` (`false`
+runs to the iteration cap instead of stopping on a plateau). The first batch puts one site in
+each of `batch_size` random tiles.
 
 For controlled comparisons, `[project] seed_from = "<run directory>"` starts a run from another
 finished run's first batch: the donor must map the same image with the same seed, and its
@@ -201,7 +200,7 @@ shipped; a run freezes the section it was created with.
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
 | `mistakes` | `true` | The mistake sampler posts nothing; `review_mistake` is not offered. |
-| `holdout_blocks` | `[]` | Block ids the loop never samples; the map still covers them. |
+| `holdout_tiles` | `[]` | Tile ids (`r{row}c{col}` on one image) the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 | `web` | `true` | No agent, labeler or judge, can search or fetch the web. |
 | `practice` | `true` | No `practice` tools, even with a pipeline `Practice`. |

@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Sampling stays off eval blocks; CV flags degenerate input; stop needs three flat steps."""
+"""Sampling stays off eval tiles; CV flags degenerate input; stop needs three flat steps."""
 
 import numpy as np
 import pandas as pd
@@ -15,15 +15,13 @@ from dira.trainers import RandomForestTrainer
 from tests.fixtures.synthetic_project import write_history
 
 
-def test_seed_opens_blocks_anywhere(synthetic_project):
+def test_seed_puts_one_site_in_each_of_batch_size_tiles(synthetic_project):
     p = synthetic_project
     out = loop.seed(p)
-    assert len(out["blocks"]) == p.k["seed_blocks"] == p.k["batch_size"]
-    assert set(out["blocks"]) <= set(p.pipeline.block_ids)
+    ds = p.pipeline.dataset
+    assert len(out["tiles"]) == p.k["batch_size"] and set(out["tiles"]) <= set(ds.tile_ids())
     assert len(out["sites"]) == p.k["batch_size"] == len(out["tasks"])
-    assert sorted(p.pipeline.unit_block[out["sites"]]) == sorted(
-        out["blocks"]
-    )  # one site per block
+    assert sorted(ds.tile_of(out["sites"])) == sorted(out["tiles"])  # one site per tile
     posted = Memory(p.root).tasks("open")
     assert [x.id for x in posted] == out["tasks"] and {x.kind for x in posted} == {"label"}
     assert {x.creator for x in posted} == {"seed"}
@@ -31,24 +29,21 @@ def test_seed_opens_blocks_anywhere(synthetic_project):
     assert all(
         x.iteration == 0 and x.creator == "seed" and "predicted" not in x.meta for x in posted
     )
-    more = seed.open_blocks(p, 3, p.rng(salt=9))
-    assert not set(more) & set(out["blocks"])
-    assert sorted(p.meta["active_blocks"]) == sorted(set(out["blocks"]) | set(more))
 
 
-def test_open_blocks_skips_blocks_without_units(synthetic_project, monkeypatch):
+def test_seed_skips_empty_tiles_and_goes_round_again(synthetic_project, monkeypatch):
     p = synthetic_project
-    empty = p.pipeline.block_ids[0]
-    original = p.pipeline.dataset.__class__.units_in
+    cls = p.pipeline.dataset.__class__
+    original = cls.units_of_tiles
+    keep = {"r0c0", "r2c3"}
     monkeypatch.setattr(
-        p.pipeline.dataset.__class__,
-        "units_in",
-        lambda self, blocks: np.array([], int) if blocks == empty else original(self, blocks),
+        cls,
+        "units_of_tiles",
+        lambda self, tiles: original(self, [t for t in tiles if t in keep]),
     )
-    opened = set()
-    for salt in range(20):
-        opened |= set(seed.open_blocks(p, 3, p.rng(salt=salt)))
-    assert empty not in opened and len(opened) == len(p.pipeline.block_ids) - 1
+    tiles, units = seed.pick(p)
+    assert set(tiles) == keep and len(units) == p.k["batch_size"] == len(set(units))
+    assert set(p.pipeline.dataset.tile_of(units)) == keep
 
 
 def test_despeckle_3x3_flips_only_fully_isolated_units():
@@ -84,6 +79,22 @@ def test_cross_validate_degenerate_and_regular():
     m = mistakes(frame)
     assert list(m.columns) == ["unit", "label", "predicted", "confidence"]
     assert (m["predicted"] != m["label"]).all()
+
+
+def test_cv_folds_hold_out_whole_tiles(synthetic_project):
+    p = synthetic_project
+    ds, rng = p.pipeline.dataset, np.random.default_rng(0)
+    tiles = ["r0c0", "r1c2", "r2c1", "r3c3"]
+    units = np.concatenate([rng.choice(ds.units_of_tiles([t]), 10, replace=False) for t in tiles])
+    y = np.tile(np.arange(4), 10)  # every class in every tile
+    groups = ds.tile_index(units)
+    assert len(set(groups)) == 4 and all(len(set(groups[i : i + 10])) == 1 for i in (0, 10, 20))
+    X = np.asarray(p.features()[units], dtype=np.float32)
+    cv, oof = cross_validate(RandomForestTrainer(n_estimators=20), X, y, groups, 4)
+    assert cv["n_splits"] == 4 and not cv["degenerate"] and np.isfinite(oof).all()
+    one = ds.tile_index(units[:10])  # one tile: it trains and scores on the same labels
+    cv, _ = cross_validate(RandomForestTrainer(n_estimators=20), X[:10], y[:10], one, 4)
+    assert cv["degenerate"] and cv["f1"] is None and cv["reason"].endswith("1 tiles")
 
 
 def test_stop_rule(synthetic_project):

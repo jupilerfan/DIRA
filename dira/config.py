@@ -37,7 +37,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 # false gives every labeler one fixed image of its site and no tools; `zoom`, `bands` and
 # `timeseries` prune the `read` tool's options, and `at` false keeps every read at the site;
 # `notes` and `history` prune the shared memory; `mistakes` false posts no mistake reviews;
-# `holdout_blocks` are never sampled but still mapped; `patch_units` is the fixed image's
+# `holdout_tiles` (tile ids) are never sampled but still mapped; `patch_units` is the fixed image's
 # half-width in units; `web` false keeps every agent (labelers and judge) off the web;
 # `practice` false withholds the `practice` tools a pipeline with a `Practice` offers.
 ABLATION: dict[str, Any] = {
@@ -48,7 +48,7 @@ ABLATION: dict[str, Any] = {
     "notes": True,
     "history": True,
     "mistakes": True,
-    "holdout_blocks": [],
+    "holdout_tiles": [],
     "patch_units": 8,
     "web": True,
     "at": True,
@@ -129,26 +129,30 @@ def merge(base: dict, over: dict) -> dict:
     return out
 
 
-# DIRA called blocks cells before Oct 2026: saved runs and configs read under the new keys
-CELL_KEYS = {
-    "cell": "block",
-    "cells": "blocks",
-    "cell_m": "block_m",
-    "cell_units": "block_units",
-    "cell_source": "block_source",
-    "n_cells": "n_blocks",
-    "active_cells": "active_blocks",
-    "seed_cells": "seed_blocks",
-    "new_cells_per_iter": "new_blocks_per_iter",
-    "holdout_cells": "holdout_blocks",
-    "n_holdout_cells": "n_holdout_blocks",
-    "new_cells": "new_blocks",
-    "domain_cells": "domain_blocks",
-    "nan_cells": "nan_blocks",
+# DIRA called tiles cells, then blocks, before Oct 2026: saved runs and configs read under the
+# new keys. Keys of retired settings (seed_blocks, new_blocks_per_iter, active_blocks) stay
+# as they are and nothing reads them.
+OLD_KEYS = {
+    "cell": "tile",
+    "cells": "tiles",
+    "cell_m": "tile_m",
+    "cell_units": "tile_units",
+    "cell_source": "tile_source",
+    "n_cells": "n_tiles",
+    "holdout_cells": "holdout_tiles",
+    "n_holdout_cells": "n_holdout_tiles",
+    "block": "tile",
+    "blocks": "tiles",
+    "block_m": "tile_m",
+    "block_units": "tile_units",
+    "block_source": "tile_source",
+    "n_blocks": "n_tiles",
+    "holdout_blocks": "holdout_tiles",
+    "n_holdout_blocks": "n_holdout_tiles",
 }
 
 
-def renamed(obj: Any, keys: dict[str, str] = CELL_KEYS) -> Any:
+def renamed(obj: Any, keys: dict[str, str] = OLD_KEYS) -> Any:
     """`obj` with every key of `keys` under its new name, at any depth."""
     if isinstance(obj, dict):
         return {keys.get(k, k): renamed(v, keys) for k, v in obj.items()}
@@ -222,7 +226,7 @@ def brief_pending(cfg: Config) -> bool:
 
 
 def ablation_for(cfg: Config) -> dict[str, Any]:
-    """The `[ablation]` section over its defaults, checked: known keys, integer block ids, a
+    """The `[ablation]` section over its defaults, checked: known keys, tile ids, a
     fixed-image half-width within the `read` tool's largest buffer."""
     from dira.read import BUFFER_UNITS
 
@@ -235,7 +239,9 @@ def ablation_for(cfg: Config) -> dict[str, Any]:
     for key, default in ABLATION.items():
         if isinstance(default, bool):
             out[key] = bool(out[key])
-    out["holdout_blocks"] = sorted({int(c) for c in out["holdout_blocks"]})
+    out["holdout_tiles"] = sorted(
+        {t if isinstance(t, int) else str(t) for t in out["holdout_tiles"]}, key=str
+    )
     out["patch_units"] = int(out["patch_units"])
     if not 1 <= out["patch_units"] <= BUFFER_UNITS:
         raise ValueError(f"patch_units must be between 1 and {BUFFER_UNITS}")
@@ -258,8 +264,6 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     k: dict[str, Any] = {
         "batch_size": labelers,
         "workers": min(labelers, MAX_WORKERS),
-        "seed_blocks": labelers,  # the first batch: one site in each of this many blocks
-        "new_blocks_per_iter": max(1, round(labelers / 10)),
         "similarity_uncertainty_split": 0.5,
         "min_sep_m": None if unit is None else 14 * float(unit),
         "n_panels": 4,
@@ -282,7 +286,7 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         # a tiled grid maps at most this many tiles with data a round, 0 every one; the tiles
         # holding labels always
         "max_tiles": int(p.get("max_tiles") or 0),
-        # disk caps, 0 for none: a tiled run's feature cache in GB (the blocks read longest ago
+        # disk caps, 0 for none: a tiled run's feature cache in GB (the tiles read longest ago
         # go), and the iterations whose maps are kept (the latest ones)
         "cache_gb": float(p.get("cache_gb") or 0),
         "keep_maps": int(p.get("keep_maps") or 0),

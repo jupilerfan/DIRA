@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import json
 
-import numpy as np
 import pandas as pd
+import pytest
 
 from dira import config, loop, memory
 from dira.memory import Memory
@@ -39,7 +39,7 @@ def test_edit_labels_keeps_a_user_label(synthetic_project):
     assert row["label"] == 3 and row["job"] == "user"
 
 
-def test_continue_from_carries_labels_notes_and_blocks(synthetic_project, tmp_path, monkeypatch):
+def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     p = synthetic_project
     loop.run(p, 1)
@@ -56,8 +56,6 @@ def test_continue_from_carries_labels_notes_and_blocks(synthetic_project, tmp_pa
     after = q.labels()
     assert set(after["unit"]) == set(before["unit"]) and (after["iteration"] == 0).all()
     assert after["job"].str.startswith(f"{p.root.name}:").all()
-    blocks = set(np.unique(q.pipeline.unit_block[after["unit"].to_numpy()]).tolist())
-    assert blocks <= set(q.meta["active_blocks"])
     mem = Memory(q.root)
     assert any("north road" in x.text for x in mem.notes())
     assert not any("lake" in x.text for x in mem.notes())
@@ -96,17 +94,19 @@ def test_a_failed_continue_from_leaves_no_run(synthetic_project):
     assert not cfg.run_root.exists()
 
 
-def test_a_run_saved_when_blocks_were_cells_still_loads(synthetic_project):
+@pytest.mark.parametrize("old", ["cell", "block"])
+def test_a_run_saved_with_cells_or_blocks_still_loads(synthetic_project, old):
     p = synthetic_project
     fabricate(p, n_mistakes=0)
-    old = {v: k for k, v in config.CELL_KEYS.items()}
+    p.meta["constants"]["ablation"]["holdout_tiles"] = [5]  # a block number, row by row
+    p.save()
+    back = {v: k for k, v in config.OLD_KEYS.items() if old in k}
     meta = p.root / "project.json"
-    meta.write_text(json.dumps(config.renamed(json.loads(meta.read_text()), old)))
-    Memory(p.root).add("label", "1/1/1", "seed", 0, unit=650, meta={"block": 7})
-    log = p.root / memory.PATH
-    log.write_text(log.read_text().replace('"block":', '"cell":'))
-    assert '"cell": 7' in log.read_text()
+    meta.write_text(json.dumps(config.renamed(json.loads(meta.read_text()), back)))
+    assert f'"holdout_{old}s"' in meta.read_text()
+    Memory(p.root).add("label", "1/1/1", "seed", 0, unit=650, meta={old: 7})
     q = Project(p.root)
-    assert q.status()["active_blocks"] == p.meta["active_blocks"] and q.holdout == p.holdout
+    assert q.status()["n_tiles"] == 16 and q.holdout == {"r1c1"}
     m = Memory(q.root)
-    assert "block: 7" in m.line(m.tasks("open")[-1])
+    line = m.line(m.tasks("open")[-1])
+    assert "unit: 650" in line and f"{old}:" not in line and "tile: 7" not in line

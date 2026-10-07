@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Judge panels are quadtree views at distinct zooms in distinct blocks, tiled into one sheet."""
+"""Judge panels are quadtree views at distinct zooms in distinct tiles, laid into one sheet."""
 
 import numpy as np
 from PIL import Image
@@ -17,7 +17,7 @@ def test_panels_are_distinct_views_and_tile_into_a_sheet(synthetic_project, tmp_
     fake_iteration(p, 0, units, [0, 1, 2, 3, 0, 1, 2, 3, 0, 1])
     panels = judge.pick_panels(p, 0)
     metas = [judge.panel_meta(p, x) for x in panels]
-    assert len(panels) == p.k["n_panels"] and len({m["block"] for m in metas}) == len(panels)
+    assert len(panels) == p.k["n_panels"] and len({m["tile"] for m in metas}) == len(panels)
     assert {m["zoom"] for m in metas} <= set(range(2, quadtree.depth(p.pipeline.dataset.side) + 1))
     assert judge.pick_panels(p, 1) != panels  # fresh draws per iteration
     paths = judge.render_panels(p, panels, metas, tmp_path / "panels", 0)

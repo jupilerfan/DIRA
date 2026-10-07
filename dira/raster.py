@@ -43,7 +43,7 @@ COG = {
 }
 CODECS = ({"COMPRESS": "ZSTD", "LEVEL": 9, "PREDICTOR": 2}, {"COMPRESS": "DEFLATE", "PREDICTOR": 2})
 UNIT_PX_MIN, UNIT_PX_MAX = 1, 64
-BLOCK_UNITS_MIN, BLOCK_UNITS_MAX = 8, 32
+TILE_UNITS_MIN, TILE_UNITS_MAX = 8, 32
 MIN_SIDE = 16
 MAX_UNITS = 4_000_000
 VALID_SHARE = 0.5
@@ -58,8 +58,8 @@ DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) /
 class Grid:
     unit_px: int
     side: int
-    blocks_side: int
-    block_units: int
+    tiles_side: int
+    tile_units: int
     h_units: int  # unit rows with imagery; the rest of the square is padding
     w_units: int
 
@@ -68,8 +68,8 @@ class Grid:
         return self.side * self.side
 
     @property
-    def n_blocks(self) -> int:
-        return self.blocks_side * self.blocks_side
+    def n_tiles(self) -> int:
+        return self.tiles_side * self.tiles_side
 
 
 def utm_epsg(lon: float, lat: float) -> int:
@@ -180,18 +180,18 @@ def unit_px_for(res: float, unit_m: float | None) -> int:
     return int(min(UNIT_PX_MAX, max(UNIT_PX_MIN, round(float(unit_m) / res))))
 
 
-def block_units_for(side: int, block_units: int | None = None) -> int:
-    """Units per block side. Given: clamped to [BLOCK_UNITS_MIN, side]. Automatic: the power of
-    two at or below side / 4, within [BLOCK_UNITS_MIN, BLOCK_UNITS_MAX]."""
-    if block_units is None:
-        block_units = 2 ** int(math.floor(math.log2(max(side // 4, 1))))
-        return min(BLOCK_UNITS_MAX, max(BLOCK_UNITS_MIN, block_units))
-    return max(BLOCK_UNITS_MIN, min(block_units, side))
+def tile_units_for(side: int, tile_units: int | None = None) -> int:
+    """Units per tile side of one image. Given: clamped to [TILE_UNITS_MIN, side]. Automatic: the
+    power of two at or below side / 4, within [TILE_UNITS_MIN, TILE_UNITS_MAX]."""
+    if tile_units is None:
+        tile_units = 2 ** int(math.floor(math.log2(max(side // 4, 1))))
+        return min(TILE_UNITS_MAX, max(TILE_UNITS_MIN, tile_units))
+    return max(TILE_UNITS_MIN, min(tile_units, side))
 
 
-def block_units_from(block_m: float | None, unit_m: float) -> int | None:
-    """A block width in meters as whole units; `None` keeps the automatic block."""
-    return None if block_m is None else round(block_m / unit_m)
+def tile_units_from(tile_m: float | None, unit_m: float) -> int | None:
+    """A tile width in meters as whole units; `None` keeps the automatic tile."""
+    return None if tile_m is None else round(tile_m / unit_m)
 
 
 def units_side(width: int, height: int, unit_px: int) -> int:
@@ -199,12 +199,12 @@ def units_side(width: int, height: int, unit_px: int) -> int:
     return max(math.ceil(height / unit_px), math.ceil(width / unit_px))
 
 
-def side_for(side0: int, block_units: int) -> int:
-    """Units per side of the grid: `side0` padded to whole blocks."""
-    return math.ceil(side0 / block_units) * block_units
+def side_for(side0: int, tile_units: int) -> int:
+    """Units per side of the grid: `side0` padded to whole tiles."""
+    return math.ceil(side0 / tile_units) * tile_units
 
 
-def grid_for(width: int, height: int, unit_px: int, block_units: int | None = None) -> Grid:
+def grid_for(width: int, height: int, unit_px: int, tile_units: int | None = None) -> Grid:
     h_units, w_units = math.ceil(height / unit_px), math.ceil(width / unit_px)
     side0 = max(h_units, w_units)
     if side0 < MIN_SIDE:
@@ -212,9 +212,9 @@ def grid_for(width: int, height: int, unit_px: int, block_units: int | None = No
             f"{side0} units per side is too few for a map: lower unit_m "
             f"(the image is {width} x {height} px)"
         )
-    block_units = block_units_for(side0, block_units)
-    side = side_for(side0, block_units)
-    return Grid(unit_px, side, side // block_units, block_units, h_units, w_units)
+    tile_units = tile_units_for(side0, tile_units)
+    side = side_for(side0, tile_units)
+    return Grid(unit_px, side, side // tile_units, tile_units, h_units, w_units)
 
 
 def read_box(
@@ -505,7 +505,7 @@ class RasterDataset(Dataset):
         image: Path | str,
         unit_m: float | None = None,
         *,
-        block_m: float | None = None,
+        tile_m: float | None = None,
         bands: Sequence[str] | None = None,
         times: Sequence[str] | None = None,
         true_color: Sequence[str] | None = None,
@@ -528,9 +528,9 @@ class RasterDataset(Dataset):
         names = self._layout(src, bands, times, true_color, nodata)
         self._view_t = int(self.choose_view())
         self.grid = grid_for(
-            self.width, self.height, self.unit_px, block_units_from(block_m, self.unit_m)
+            self.width, self.height, self.unit_px, tile_units_from(tile_m, self.unit_m)
         )
-        self.side, self.blocks_side = self.grid.side, self.grid.blocks_side
+        self.side, self.tiles_side = self.grid.side, self.grid.tiles_side
         self.valid = valid_mask(src, self.grid, self.plane_index(self._view_t, 0))
         self.unit_transform = self.transform @ Affine.scale(self.unit_px)
         self._set_stretch(stretch)
@@ -759,11 +759,11 @@ class RasterDataset(Dataset):
         return (self.grid.h_units, self.grid.w_units)
 
 
-def inspect(image: Path | str, unit_m: float | None = None, block_m: float | None = None) -> dict:
+def inspect(image: Path | str, unit_m: float | None = None, tile_m: float | None = None) -> dict:
     """Raster facts and a grid suggestion for the head agent's questionnaire. Without
     `unit_m` the unit is one pixel (`unit_source` "pixel"); with it, the unit it names
-    ("given"). `block_m` names the block
-    width ("given"); without it `block_units_for` picks one ("auto")."""
+    ("given"). `tile_m` names the tile width ("given"); without it `tile_units_for` picks one
+    ("auto")."""
     from rasterio.warp import transform_bounds
 
     image = Path(image)
@@ -775,17 +775,17 @@ def inspect(image: Path | str, unit_m: float | None = None, block_m: float | Non
         source = "pixel" if unit_m is None else "given"
         unit = unit_px * res
         try:
-            grid = grid_for(src.width, src.height, unit_px, block_units_from(block_m, unit))
+            grid = grid_for(src.width, src.height, unit_px, tile_units_from(tile_m, unit))
             suggest: dict = {
                 "unit_m": round(unit, 3),
                 "unit_px": unit_px,
                 "unit_source": source,
                 "side": grid.side,
                 "n_units": grid.n_units,
-                "block_m": round(grid.block_units * unit, 3),
-                "block_units": grid.block_units,
-                "block_source": "auto" if block_m is None else "given",
-                "n_blocks": grid.n_blocks,
+                "tile_m": round(grid.tile_units * unit, 3),
+                "tile_units": grid.tile_units,
+                "tile_source": "auto" if tile_m is None else "given",
+                "n_tiles": grid.n_tiles,
                 "padded_share": round(1 - grid.h_units * grid.w_units / grid.n_units, 3),
                 **SUGGEST,
             }

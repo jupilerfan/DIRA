@@ -53,7 +53,7 @@ REASON_CHARS = 120  # of an earlier labeler's reason on a mistake line
 HISTORY_FIELDS = ("labeler_reason", "review", "mistake")  # what `history=False` keeps off lines
 FIELDS = (
     ("unit", "unit: {}"),
-    ("block", "block: {}"),
+    ("tile", "tile: {}"),
     ("path", "path: {}"),
     ("lon", "lon: {:.5f}"),
     ("lat", "lat: {:.5f}"),
@@ -161,11 +161,13 @@ def _apply(st: dict[str, Record], r: dict, n: int) -> None:
 
 def _upgrade(r: dict) -> dict:
     """A log line in today's vocabulary: older runs named tasks `seed`, `uncertain`, `mistake`,
-    `goal` and the like (`OLD_KINDS`), and before Oct 2026 a site's block its `cell`."""
+    `goal` and the like (`OLD_KINDS`), and before Oct 2026 a site named its `cell` or `block`
+    number, which is not a tile id: dropped."""
     if r.get("kind") in OLD_KINDS:
         r["kind"] = OLD_KINDS[r["kind"]]
-    if isinstance(r.get("meta"), dict) and "cell" in r["meta"]:
-        r["meta"]["block"] = r["meta"].pop("cell")
+    if isinstance(r.get("meta"), dict):
+        r["meta"].pop("cell", None)
+        r["meta"].pop("block", None)
     return r
 
 

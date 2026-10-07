@@ -47,7 +47,7 @@ exit 3
 """
 # the loop tests' constants: one iteration of 12 fake jobs, short timeouts, a small budget
 LABELERS = 12
-ADVANCED = {"timeout_s": 60, "new_blocks_per_iter": 3, "iters_per_epoch": 1}  # judge each iteration
+ADVANCED = {"timeout_s": 60, "iters_per_epoch": 1}  # judge each iteration
 
 
 def pytest_configure(config):
@@ -88,7 +88,7 @@ def no_real_cli(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(scope="session")
 def world(tmp_path_factory) -> Path:
-    """A 256 px hue-coded GeoTIFF: 64 x 64 units of 4 px at 10 m, 16 blocks."""
+    """A 256 px hue-coded GeoTIFF: 64 x 64 units of 4 px at 10 m, 16 tiles."""
     from dira.demo import make_world
 
     return make_world(tmp_path_factory.mktemp("world") / "demo.tif", size=256)

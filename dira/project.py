@@ -81,7 +81,8 @@ def load_pipeline(project: Project) -> Pipeline:
         _PIPELINES.clear()
         pipeline = pipelinefile.load_pipeline(project.snapshot, path)
         saved = project.meta.get("grid")
-        if saved and pipeline.dataset.grid_spec() != saved:  # ty: ignore[unresolved-attribute]
+        spec = pipeline.dataset.grid_spec() if saved else {}  # ty: ignore[unresolved-attribute]
+        if saved and spec != {k: saved.get(k) for k in spec}:  # a retired key does not count
             raise ValueError(
                 f"the tiles' grid moved from {saved}: pass grid= from the run's project.json"
             )
@@ -103,6 +104,19 @@ def timed(fn: Callable[[Project], dict], name: str) -> Callable[[Project], dict]
     return wrapper
 
 
+def tile_ids(ds, held) -> list[str]:
+    """`[ablation] holdout_tiles` as tile ids. A number, a block id from before Oct 2026, names
+    the tile at that place, row by row, of one image's grid of the same size."""
+    out = []
+    for t in held:
+        if isinstance(t, int):
+            if ds.tiled:
+                raise ValueError(f"holdout_tiles: {t} is a block number; name a tile id")
+            t = ds.tile_ids()[t]
+        out.append(str(t))
+    return out
+
+
 class Project:
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -116,12 +130,10 @@ class Project:
             raise FileExistsError(f"project exists: {root}")
         c = pipelinefile.load_pipeline(cfg)
         k = config.constants_for(cfg, c.unit_m)
-        n_blocks = c.dataset.n_blocks
-        bad = sorted(x for x in k["ablation"]["holdout_blocks"] if not 0 <= x < n_blocks)
+        held = tile_ids(c.dataset, k["ablation"]["holdout_tiles"])
+        bad = sorted(set(held) - set(c.dataset.tile_ids()))
         if bad:
-            raise ValueError(
-                f"holdout_blocks not on the grid of {c.dataset.n_blocks} blocks: {bad[:5]}"
-            )
+            raise ValueError(f"holdout_tiles are not tiles of the grid: {bad[:5]}")
         root.mkdir(parents=True, exist_ok=True)
         meta = {
             "name": cfg.name,
@@ -129,11 +141,10 @@ class Project:
             "image": str(cfg.image),
             "out_dir": str(cfg.out_dir.resolve()),
             "constants": k,
-            "active_blocks": [],
             "iteration": 0,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "n_units": c.n_units,
-            "n_blocks": c.dataset.n_blocks,
+            "n_tiles": c.dataset.n_tiles,
             "side": int(c.dataset.side),
             "unit_m": float(c.unit_m),
             "classes": c.classes,
@@ -203,14 +214,17 @@ class Project:
         )
 
     @property
-    def holdout(self) -> set[int]:
-        """Blocks the loop never samples; the map still covers them."""
-        return {int(c) for c in self.ablation["holdout_blocks"]}
+    def holdout(self) -> set[str]:
+        """Tiles the loop never samples; the map still covers them."""
+        return set(tile_ids(self.pipeline.dataset, self.ablation["holdout_tiles"]))
 
     @property
-    def train_blocks(self) -> list[int]:
+    def train_tiles(self) -> list[str]:
+        """The tiles a sampler draws from: every tile of one image, or on a tiled grid this
+        iteration's domain, the held-out ones excluded."""
         held = self.holdout
-        return [c for c in self.pipeline.block_ids if c not in held]
+        tiles = self.domain_tiles() if self.tiled else self.pipeline.dataset.tile_ids()
+        return [t for t in tiles if t not in held]
 
     @property
     def tiled(self) -> bool:
@@ -253,26 +267,28 @@ class Project:
 
     def domain_units(self, tiles: list[str] | None = None) -> np.ndarray:
         """A tiled run's units: every valid unit of `tiles` (this iteration's domain tiles by
-        default), whole, and of the held-out blocks."""
+        default), whole, and of the held-out tiles."""
         from dira.tiles import as_tiled
 
         ds = as_tiled(self.pipeline.dataset)
         units = ds.units_of_tiles(self.domain_tiles() if tiles is None else tiles)
-        return np.union1d(units, ds.units_in(sorted(self.holdout)))
+        return np.union1d(units, ds.units_of_tiles(sorted(self.holdout)))
 
     def candidates(self) -> np.ndarray:
-        """Units a sampler may pick from: the valid units outside the held-out blocks; on a
+        """Units a sampler may pick from: the valid units outside the held-out tiles; on a
         tiled grid those of this iteration's domain."""
+        ds = self.pipeline.dataset
         if not self.tiled:
-            return self.pipeline.units_in(self.train_blocks)
-        from dira.domain import DOMAIN
+            units = ds.valid_units
+        else:
+            from dira.domain import DOMAIN
 
-        path = self.it_dir() / DOMAIN
-        from dira.tiles import as_tiled
-
-        units = np.load(path) if path.exists() else self.domain_units()
-        held = np.array(sorted(self.holdout), dtype=np.int64)
-        return units[~np.isin(as_tiled(self.pipeline.dataset).block_of(units), held)]
+            path = self.it_dir() / DOMAIN
+            units = np.load(path) if path.exists() else self.domain_units()
+        held = self.holdout
+        if not held:
+            return units
+        return np.setdiff1d(units, ds.units_of_tiles(sorted(held)), assume_unique=True)
 
     def labeler_tools(self) -> tuple[str, ...]:
         """What this run's labelers may call: nothing when `tools` is off (each gets one fixed
@@ -318,9 +334,9 @@ class Project:
             from dira.tiles import FeatureStore
 
             ds = self.pipeline.dataset
-            blocks = self.snapshot.cache_dir / "blocks"
+            root = self.snapshot.cache_dir / "tiles"
             cap = int(self.k["cache_gb"] * 1e9)
-            store = FeatureStore(ds, self.pipeline.encoder, blocks, max_bytes=cap)
+            store = FeatureStore(ds, self.pipeline.encoder, root, max_bytes=cap)
             self._features = store
             return store
         path = self.root / "features.npy"
@@ -406,12 +422,11 @@ class Project:
             "iteration": self.iteration,
             "classes": self.meta["classes"],
             "n_units": self.meta["n_units"],
-            "n_blocks": self.meta["n_blocks"],
-            "active_blocks": self.meta["active_blocks"],
+            "n_tiles": self.meta.get("n_tiles"),
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
             "constants": self.k,
-            "n_holdout_blocks": len(self.holdout),
+            "n_holdout_tiles": len(self.holdout),
             "ablation": self.ablation,
             "out_dir": self.meta["out_dir"],
             "history": history(self),

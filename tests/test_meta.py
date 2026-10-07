@@ -12,20 +12,20 @@ from tests.fixtures.synthetic_project import fabricate as _fabricate
 def test_posted_tasks_carry_the_site_and_the_pick(synthetic_project):
     p = synthetic_project
     pipeline = p.pipeline
-    units = [int(u) for u in pipeline.units_in(pipeline.block_ids)[:3]]
+    units = [int(u) for u in pipeline.dataset.valid_units[:3]]
     _fabricate(p, n_mistakes=2)
     m = Memory(p.root)
     picks = [("MistakeSampler", Pick(u, meta={"review": True, "label": "water"})) for u in units]
     ids = meta.post(p, m, picks, 1)
     rec = m.state()[ids[0]]
-    assert set(rec.meta) == {"block", "lat", "lon", "label"}  # no map guess, map or not
-    assert rec.meta["block"] == int(pipeline.unit_block[units[0]])
+    assert set(rec.meta) == {"tile", "lat", "lon", "label"}  # no map guess, map or not
+    assert rec.meta["tile"] == pipeline.dataset.tile_of(units[:1])[0] == "r0c0"
     rec = m.state()[ids[0]]
     assert rec.kind == "review" and rec.creator == "MistakeSampler" and rec.status == "open"
     assert "review" not in rec.meta  # the flag picks the type; it is not a task field
     assert rec.meta["label"] == "water" and rec.iteration == 1  # the iteration that labels it
     assert rec.path == meta.leaf(p.pipeline.dataset, int(units[0])) and rec.path.count("/") == 2
-    assert m.line(rec).startswith(f"{ids[0]} · review · unit: {int(units[0])} · block: ")
+    assert m.line(rec).startswith(f"{ids[0]} · review · unit: {int(units[0])} · tile: r0c0")
     again = meta.post(p, m, [("UncertaintySampler", Pick(units[0]))], 1)
     assert again == ids[:1] and m.state()[ids[0]].kind == "label"  # the same unit reopens
     assert [h["kind"] for h in m.state()[ids[0]].history] == ["review", "label"]

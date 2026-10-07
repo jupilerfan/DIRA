@@ -6,9 +6,9 @@
 over them, pinned to their shared pixel lattice, and reads any box from the tiles under it.
 
 Nothing here holds an array over every unit. A unit is available once the tiles holding its
-pixels have arrived; `FeatureStore` encodes and caches features block by block, keyed by the
-versions of the tiles they read (planned ones too), so a replaced or newly arrived tile
-re-encodes only the blocks it touches.
+pixels have arrived; `FeatureStore` encodes and caches features tile by tile, keyed by the
+versions of the tiles each read (planned ones too), so a replaced or newly arrived tile
+re-encodes only itself and the neighbours whose edges it touches.
 
 A typical layout is one GeoTIFF per tile and sensor at `tiles/<id>/<key>.tif`, all in one
 CRS on one pixel lattice, neighbours overlapping by a pixel or two, with a `grid.geojson` plan
@@ -38,12 +38,11 @@ from rasterio.windows import Window
 from dira.core import evict_oldest, part_path
 from dira.domain import ByUnit
 from dira.raster import (
+    MIN_SIDE,
     VALID_SHARE,
     Grid,
     RasterDataset,
-    block_units_from,
     dated,
-    grid_for,
     slugs,
     unit_px_for,
     user_tags,
@@ -53,6 +52,8 @@ VIEW_UNITS = 512  # the widest view (units a side) a region read serves on a til
 HANDLES = 32  # open tile files per dataset
 LIST_TTL_S = 30.0  # how long a tile listing is trusted before `refresh` lists again
 FETCHERS = 8
+VALID_CACHE = 256  # tiles whose valid units a dataset keeps
+ENCODING = threading.BoundedSemaphore(4)  # tiles encoding at once: each holds its features
 
 
 @dataclass(frozen=True)
@@ -266,6 +267,22 @@ class BoxIndex:
         both = np.unique(np.stack([a[meet], b[meet]], axis=1), axis=0).reshape(-1, 2)
         return both[:, 0], both[:, 1]
 
+    def first(self, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        """Per point (row, col), the lowest index of a box holding it; -1 in none. A point sits
+        in one bin, whose box indices come sorted."""
+        r, c = np.asarray(rows, dtype=np.int64), np.asarray(cols, dtype=np.int64)
+        keys = (r // self.size) * (1 << 32) + c // self.size
+        lo, hi = np.searchsorted(self.keys, keys), np.searchsorted(self.keys, keys, "right")
+        n = hi - lo
+        pt = np.repeat(np.arange(len(r)), n)
+        b = self.idx[np.repeat(lo, n) + _within(n)]
+        bb = self.boxes[b]
+        hit = (r[pt] >= bb[:, 0]) & (r[pt] < bb[:, 2]) & (c[pt] >= bb[:, 1]) & (c[pt] < bb[:, 3])
+        at, first = np.unique(pt[hit], return_index=True)
+        out = np.full(len(r), -1, dtype=np.int64)
+        out[at] = b[hit][first]
+        return out
+
     def query(self, r0: int, c0: int, r1: int, c1: int) -> np.ndarray:
         """The sorted indices of the boxes overlapping one box."""
         return self.pairs(np.array([[r0, c0, r1, c1]]))[1]
@@ -276,25 +293,11 @@ def _within(n: np.ndarray) -> np.ndarray:
     return np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
 
 
-def holding(
-    boxes: np.ndarray, blocks: np.ndarray, blocks_side: int, block_units: int
-) -> np.ndarray:
-    """(n,) bool: which unit boxes meet any of `blocks`."""
-    br, bc = np.divmod(np.asarray(blocks, dtype=np.int64), int(blocks_side))
-    bu = int(block_units)
-    b = np.asarray(boxes).reshape(-1, 4)
-    out = np.zeros(len(b), dtype=bool)
-    if len(b) and len(br):
-        q = np.stack([br * bu, bc * bu, (br + 1) * bu, (bc + 1) * bu], axis=1)
-        out[BoxIndex(b).pairs(q)[1]] = True
-    return out
-
-
-def by_block(blocks: np.ndarray):
-    """(block, positions) for each distinct value of `blocks`, from one sort."""
-    order = np.argsort(blocks, kind="stable")
-    uc, start = np.unique(blocks[order], return_index=True)
-    return zip(uc.tolist(), np.split(order, start[1:]))
+def groups_of(keys: np.ndarray):
+    """(key, positions) for each distinct value of `keys`, from one sort."""
+    order = np.argsort(keys, kind="stable")
+    uk, start = np.unique(keys[order], return_index=True)
+    return zip(uk.tolist(), np.split(order, start[1:]))
 
 
 def bin_mean(arr: np.ndarray, out_px: int) -> np.ndarray:
@@ -324,7 +327,6 @@ class TiledDataset(RasterDataset):
         source: TileSource,
         unit_m: float | None = None,
         *,
-        block_m: float | None = None,
         bands: Sequence[str] | None = None,
         times: Sequence[str] | None = None,
         true_color: Sequence[str] | None = None,
@@ -333,6 +335,7 @@ class TiledDataset(RasterDataset):
         cache_dir: Path | None = None,
         nodata: float | None = None,
         grid: dict | None = None,
+        tile_m: float | None = None,  # unused: the files are the tiles (older pipeline files)
         view: str | None = None,
     ):
         self._init_state(source)
@@ -356,7 +359,7 @@ class TiledDataset(RasterDataset):
             if view and self.times and view in self.times
             else int(self.choose_view())
         )
-        self._set_grid(grid, block_m)
+        self._set_grid(grid)
         self._set_stretch(stretch)
         n_arrived = len(arrived)
         what = f"{self.n_bands} bands ({', '.join(names)})"
@@ -384,12 +387,12 @@ class TiledDataset(RasterDataset):
         self._valid: OrderedDict[tuple, np.ndarray] = OrderedDict()
 
     # ---- the grid
-    def _set_grid(self, spec: dict | None, block_m: float | None) -> None:
+    def _set_grid(self, spec: dict | None) -> None:
         if spec:
             x0, y0 = (float(v) for v in spec["origin"])
             if int(spec["unit_px"]) != self.unit_px or abs(float(spec["res"]) - self.res) > 1e-9:
                 raise ValueError(f"the saved grid {spec} does not match unit_px {self.unit_px}")
-            side, block_units = int(spec["side"]), int(spec["block_units"])
+            side = int(spec["side"])
         else:
             left, bottom = self._boxes[:, 0].min(), self._boxes[:, 1].min()
             right, top = self._boxes[:, 2].max(), self._boxes[:, 3].max()
@@ -397,15 +400,16 @@ class TiledDataset(RasterDataset):
             y0 = math.ceil(top / self.res) * self.res
             w = math.ceil((right - x0) / self.res)
             h = math.ceil((y0 - bottom) / self.res)
-            g = grid_for(w, h, self.unit_px, block_units_from(block_m, self.unit_m))
-            side, block_units = g.side, g.block_units
+            side = max(math.ceil(h / self.unit_px), math.ceil(w / self.unit_px))
+            if side < MIN_SIDE:
+                raise ValueError(f"{side} units per side is too few for a map: lower unit_m")
         self.origin = (x0, y0)
         self.transform = Affine(self.res, 0.0, x0, 0.0, -self.res, y0)
         self.unit_transform = self.transform @ Affine.scale(self.unit_px)
         self.width = self.height = side * self.unit_px
         self.bounds = (x0, y0 - self.height * self.res, x0 + self.width * self.res, y0)
-        self.grid = Grid(self.unit_px, side, side // block_units, block_units, side, side)
-        self.side, self.blocks_side = side, side // block_units
+        self.grid = Grid(self.unit_px, side, 1, side, side, side)  # the files are the tiles
+        self.side = side
         self._spec = json.dumps([self.grid_spec(), type(self).__name__])
         self._index()
 
@@ -416,7 +420,6 @@ class TiledDataset(RasterDataset):
             "res": self.res,
             "unit_px": self.unit_px,
             "side": int(self.side),
-            "block_units": int(self.block_units),
         }
 
     def refresh(self, force: bool = False) -> None:
@@ -441,7 +444,6 @@ class TiledDataset(RasterDataset):
     def _index(self) -> None:
         """Every tile's pixel box on the grid, indexed: the tiles a read may need."""
         self._px = pixel_boxes(self._boxes, self.origin, self.res)
-        self._core = self._px + np.array([1, 1, -1, -1])  # without pixel_boxes' margin
         self._idx = BoxIndex(self._px)
         self._tb = None  # tile_boxes, built again for these tiles
 
@@ -452,12 +454,6 @@ class TiledDataset(RasterDataset):
     def tiles_under(self, r0: int, c0: int, r1: int, c1: int) -> list[Tile]:
         """Planned and arrived tiles that may hold pixels of the pixel box."""
         return [self._tiles[i] for i in self._hits(r0, c0, r1, c1, arrived=False)]
-
-    def block_box(self, block: int) -> tuple[int, int, int, int]:
-        """(row0, col0, row1, col1) in units."""
-        br, bc = divmod(int(block), int(self.blocks_side))
-        bu = int(self.block_units)
-        return br * bu, bc * bu, (br + 1) * bu, (bc + 1) * bu
 
     def _px_box(self, r0: int, c0: int, r1: int, c1: int) -> tuple[int, int, int, int]:
         px = self.unit_px
@@ -531,20 +527,13 @@ class TiledDataset(RasterDataset):
         vals[:, ~covered] = np.nan
         return bin_mean(vals, out_px).reshape(-1, self.n_bands, out_px, out_px)
 
-    # ---- units and blocks, arithmetic on ids
-    def block_of(self, units) -> np.ndarray:
-        return self.block_offset(units)[0]
-
+    # ---- units and tiles
     def xy_of(self, units) -> np.ndarray:
         rows, cols = np.divmod(np.asarray(units, dtype=np.int64), int(self.side))
         T = self.unit_transform
         x = T.c + (cols + 0.5) * T.a
         y = T.f + (rows + 0.5) * T.e
         return np.stack([x, y], axis=-1).astype(np.float32)
-
-    @property
-    def unit_block(self):  # type: ignore[override]
-        return ByUnit(self.block_of)
 
     @property
     def unit_xy(self):  # type: ignore[override]
@@ -554,86 +543,72 @@ class TiledDataset(RasterDataset):
     def valid(self):  # type: ignore[override]
         return ByUnit(self.valid_at)
 
-    def block_units_of(self, block: int) -> np.ndarray:
-        r0, c0, r1, c1 = self.block_box(block)
-        rows, cols = np.arange(r0, r1, dtype=np.int64), np.arange(c0, c1, dtype=np.int64)
-        return (rows[:, None] * int(self.side) + cols[None, :]).ravel()
-
-    def block_valid(self, block: int) -> np.ndarray:
-        """(block_units**2,) bool: units with at least VALID_SHARE of their pixels imaged in the
-        view step's first band, by the arrived tiles; a tile landing under the block may add
-        more. Cached until a tile under the block changes."""
-        bu = int(self.block_units)
+    @property
+    def n_tiles(self) -> int:  # type: ignore[override]
+        """Planned tiles, arrived or not."""
         self.refresh()
-        r0, c0, r1, c1 = self._px_box(*self.block_box(block))
+        return len(self._tiles)
+
+    def tile_ids(self) -> list[str]:
+        return self.arrived_tiles()
+
+    def tile_box(self, tile: str) -> tuple[int, int, int, int]:
+        """(row0, col0, row1, col1) in units of an arrived tile, from `tile_boxes`."""
+        _, boxes, _, pos = self._tile_index()
+        if tile not in pos:
+            raise ValueError(f"{tile!r} is not an arrived tile")
+        return tuple(int(v) for v in boxes[pos[tile]])  # ty: ignore[invalid-return-type]
+
+    def tile_valid(self, tile: str) -> np.ndarray:
+        """(rows, cols) bool over the tile's box: units with at least VALID_SHARE of their pixels
+        imaged in the view step's first band, by the arrived tiles; a neighbour arriving later may
+        add more on the edges. Cached until a tile under the box changes."""
+        self.refresh()
+        b = self.tile_box(tile)
+        r0, c0, r1, c1 = self._px_box(*b)
         under = self._hits(r0, c0, r1, c1, arrived=False)
-        key = (int(block), tuple(f"{self._tiles[i].id}@{self._tiles[i].version}" for i in under))
+        key = (tile, tuple(f"{self._tiles[i].id}@{self._tiles[i].version}" for i in under))
         hit = self._valid.get(key)
         if hit is not None:
             return hit
-        if not self._arrived[under].any():
-            out = np.zeros(bu * bu, dtype=bool)
-        else:
-            plane = self.plane_index(self._view_t, 0)
-            raw, covered = self.read_px(r0, c0, r1 - r0, c1 - c0, [plane])
-            ok = covered
-            if self.nodata is not None and np.isfinite(self.nodata):
-                ok = ok & (raw[0] != self.nodata)
-            px = self.unit_px
-            share = ok.reshape(bu, px, bu, px).mean(axis=(1, 3))
-            out = (share >= VALID_SHARE).ravel()
+        h, w = b[2] - b[0], b[3] - b[1]
+        plane = self.plane_index(self._view_t, 0)
+        raw, ok = self.read_px(r0, c0, r1 - r0, c1 - c0, [plane])
+        if self.nodata is not None and np.isfinite(self.nodata):
+            ok = ok & (raw[0] != self.nodata)
+        px = self.unit_px
+        out = ok.reshape(h, px, w, px).mean(axis=(1, 3)) >= VALID_SHARE
         with self._lock:
             self._valid[key] = out
-            while len(self._valid) > 50_000:
+            while len(self._valid) > VALID_CACHE:
                 self._valid.popitem(last=False)
         return out
-
-    def block_offset(self, units) -> tuple[np.ndarray, np.ndarray]:
-        """(block, position inside the block, row-major) of each unit."""
-        rows, cols = np.divmod(np.asarray(units, dtype=np.int64), int(self.side))
-        bu = int(self.block_units)
-        return (rows // bu) * int(self.blocks_side) + cols // bu, (rows % bu) * bu + cols % bu
 
     def valid_at(self, units) -> np.ndarray:
         u = np.asarray(units, dtype=np.int64).ravel()
         out = np.zeros(len(u), dtype=bool)
-        inside = np.flatnonzero((u >= 0) & (u < int(self.side) ** 2))
-        blocks, off = self.block_offset(u[inside])
-        for c, at in by_block(blocks):
-            out[inside[at]] = self.block_valid(c)[off[at]]
+        ids, boxes = self.tile_boxes()
+        rows, cols = np.divmod(u, int(self.side))
+        for j, at in groups_of(self.tile_index(u)):
+            if j >= 0:
+                r0, c0 = boxes[j][:2]
+                out[at] = self.tile_valid(ids[j])[rows[at] - r0, cols[at] - c0]
         return out
-
-    def units_in(self, blocks) -> np.ndarray:
-        parts = [
-            self.block_units_of(int(c))[self.block_valid(int(c))] for c in np.atleast_1d(blocks)
-        ]
-        return np.sort(np.concatenate(parts)) if parts else np.array([], dtype=np.int64)
 
     @property
     def valid_units(self) -> np.ndarray:  # type: ignore[override]
-        raise NotImplementedError("a tiled dataset has no list of every unit; use units_in(blocks)")
+        raise NotImplementedError("a tiled dataset has no list of every unit; use units_of_tiles")
 
-    def blocks_of_tile(self, tile_id: str) -> np.ndarray:
-        """Blocks whose centre lies in the tile's box: a block straddling two tiles belongs to the
-        one holding its middle (or both), so neighbouring tiles leave no seam."""
-        r0, c0, r1, c1 = (int(v) for v in self._core[self._pos[tile_id]])
-        span = int(self.block_units) * self.unit_px
-        n = int(self.blocks_side)
-        rows = np.arange(max(math.ceil(r0 / span - 0.5), 0), min(math.ceil(r1 / span - 0.5), n))
-        cols = np.arange(max(math.ceil(c0 / span - 0.5), 0), min(math.ceil(c1 / span - 0.5), n))
-        return (rows[:, None] * n + cols[None, :]).ravel()
+    def tile_index(self, units) -> np.ndarray:  # type: ignore[override]
+        """Per unit, the position in `tile_boxes` of the first arrived tile holding it; -1
+        outside them."""
+        rows, cols = np.divmod(np.asarray(units, dtype=np.int64).ravel(), int(self.side))
+        return self._tile_index()[2].first(rows, cols)
 
-    def tiles_of(self, blocks) -> list[str]:
-        """The arrived tiles holding the centre of any of `blocks`."""
-        self.refresh()
-        br, bc = np.divmod(np.unique(np.asarray(blocks, dtype=np.int64)), int(self.blocks_side))
-        span = int(self.block_units) * self.unit_px
-        y, x = (br + 0.5) * span, (bc + 0.5) * span
-        yi, xi = np.floor(y).astype(np.int64), np.floor(x).astype(np.int64)
-        q, i = self._idx.pairs(np.stack([yi, xi, yi + 1, xi + 1], axis=1))
-        p = self._core[i]
-        hit = (y[q] >= p[:, 0]) & (y[q] < p[:, 2]) & (x[q] >= p[:, 1]) & (x[q] < p[:, 3])
-        return [self._tiles[k].id for k in np.unique(i[hit & self._arrived[i]])]
+    def tile_of(self, units) -> np.ndarray:  # type: ignore[override]
+        """Per unit, the first arrived tile whose `tile_boxes` hold it (None outside them)."""
+        ids = np.array([*self._tile_index()[0], None], dtype=object)
+        return ids[self.tile_index(units)]
 
     def arrived_tiles(self, full: bool = False) -> list[str]:
         """The arrived tiles; with `full`, only those the area does not clip."""
@@ -658,74 +633,41 @@ class TiledDataset(RasterDataset):
             out[:, c] = np.bincount(tile, weights=cum[hi] - cum[lo], minlength=len(at))
         return {ids[j]: row.tolist() for j, row in zip(at.tolist(), out) if row.any()}
 
-    def units_of_tiles(self, tiles: Sequence[str]) -> np.ndarray:
+    def units_of_tiles(self, tiles: Sequence[str]) -> np.ndarray:  # type: ignore[override]
         """The valid units in the `tile_boxes` of the arrived `tiles`: a tile's map covers it
-        whole, blocks straddling its edges included. Read block by block from `block_valid`."""
-        ids, boxes = self.tile_boxes()
-        want, side, bu, n = set(tiles), int(self.side), int(self.block_units), int(self.blocks_side)
+        whole, units on its edges included."""
+        side = int(self.side)
         parts = [np.zeros(0, dtype=np.int64)]
-        for tid, (r0, c0, r1, c1) in zip(ids, boxes):
-            if tid not in want:
-                continue
-            for br in range(r0 // bu, -(-r1 // bu)):
-                for bc in range(c0 // bu, -(-c1 // bu)):
-                    a0, a1 = max(r0, br * bu), min(r1, (br + 1) * bu)
-                    b0, b1 = max(c0, bc * bu), min(c1, (bc + 1) * bu)
-                    ok = self.block_valid(br * n + bc).reshape(bu, bu)
-                    rr, kk = np.nonzero(
-                        ok[a0 - br * bu : a1 - br * bu, b0 - bc * bu : b1 - bc * bu]
-                    )
-                    parts.append((rr + a0) * side + kk + b0)
+        for tid in set(tiles) & self._tile_index()[3].keys():
+            r0, c0, _, _ = self.tile_box(tid)
+            rr, cc = np.nonzero(self.tile_valid(tid))
+            parts.append((rr + r0) * side + cc + c0)
         return np.unique(np.concatenate(parts))
 
-    def available_blocks(self, tiles: Sequence[str] | None = None) -> np.ndarray:
-        """Every block whose centre lies in an arrived tile of `tiles` (all of them by default)
-        and that holds a valid unit."""
-        ids = set(self.arrived_tiles())
-        blocks: set[int] = set()
-        for tid in ids if tiles is None else ids & set(tiles):
-            blocks.update(int(c) for c in self.blocks_of_tile(tid))
-        return np.array([c for c in sorted(blocks) if self.block_valid(c).any()], dtype=np.int64)
+    def random_tiles(
+        self, k: int, rng: np.random.Generator, exclude=(), tiles: Sequence[str] | None = None
+    ) -> list[str]:
+        """`k` arrived tiles (of `tiles`, if given) in a random order, none in `exclude`, each
+        with a valid unit; fetched side by side, `k` at a time, before their pixels are read."""
+        skip, keep = set(exclude), set(self.arrived_tiles() if tiles is None else tiles)
+        ids = [t for t in self.arrived_tiles() if t in keep and t not in skip]
+        order = [ids[i] for i in rng.permutation(len(ids))]
+        out: list[str] = []
+        for i in range(0, len(order), max(k, 1)):
+            if len(out) >= k:
+                break
+            batch = order[i : i + k]
+            self.prefetch(batch)
+            out += [t for t in batch if self.tile_valid(t).any()]
+        return out[:k]
 
-    def random_blocks(
-        self,
-        k: int,
-        rng: np.random.Generator,
-        exclude=(),
-        tiles: Sequence[str] | None = None,
-    ) -> list[int]:
-        """`k` blocks, each with a valid unit, none in `exclude`, taken in turn from the arrived
-        `tiles` (all of them by default) in random order: spread over as many tiles as `k`
-        allows."""
-        skip = {int(c) for c in exclude}
-        ids = self.arrived_tiles()
-        if tiles is not None:
-            keep = set(tiles)
-            ids = [t for t in ids if t in keep]
-        order = rng.permutation(len(ids))
-        queues: list[list[int]] = []  # each tile's blocks, shuffled when its first turn comes
-        out: list[int] = []
-        turn = 0
-        while len(out) < k and (turn == 0 or any(len(q) > turn for q in queues)):
-            for j, i in enumerate(order):
-                if len(out) >= k:
-                    break
-                if j == len(queues):
-                    queues.append(rng.permutation(self.blocks_of_tile(ids[i])).tolist())
-                if turn < len(queues[j]):
-                    c = queues[j][turn]
-                    if c not in skip and self.block_valid(c).any():
-                        out.append(c)
-                        skip.add(c)
-            turn += 1
-        return out
-
-    def prefetch(self, blocks) -> None:
-        """Fetch the tiles under `blocks` (with a unit of halo) in parallel, outside any lock."""
+    def prefetch(self, tiles) -> None:
+        """Fetch `tiles` and the tiles under their edges (a unit of halo) in parallel, outside
+        any lock."""
         ids: set[str] = set()
-        for c in np.atleast_1d(blocks):
-            r0, c0, r1, c1 = self._px_box(*self.block_box(int(c)))
-            p = self.unit_px
+        p = self.unit_px
+        for t in tiles:
+            r0, c0, r1, c1 = self._px_box(*self.tile_box(t))
             ids.update(self._tiles[i].id for i in self._hits(r0 - p, c0 - p, r1 + p, c1 + p))
         if ids:
             with ThreadPoolExecutor(min(FETCHERS, len(ids))) as ex:
@@ -745,19 +687,21 @@ class TiledDataset(RasterDataset):
     def tile_boxes(self) -> tuple[list[str], np.ndarray]:
         """Arrived tile ids and their (n, 4) unit boxes (row0, col0, row1, col1) from the
         listing, clipped to the grid: a tile's units without opening it."""
-        ids, boxes, _ = self._tile_index()
+        ids, boxes, _, _ = self._tile_index()
         return ids, boxes
 
-    def _tile_index(self) -> tuple[list[str], np.ndarray, BoxIndex]:
-        """`tile_boxes` with an index over the boxes, built once per listing."""
+    def _tile_index(self) -> tuple[list[str], np.ndarray, BoxIndex, dict[str, int]]:
+        """`tile_boxes` with an index over the boxes and each id's position, built once per
+        listing."""
         self.refresh()
         if self._tb is None:
             idx = np.flatnonzero(self._arrived)
             boxes = unit_boxes(self._boxes[idx], self.grid_spec())
-            self._tb = ([self._tiles[i].id for i in idx], boxes, BoxIndex(boxes))
+            ids = [self._tiles[i].id for i in idx]
+            self._tb = (ids, boxes, BoxIndex(boxes), {t: j for j, t in enumerate(ids)})
         return self._tb
 
-    def tile_units(self, tile_id: str) -> tuple[int, int, int, int]:
+    def own_box(self, tile_id: str) -> tuple[int, int, int, int]:
         """(row0, col0, row1, col1) in units of an arrived tile's own pixels, on the grid."""
         src, ro, co = self._open(self._tiles[self._pos[tile_id]])
         px = self.unit_px
@@ -769,7 +713,7 @@ class TiledDataset(RasterDataset):
     # ---- pickling: a bundle carries the dataset, not its files
     def __getstate__(self):  # not the tiles: `attach` lists them again
         state = self.__dict__.copy()
-        tiles = ("_tiles", "_pos", "_boxes", "_arrived", "_px", "_core", "_idx", "_tb")
+        tiles = ("_tiles", "_pos", "_boxes", "_arrived", "_px", "_idx", "_tb")
         for k in ("_src", "_lock", "_handles", "_valid", "tile_source", *tiles):
             state.pop(k, None)
         return state
@@ -804,7 +748,7 @@ def pool() -> ThreadPoolExecutor:
     """One thread per core this process may use, shared by every feature store."""
     if not _POOL:
         n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-        _POOL.append(ThreadPoolExecutor(n or 1, thread_name_prefix="dira-blocks"))
+        _POOL.append(ThreadPoolExecutor(n or 1, thread_name_prefix="dira-tiles"))
     return _POOL[0]
 
 
@@ -817,9 +761,10 @@ def as_tiled(ds) -> TiledDataset:
 
 class FeatureStore:
     """A tiled dataset's features, indexed like the dense (n_units, d) array: `F[units]`. Each
-    block is encoded once (`encoder.encode_box`) into `root/<block>-<key>.npy`, the key hashing
-    what the block read, so new or replaced tiles re-encode only the blocks they touch. With
-    `max_bytes`, the block files read longest ago go once the folder outgrows it (to 90%)."""
+    arrived tile's box is encoded once (`encoder.encode_box`) into `root/<tile>-<key>.npy`, the
+    key hashing what the box read, so a new or replaced tile re-encodes only itself and the
+    neighbours it overlaps. A unit on two tiles' edges reads from the first. With `max_bytes`,
+    the tile files read longest ago go once the folder outgrows it (to 90%)."""
 
     def __init__(self, ds, encoder, root: Path, cache: int = 64, max_bytes: int = 0):
         ds = as_tiled(ds)
@@ -830,44 +775,47 @@ class FeatureStore:
             )
         self.ds, self.encoder, self.root = ds, encoder, Path(root)
         self._open: OrderedDict[str, np.ndarray] = OrderedDict()
-        self._keys: dict[tuple[int, int], str] = {}
+        self._keys: dict[tuple[str, int], str] = {}
         self._cache = cache
         self._lock = threading.Lock()
         self.max_bytes = max_bytes
         self._bytes: int | None = None  # the folder's size, counted at a capped store's first write
         self._trimming = threading.Lock()
 
-    def path(self, block: int) -> Path:
-        key = (int(block), self.ds.epoch)
+    def path(self, tile: str) -> Path:
+        key = (tile, self.ds.epoch)
         name = self._keys.get(key)
         if name is None:
-            r0, c0, r1, c1 = self.ds.block_box(block)
+            r0, c0, r1, c1 = self.ds.tile_box(tile)
             v = self.encoder.version(r0, c0, r1 - r0, c1 - c0)
             h = hashlib.sha1(v.encode(), usedforsecurity=False).hexdigest()[:16]
-            name = self._keys[key] = f"{int(block)}-{h}.npy"
+            name = self._keys[key] = f"{tile}-{h}.npy"
         return self.root / name
 
-    def block(self, block: int) -> np.ndarray:
-        path = self.path(block)
+    def tile(self, tile: str) -> np.ndarray:
+        path = self.path(tile)
         with self._lock:
             hit = self._open.get(str(path))
             if hit is not None:
                 self._open.move_to_end(str(path))
                 return hit
         try:
-            X = np.load(path)  # whole: a memory map opens slower than a block file reads
+            X = np.load(path, mmap_mode="r")  # a read pages in only the rows it takes
             if self.max_bytes:
                 with suppress(OSError):
-                    os.utime(path)  # read now: the trim drops the blocks read longest ago
+                    os.utime(path)  # read now: the trim drops the tiles read longest ago
         except FileNotFoundError:  # never encoded, or trimmed
-            r0, c0, r1, c1 = self.ds.block_box(block)
-            X = np.asarray(self.encoder.encode_box(r0, c0, r1 - r0, c1 - c0), dtype=np.float32)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = part_path(path)
-            np.save(tmp, X)
-            os.replace(tmp, path)
+            r0, c0, r1, c1 = self.ds.tile_box(tile)
+            with ENCODING:
+                X = np.asarray(self.encoder.encode_box(r0, c0, r1 - r0, c1 - c0), np.float32)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = part_path(path)
+                np.save(tmp, X)
+                os.replace(tmp, path)
             if self.max_bytes:
                 self._wrote(path.stat().st_size)
+            with suppress(FileNotFoundError):  # else trimmed already: it stays in memory
+                X = np.load(path, mmap_mode="r")
         with self._lock:
             self._open[str(path)] = X
             while len(self._open) > self._cache:
@@ -887,8 +835,8 @@ class FeatureStore:
                 self._trimming.release()
 
     def trim(self, max_bytes: int) -> int:
-        """Delete the block files read longest ago until the folder holds at most `max_bytes`;
-        returns the bytes left. A deleted block encodes again the next time it is read."""
+        """Delete the tile files read longest ago until the folder holds at most `max_bytes`;
+        returns the bytes left. A deleted tile encodes again the next time it is read."""
         files = []
         try:
             with os.scandir(self.root) as it:
@@ -900,33 +848,40 @@ class FeatureStore:
             return 0
         return evict_oldest(files, max_bytes)
 
-    def ensure(self, blocks) -> None:
-        """Fetch the tiles the blocks not yet encoded read, side by side; they encode when read."""
-        missing = [int(c) for c in np.atleast_1d(blocks) if not self.path(int(c)).exists()]
+    def ensure(self, tiles) -> None:
+        """Fetch what the tiles not yet encoded read, side by side; they encode when read."""
+        missing = [t for t in tiles if not self.path(t).exists()]
         if missing:
             self.ds.prefetch(missing)
 
     def __getitem__(self, units):
         u = np.asarray(units, dtype=np.int64)
-        blocks, off = self.ds.block_offset(u.ravel())
-        out = None
-        groups = list(by_block(blocks))
+        flat = u.ravel()
+        at_tile = self.ds.tile_index(flat)
+        if (at_tile < 0).any():
+            bad = flat[at_tile < 0][:5].tolist()
+            raise ValueError(f"units outside the arrived tiles: {bad}")
+        ids, boxes = self.ds.tile_boxes()
+        groups = list(groups_of(at_tile))
         if len(groups) > 1 and getattr(self.encoder, "concurrent", False):
-            for c, _ in groups:  # keys first, here: they read the tile listing
-                self.path(c)
-            loaded = pool().map(self.block, [c for c, _ in groups])  # side by side, in order
+            for j, _ in groups:  # keys first, here: they read the tile listing
+                self.path(ids[j])
+            loaded = pool().map(self.tile, [ids[j] for j, _ in groups])  # side by side, in order
         else:
-            loaded = (self.block(c) for c, _ in groups)
-        for (c, at), X in zip(groups, loaded):
+            loaded = (self.tile(ids[j]) for j, _ in groups)
+        rows, cols = np.divmod(flat, int(self.ds.side))
+        out = None
+        for (j, at), X in zip(groups, loaded):
             if out is None:
-                out = np.empty((len(blocks), X.shape[1]), dtype=np.float32)
-            out[at] = X[off[at]]
+                out = np.empty((len(flat), X.shape[1]), dtype=np.float32)
+            r0, c0, _, c1 = boxes[j]
+            out[at] = X[(rows[at] - r0) * (c1 - c0) + cols[at] - c0]
         if out is None:
             return np.zeros((0, 0), dtype=np.float32)
         return out[0] if u.ndim == 0 else out.reshape(u.shape + (out.shape[1],))
 
 
-def inspect(root: Path | str, unit_m: float | None = None, block_m: float | None = None) -> dict:
+def inspect(root: Path | str, unit_m: float | None = None) -> dict:
     """What `raster.inspect` says of one GeoTIFF, for a folder of tiles."""
     source = FolderTiles(root)
     tiles = source.tiles()
@@ -934,7 +889,7 @@ def inspect(root: Path | str, unit_m: float | None = None, block_m: float | None
     out: dict = {"path": str(root), "exists": bool(arrived), "tiled": True}
     if not arrived:
         return out
-    ds = TiledDataset(source, unit_m, block_m=block_m)
+    ds = TiledDataset(source, unit_m)
     tags = {k: v[:200] for k, v in user_tags(ds.src).items()}
     stack = (
         {"times": ds.times, "bands": list(ds.bands), "n_times": len(ds.times)} if ds.times else None
@@ -961,10 +916,6 @@ def inspect(root: Path | str, unit_m: float | None = None, block_m: float | None
             "unit_source": "pixel" if unit_m is None else "given",
             "side": int(ds.side),
             "n_units": int(ds.side) ** 2,
-            "block_m": ds.block_units * ds.unit_m,
-            "block_units": int(ds.block_units),
-            "block_source": "auto" if block_m is None else "given",
-            "n_blocks": int(ds.n_blocks),
             "grid": ds.grid_spec(),
         },
     }

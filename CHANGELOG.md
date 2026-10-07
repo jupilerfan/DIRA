@@ -29,14 +29,19 @@ All notable changes to DIRA are listed here. The format follows
   leaves does not come back, and tiles holding labels no longer keep their seat. Each tiled map
   writes `tile_classes.json`, its units per class per tile. The embedding-signature ranker and
   `TiledDataset.signatures()` are gone.
-- Cells are now blocks, so "cell" no longer means both a tile in a sow grid and DIRA's group of
-  units. Config keys `block_m`, `seed_blocks`, `new_blocks_per_iter`, `[ablation]
-  holdout_blocks`; the CLI's `--block-m`; `inspect` reports `block_m`, `block_units`,
-  `n_blocks`; datasets give `n_blocks`, `blocks_side`, `unit_block`, `units_in(blocks)`. Old
-  keys in config.toml (rewritten on the next save), pipeline.py, and saved runs still load under
-  the new names. To keep "block" to one meaning, `encode_block` is `encode_box`, `block()` is
-  `box()`, and `PixelStatsEncoder(block_units=)` is `chunk_units=`. A tiled run's feature
-  cache moves to `cache/blocks/`, so it encodes again once.
+- Tiles replace cells: one image is cut into a grid of tiles (`tile_m`, the CLI's `--tile-m`;
+  `inspect` reports `tile_m`, `tile_units`, `n_tiles`), and a folder of tiles uses its files.
+  Cross-validation holds out whole tiles (one tile: in-sample, flagged degenerate as before),
+  the first batch puts one site in each of `batch_size` random tiles, judge panels sit in
+  distinct tiles, and `[ablation] holdout_tiles` names tile ids (`r{row}c{col}` on one image).
+  `seed_cells` and `new_cells_per_iter` are gone. Datasets give `n_tiles`, `tile_units`,
+  `tile_ids()`, `tile_of(units)` and `units_of_tiles(tiles)`; a site's meta names its `tile`.
+  Old keys in config.toml (rewritten on the next save), pipeline.py, and saved runs still load
+  under the new names, and a saved holdout of cell numbers reads as the tiles at those places;
+  memory records drop their old cell number. A tiled run caches features per tile under
+  `cache/tiles/`, so it encodes again once, and `dira check` on tiles encodes one 32-unit box.
+  `encode_block` is `encode_box`, `block()` is `box()`, and `PixelStatsEncoder(block_units=)`
+  is `chunk_units=`.
 - Time is dates, never step numbers. A stack's `times` are ISO dates or intervals of dates
   (sow's window keys `YYYY_bwNN`, `YYYY_mMM` and `YYYY_dDDD` read as their dates; other labels
   are an error), `read` takes `period` as dates and ranges (`"2025-07-20"`,

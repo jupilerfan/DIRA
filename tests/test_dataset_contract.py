@@ -47,8 +47,9 @@ def _steps(ds: Dataset) -> int:
 def test_declaration(pipeline):
     ds = pipeline.dataset
     assert isinstance(ds, Dataset) and ds.description and ds.bands and ds.unit_m > 0
-    assert ds.n_units == len(ds.unit_block) == pipeline.n_units == ds.side * ds.side
-    assert int(ds.unit_block.max()) == ds.n_blocks - 1
+    assert ds.n_units == pipeline.n_units == ds.side * ds.side
+    assert len(ds.tile_ids()) == ds.n_tiles == int(ds.tiles_side) ** 2
+    assert ds.tile_of([0, ds.n_units - 1]).tolist() == [ds.tile_ids()[0], ds.tile_ids()[-1]]
     assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
     doc = read.describe(pipeline.datasets, _unit(ds))
     assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
@@ -202,10 +203,11 @@ Basemap = type("Basemap", (Noise,), {"name": "basemap", "stretch": None})
 def test_minimal_custom_dataset_passes_check():
     ds, base = Noise(), Basemap()
     assert (ds.name, base.name) == ("noise", "basemap")
-    assert ds.n_units == 4096 and ds.n_blocks == 16 and ds.block_units * ds.unit_m == 160.0
+    assert ds.n_units == 4096 and ds.n_tiles == 16 and ds.tile_units * ds.unit_m == 160.0
     assert ds.grid_shape() == (64, 64) and ds.valid is None
     xy, ll = ds.unit_xy, ds.lonlat(0)
-    assert ds.unit_block[0] == 0 and ds.unit_block[-1] == 15 and xy is not None and ll is not None
+    assert ds.tile_of([0, 4095]).tolist() == ["r0c0", "r3c3"] and xy is not None and ll is not None
+    assert len(ds.units_of_tiles(["r1c2"])) == 256 and 16 * 64 + 32 in ds.units_of_tiles(["r1c2"])
     assert xy.shape == (4096, 2) and xy[0].tolist() == [400005.0, 4299995.0]
     assert -77 < ll[0] < -75 and 38 < ll[1] < 39
     encoder = type(
@@ -214,7 +216,7 @@ def test_minimal_custom_dataset_passes_check():
     pipeline = Pipeline("t", CLASSES, [ds, base], encoder, RandomForestTrainer(), COLORS)
     out = {"timings": {}}
     u = check._dataset(pipeline, out)
-    assert out["dataset"]["n_blocks"] == 16 and out["dataset"]["crs"] == "EPSG:32618"
+    assert out["dataset"]["n_tiles"] == 16 and out["dataset"]["crs"] == "EPSG:32618"
     read_ = at_site(read.tools(pipeline.datasets, u)["read"], ds, u)
     img = read_(dataset="basemap", buffer=4 * ds.unit_m)
     assert len(img) == 2 and "true color" in img[0]

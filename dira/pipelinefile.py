@@ -13,11 +13,11 @@ import re
 import sys
 from pathlib import Path
 
-from dira.config import CELL_KEYS, Config
+from dira.config import OLD_KEYS, Config
 from dira.core import Pipeline
 
 # names a pipeline.py from before Oct 2026 may use, and what they are now
-OLD_WORDS = {k: v for k, v in CELL_KEYS.items() if "_" in k} | {"encode_block": "encode_box"}
+OLD_WORDS = {k: v for k, v in OLD_KEYS.items() if "_" in k} | {"encode_block": "encode_box"}
 OLD_WORD = re.compile(r"\b(" + "|".join(OLD_WORDS) + r")\b")
 
 TEMPLATE = '''"""Connect the imagery, encoder, trainer, and site selection for this pipeline.
@@ -42,7 +42,7 @@ def build(cfg) -> Pipeline:
     data = {dataset_cls}(
         cfg.image,
         unit_m=p.get("unit_m"),  # None: one pixel per unit
-        block_m=p.get("block_m"),  # None: automatic
+        tile_m=p.get("tile_m"),  # None: automatic
         times=p.get("times"),  # None: detect a "{{time}}_{{band}}" stack, else static
         bands=p.get("bands"),  # None: band names from the descriptions
         description=p.get("description", ""),  # "": the dataset's own
@@ -63,7 +63,7 @@ def build(cfg) -> Pipeline:
 '''
 TEMPLATE_TILED = '''"""Connect the imagery, encoder, trainer, and site selection for this pipeline.
 
-The imagery is a folder of tiles: each iteration maps and samples only the blocks around labels.
+The imagery is a folder of tiles: each iteration maps and samples whole tiles.
 Edit this file to customize the project, then run `dira check` to validate it.
 """
 
@@ -84,7 +84,6 @@ def build(cfg) -> Pipeline:
     data = {dataset_cls}(
         FolderTiles(cfg.image),
         unit_m=p.get("unit_m"),  # None: one pixel per unit
-        block_m=p.get("block_m"),  # None: automatic
         grid=p.get("grid"),  # the saved grid: unit ids never move
         times=p.get("times"),
         bands=p.get("bands"),
@@ -170,7 +169,7 @@ def import_module(path: Path):
         raise ImportError(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["dira_pipeline"] = mod
-    src = OLD_WORD.sub(lambda m: OLD_WORDS[m[0]], path.read_text())  # one from before blocks
+    src = OLD_WORD.sub(lambda m: OLD_WORDS[m[0]], path.read_text())  # one from before tiles
     exec(compile(src, str(path), "exec"), mod.__dict__)  # nosec B102
     return mod
 

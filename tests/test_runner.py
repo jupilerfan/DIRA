@@ -30,7 +30,7 @@ LABEL_PROMPT = (
     "Correctly label one location so that we build an excellent map of demo.\n\n"
     "Classes: water, forest, field, built, or unknown.\n\n"
     "# Brief\nA stub.\n# Open tasks (1); claim with `claim_task`\n"
-    "M0001 · seed · unit: 5 · block: 0 · path: 1/1\n\n# Task\nClaim one task with `claim_task`."
+    "M0001 · seed · unit: 5 · tile: r0c0 · path: 1/1\n\n# Task\nClaim one task with `claim_task`."
 )
 
 

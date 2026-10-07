@@ -5,7 +5,7 @@
 map, one sub-agent, a 1 to 10 score, and tasks for the labelers.
 
 On the iteration that closes an epoch (`due`) it draws `n_panels` fresh views of the spatial
-quadtree (random paths at distinct zooms in distinct blocks, imagery beside map, the quadrant grid
+quadtree (random paths at distinct zooms in distinct tiles, imagery beside map, the quadrant grid
 on both) and writes judge.json (what the stop rule reads). Its findings go to the spatial memory:
 one `judge` record per view at that view's path and one at the whole region with the score and
 what would reach 10. The sampler turns its tasks into `explore` picks: each a sub-region with a
@@ -37,8 +37,8 @@ def instructions(project_dir: Path) -> str:
 
 
 def pick_panels(project: Project, t: int) -> list[str]:
-    """`n_panels` view paths at distinct zooms (2 to the leaf) in distinct blocks, each imaged at
-    least PANEL_COVER and centred outside the held-out blocks when possible; a zoom with nothing
+    """`n_panels` view paths at distinct zooms (2 to the leaf) in distinct tiles, each imaged at
+    least PANEL_COVER and centred outside the held-out tiles when possible; a zoom with nothing
     that fits falls back to its best-covered view."""
     k, pipeline = project.k, project.pipeline
     rng = project.rng(5, t)
@@ -49,18 +49,18 @@ def pick_panels(project: Project, t: int) -> list[str]:
     depth = quadtree.depth(int(ds.side))
     zooms = list(range(min(2, depth), depth + 1))
     out: list[str] = []
-    blocks: set[int] = set()
+    used: set[str] = set()
     holdout = project.holdout
 
     def cover(p: str) -> float:
         return quadtree.imaged_share(ds, p)
 
-    def block_of(p: str) -> int:
-        return panel_meta(project, p)["block"]
+    def tile_of(p: str) -> str:
+        return panel_meta(project, p)["tile"]
 
     def fits(p: str) -> bool:
-        c = block_of(p)
-        return cover(p) >= PANEL_COVER and c not in blocks and c not in holdout
+        t = tile_of(p)
+        return cover(p) >= PANEL_COVER and t not in used and t not in holdout
 
     for z in np.resize(rng.permutation(zooms), n):
         every = ["/".join(q) for q in itertools.product("1234", repeat=int(z))]
@@ -68,27 +68,26 @@ def pick_panels(project: Project, t: int) -> list[str]:
         path = next((p for p in paths if fits(p)), None)
         if path is None:
             path = max(paths, key=cover)
-        blocks.add(block_of(path))
+        used.add(tile_of(path))
         out.append(path)
     return out
 
 
 def tiled_panels(project: Project, rng: np.random.Generator, n: int) -> list[str]:
     """Views over the iteration's whole map: its tiles in turn, in random order, each view
-    centred in a random mapped block of the tile, at zooms around a block's width."""
+    centred on a random mapped unit of the tile, about 16 to 64 units wide."""
     from dira.tiles import as_tiled
 
     ds = as_tiled(project.pipeline.dataset)
     tiles = domain.tiles(project.it_dir()) or project.domain_tiles()
-    blocks = ds.random_blocks(n, rng, exclude=project.holdout, tiles=tiles)
-    if not blocks:
+    picked = ds.random_tiles(n, rng, exclude=project.holdout, tiles=tiles)
+    if not picked:
         return []
-    depth = quadtree.depth(int(ds.side))
-    z_block = round(math.log2(int(ds.side) / int(ds.block_units)))
-    zooms = sorted({min(max(z, ds.min_zoom), depth) for z in (z_block - 1, z_block, z_block + 1)})
+    depth = quadtree.depth(int(ds.side))  # a leaf is about 8 units wide
+    zooms = sorted({min(max(z, ds.min_zoom), depth) for z in (depth - 3, depth - 2, depth - 1)})
     out: list[str] = []
     for i, z in enumerate(np.resize(rng.permutation(zooms), n)):
-        u = int(rng.choice(ds.units_in([blocks[i % len(blocks)]])))
+        u = int(rng.choice(ds.units_of_tiles([picked[i % len(picked)]])))
         out.append(quadtree.path_of_unit(ds, u, int(z)))
     return out
 
@@ -98,9 +97,9 @@ def panel_meta(project: Project, path: str) -> dict:
     ds = pipeline.dataset
     unit = quadtree.center_unit(ds, path)
     depth = quadtree.depth(int(ds.side))
-    block = int(pipeline.unit_block[unit])
+    tile = str(ds.tile_of([unit])[0])
     zoom = len(quadtree.parse(path))
-    return {"path": path, "zoom": zoom, "depth": depth, "block": block, "unit": unit}
+    return {"path": path, "zoom": zoom, "depth": depth, "tile": tile, "unit": unit}
 
 
 def render_panels(
@@ -169,7 +168,7 @@ def judge(project: Project, t: int | None = None) -> dict:
     views = [v for v in (data.get("views") or []) if isinstance(v, dict) and v.get("note")]
     out = {
         "iteration": t,
-        "blocks": [m["block"] for m in metas],
+        "tiles": [m["tile"] for m in metas],
         "panels_meta": metas,
         "score": data.get("score"),
         "improve": data.get("improve", res.note),

@@ -56,7 +56,7 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
                     classes=["water", "forest", "field", "built"],
                     description="a synthetic hue-coded world",
                     unit_m=10.0,
-                    block_m=160.0,
+                    tile_m=160.0,
                     brief_text="# Area brief\nA synthetic world.\n# Labeling heuristics\nHue.",
                     labelers=4,
                     max_iters=1,
@@ -86,8 +86,8 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert out["inspect"]["missing"] == ["image", "classes", "brief"]
     assert out["setup_1px"]["grid"]["unit_m"] == 2.5  # one pixel per unit, saved to config
     assert out["setup"]["grid"]["unit_m"] == 10.0
-    assert out["inspect"]["suggest"]["block_units"] == 32  # 8 blocks across the 256 px world
-    assert (out["setup"]["grid"]["block_m"], out["setup"]["grid"]["n_blocks"]) == (160.0, 16)
+    assert out["inspect"]["suggest"]["tile_units"] == 32  # 8 tiles across the 256 px world
+    assert (out["setup"]["grid"]["tile_m"], out["setup"]["grid"]["n_tiles"]) == (160.0, 16)
     assert out["inspect"]["effective"]["runner"]["name"] == "copilot"
     assert out["setup_1px"]["pipeline_written"] and out["setup"]["grid"]["side"] == 64
     assert out["setup"]["brief"] == "provided"

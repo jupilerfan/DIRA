@@ -6,9 +6,10 @@
 Every dataset reads a square around a longitude and latitude, so datasets need not share a grid:
 a basemap, another period or another region read the same way. The pipeline's own imagery (the
 first dataset) also says where the map lies: its `crs` and `bounds`. DIRA lays the map's grid
-over the bounds from there: units of `unit_m` meters, grouped in blocks about `block_m` wide,
-padded to a square; a unit's id is `row * side + col`, row 0 at the top. Which units hold
-imagery, unit blocks, centres and WGS84 positions derive here once. `dira.read` turns the
+over the bounds from there: units of `unit_m` meters, grouped in tiles about `tile_m` wide,
+padded to a square; a unit's id is `row * side + col`, row 0 at the top, and a tile's id is
+`r{row}c{col}`. Which units hold imagery, unit tiles, centres and WGS84 positions derive here
+once. `dira.read` turns the
 declarations into the one `read` MCP tool the sub-agents call; the agent picks a dataset by name.
 """
 
@@ -27,6 +28,7 @@ from typing import Any
 import numpy as np
 
 IO_LOCK = threading.Lock()  # around every dataset read from the unit server's threads
+TILE_ID = re.compile(r"^r(\d+)c(\d+)$")  # a tile of one image: r{row}c{col}
 SOW_KEY = re.compile(r"^(\d{4})_(bw|m|d)(\d{2,3})$")  # sow's windows: YYYY_bwNN, _mMM, _dDDD
 # sow's 24 biweekly windows, as days of the year (sow/plan.py BIWEEKS_DOY)
 SOW_BIWEEKS = (
@@ -85,7 +87,7 @@ class Dataset(ABC):
     # ---- the pipeline's own imagery says where the map lies; other datasets need not
     crs: Any = None  # the CRS the map is written in
     bounds: tuple[float, float, float, float] | None = None  # west, south, east, north in `crs`
-    block_m: float | None = None  # blocks cross-validation holds out; None: about a quarter
+    tile_m: float | None = None  # tile width; cross-validation holds out whole tiles; None: auto
     tiled: bool = False  # True: read from tiles (`dira.tiles`); no array over every unit exists
     min_zoom: int = 0  # the widest quadtree view a tiled read serves
     site_only: bool = False  # True: `read` serves it at the labeler's own site only
@@ -111,7 +113,7 @@ class Dataset(ABC):
         every band, in `bands` order); `times` are indices into `times` (None: every step; static
         data returns T = 1); `px` is the pixels per side (None: the native resolution)."""
 
-    # ---- the grid DIRA maps on, from `crs`, `bounds`, `unit_m` and `block_m`
+    # ---- the grid DIRA maps on, from `crs`, `bounds`, `unit_m` and `tile_m`
     def grid_shape(self) -> tuple[int, int]:
         """(rows, cols) of units that cover `bounds`, from the top-left; the rest is padding."""
         if self.bounds is None:
@@ -126,12 +128,12 @@ class Dataset(ABC):
 
     @cached_property
     def _layout(self) -> tuple[int, int]:
-        """(side, blocks_side): `grid_shape()` padded to a square of whole blocks."""
-        from dira.raster import block_units_from, grid_for
+        """(side, tiles_side): `grid_shape()` padded to a square of whole tiles."""
+        from dira.raster import grid_for, tile_units_from
 
         rows, cols = self.grid_shape()
-        g = grid_for(cols, rows, 1, block_units_from(self.block_m, float(self.unit_m)))
-        return g.side, g.blocks_side
+        g = grid_for(cols, rows, 1, tile_units_from(self.tile_m, float(self.unit_m)))
+        return g.side, g.tiles_side
 
     @cached_property
     def side(self) -> int:
@@ -139,8 +141,8 @@ class Dataset(ABC):
         return self._layout[0]
 
     @cached_property
-    def blocks_side(self) -> int:
-        """Blocks per side of the square grid."""
+    def tiles_side(self) -> int:
+        """Tiles per side of the square grid."""
         return self._layout[1]
 
     @cached_property
@@ -156,12 +158,12 @@ class Dataset(ABC):
     @cached_property
     def valid(self) -> np.ndarray | None:
         """(n_units,) bool: units where any time step of the first band holds data, from one
-        low-resolution read per block; None when every unit does."""
-        bu, n_side, side = int(self.block_units), int(self.blocks_side), int(self.side)
+        low-resolution read per tile; None when every unit does."""
+        bu, n_side, side = int(self.tile_units), int(self.tiles_side), int(self.side)
         first = [next(iter(self.bands))]
         out = np.zeros(self.n_units, dtype=bool)
-        for block in range(self.n_blocks):
-            br, bc = divmod(block, n_side)
+        for tile in range(self.n_tiles):
+            br, bc = divmod(tile, n_side)
             lon, lat = self.point((br + 0.5) * bu, (bc + 0.5) * bu)
             with IO_LOCK:
                 arr = np.asarray(self.read(lon, lat, bu * float(self.unit_m), first, None, bu))
@@ -180,20 +182,49 @@ class Dataset(ABC):
         return int(self.side) * int(self.side)
 
     @property
-    def n_blocks(self) -> int:
-        return int(self.blocks_side) * int(self.blocks_side)
+    def n_tiles(self) -> int:
+        return int(self.tiles_side) * int(self.tiles_side)
 
     @property
-    def block_units(self) -> int:
-        return int(self.side) // int(self.blocks_side)
+    def tile_units(self) -> int:
+        return int(self.side) // int(self.tiles_side)
 
-    @cached_property
-    def unit_block(self) -> np.ndarray:
-        """(n_units,) block id of every unit."""
-        rows, cols = np.divmod(np.arange(self.n_units), int(self.side))
-        return (
-            (rows // self.block_units) * int(self.blocks_side) + cols // self.block_units
-        ).astype(int)
+    def tile_ids(self) -> list[str]:
+        """Every tile of the grid, row by row."""
+        n = int(self.tiles_side)
+        return [f"r{r}c{c}" for r in range(n) for c in range(n)]
+
+    def tile_index(self, units) -> np.ndarray:
+        """(n,) the position in `tile_ids()` of each unit's tile."""
+        rows, cols = np.divmod(np.asarray(units, dtype=np.int64).ravel(), int(self.side))
+        tu = int(self.tile_units)
+        return (rows // tu) * int(self.tiles_side) + cols // tu
+
+    def tile_of(self, units) -> np.ndarray:
+        """(n,) the id of each unit's tile."""
+        return np.array(self.tile_ids(), dtype=object)[self.tile_index(units)]
+
+    def random_tiles(
+        self, k: int, rng: np.random.Generator, exclude=(), tiles: Sequence[str] | None = None
+    ) -> list[str]:
+        """`k` tiles (of `tiles`, if given) in a random order, none in `exclude`, each with a
+        valid unit."""
+        skip = set(exclude)
+        ids = [t for t in (self.tile_ids() if tiles is None else tiles) if t not in skip]
+        ids = [t for t in ids if len(self.units_of_tiles([t]))]
+        return [str(t) for t in rng.permutation(ids)[:k]]
+
+    def prefetch(self, tiles) -> None:
+        """Fetch `tiles` before their pixels are read; a local dataset has nothing to fetch."""
+
+    def tile_box(self, tile: str) -> tuple[int, int, int, int]:
+        """(row0, col0, row1, col1) in units of the tile `r{row}c{col}`."""
+        m = TILE_ID.match(str(tile))
+        n, tu = int(self.tiles_side), int(self.tile_units)
+        if m is None or not (int(m[1]) < n and int(m[2]) < n):
+            raise ValueError(f"{tile!r} is not a tile of the {n} x {n} grid (r{{row}}c{{col}})")
+        r, c = int(m[1]), int(m[2])
+        return r * tu, c * tu, (r + 1) * tu, (c + 1) * tu
 
     @cached_property
     def unit_xy(self) -> np.ndarray | None:
@@ -233,9 +264,13 @@ class Dataset(ABC):
         """Every unit with imagery, in id order."""
         return np.arange(self.n_units) if self.valid is None else np.flatnonzero(self.valid)
 
-    def units_in(self, blocks) -> np.ndarray:
-        """The valid units of `blocks`."""
-        m = np.isin(self.unit_block, np.asarray(blocks, dtype=int))
-        if self.valid is not None:
-            m &= self.valid
-        return np.flatnonzero(m)
+    def units_of_tiles(self, tiles) -> np.ndarray:
+        """The valid units of `tiles`, sorted."""
+        side = int(self.side)
+        parts = [np.zeros(0, dtype=np.int64)]
+        for t in tiles:
+            r0, c0, r1, c1 = self.tile_box(t)
+            rows, cols = np.arange(r0, r1, dtype=np.int64), np.arange(c0, c1, dtype=np.int64)
+            parts.append((rows[:, None] * side + cols[None, :]).ravel())
+        units = np.unique(np.concatenate(parts))
+        return units if self.valid is None else units[self.valid[units]]

@@ -33,7 +33,7 @@ Encoder, Trainer, and Sampler interfaces, with a pipeline.py example and the bri
 Follow these steps in order:
 
 1. Call inspect(image). The result includes image details and these fields: `suggest` for the
-   recommended unit size, block size, grid, labelers, iterations, and `suggest.dataset` when
+   recommended unit size, tile size, grid, labelers, iterations, and `suggest.dataset` when
    the bands match a built-in source (sentinel2, sentinel1, landsat8, ...); `stack` when the
    GeoTIFF is a multi-date stack (its dates and bands); `user_defaults` for the machine's settings;
    `effective` for defaults combined with machine and project settings; `runners` for installed
@@ -46,11 +46,12 @@ Follow these steps in order:
    epoch; 0 turns it off), runner, models, encoder, trainer, and a one-sentence description of the
    imagery. The unit is the output map's pixel. By default it is one input pixel, so the map
    has the input's resolution; say this in plain words with `suggest.unit_m` and
-   `suggest.n_units`, and have the user confirm it. Also state the block with
-   `suggest.block_m`, `suggest.block_units`, and `suggest.n_blocks`: the block of units the loop
-   opens for labeling and groups for cross-validation, about a quarter of the image by default.
-   Have the user confirm it or set `block_m`. `given` in `unit_source` or `block_source` means
-   the value comes from dira/config.toml. When `stack` is set, say the image has
+   `suggest.n_units`, and have the user confirm it. Also state the tile with
+   `suggest.tile_m`, `suggest.tile_units`, and `suggest.n_tiles`: the square of units that
+   cross-validation holds out whole and the first batch spreads over, at most 32 units wide by
+   default. Have the user confirm it or set `tile_m`. A folder of tiles brings its own tiles:
+   state `n_tiles` instead. `given` in `unit_source` or `tile_source` means the value comes from
+   dira/config.toml. When `stack` is set, say the image has
    `stack.n_times` dates x B bands, name the first and last date, and say labelers read a
    per-date table and can compute indices with `expression`; pass `times` and `bands` to setup
    only to override a wrong detection. When `suggest.dataset` is set, say which source the
@@ -103,7 +104,7 @@ from dira import (JudgeSampler, MistakeSampler, Pipeline, PixelStatsEncoder, Ran
 
 def build(cfg) -> Pipeline:
     p = cfg["project"]
-    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), block_m=p.get("block_m"),
+    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), tile_m=p.get("tile_m"),
                          times=p.get("times"), bands=p.get("bands"),
                          description=p.get("description", ""), stretch=p.get("stretch", "auto"),
                          cache_dir=cfg.cache_dir)
@@ -138,8 +139,8 @@ dates and ranges of dates, and `stat`, and tables and images show every date unl
 picks some),
 `true_color: tuple[str, str, str] | None` (bands of the default image; `None` shows the first
 band in grayscale), `stretch: (lo, hi) | None` (the fixed display range of true color; `None`
-stretches each image to its 2..98 percentiles), `block_m: float` (the width of the blocks
-cross-validation holds out; about a quarter of the map by default), and `site_only: bool`
+stretches each image to its 2..98 percentiles), `tile_m: float` (the width of the tiles
+cross-validation holds out whole; at most 32 units by default), and `site_only: bool`
 (`True`: labelers read it only at their own site, e.g. a label map of another year).
 
 Implement one method:
@@ -153,10 +154,11 @@ Implement one method:
 
 DIRA does the rest. It evaluates formulas such as NDVI, asking `read` only for the bands they
 use. It lays the map's grid over `bounds`: units of `unit_m`, `grid_shape() -> (rows, cols)`
-of them, padded to a square of whole blocks. It finds the units with imagery with one
-low-resolution read per block, and it gives `n_units`, `n_blocks`, `block_units`, `unit_block`
-(block id per unit), `unit_xy` (unit centers), `center(unit)` (its WGS84 point, where reads at
-the unit go), and `units_in(blocks)`. A dataset can add methods of its own; DIRA does not call them.
+of them, padded to a square of whole tiles. It finds the units with imagery with one
+low-resolution read per tile, and it gives `n_units`, `n_tiles`, `tile_units`, `tile_ids()`,
+`tile_of(units)` (the id of each unit's tile, `r{row}c{col}`), `units_of_tiles(tiles)` (their
+valid units), `unit_xy` (unit centers) and `center(unit)` (its WGS84 point, where reads at the
+unit go). A dataset can add methods of its own; DIRA does not call them.
 
 ```python
 import math
@@ -232,9 +234,10 @@ to decode that source's bands) through a tile source: `dira.FolderTiles(folder o
 with {id})`, or any
 object with `tiles()` and `fetch(tile_id) -> local path`. One global unit grid covers every
 planned tile; `grid=` (the `grid_spec()` saved in `[project] grid`) pins it, so unit ids never
-move. No array over every unit exists: `valid`, `unit_block` and `unit_xy` are computed per unit
-on demand, `units_in(blocks)` lists a block's valid units, and a block exists once every tile under
-it has arrived. Each iteration maps whole tiles, its domain: every arrived tile, or with
+move. Its tiles are the files: `tile_ids()` lists the arrived ones and `tile_of(units)` names the
+first that holds each unit. No array over every unit exists: `valid` and `unit_xy` are computed
+per unit on demand, and `units_of_tiles(tiles)` lists the valid units of whole tiles. Each
+iteration maps whole tiles, its domain: every arrived tile, or with
 `[project] max_tiles = N` at most N of them: new tiles until the cap, then each iteration the
 10% of mapped tiles with the lowest class entropy in the last map give way to tiles never mapped.
 A tile that arrives mid-iteration joins at the next map. The samplers and the
@@ -251,7 +254,7 @@ On a tiled dataset the encoder implements, besides or instead of `encode_all`:
   `f"my-encoder-v1|{dataset.version(row0 - 1, col0 - 1, rows + 2, cols + 2)}"`, the dataset's
   version of what the box and a one-unit margin read (tile ids and their versions).
 
-Features are cached per block under `cache/blocks/`, keyed by `version`. The same encoder object
+Features are cached per tile under `cache/tiles/`, keyed by `version`. The same encoder object
 runs on a cluster node for large-scale inference: it must not rely on files outside the map's
 folder, and must pickle (keep open handles out of its state). `dira.PixelStatsEncoder` and
 `dira.StackEncoder([...])` (features of several encoders side by side) do both.
@@ -283,7 +286,7 @@ accepts `sample_weight`.
 
 Provide `pick(ctx, n) -> list[Pick]`: places to label next, best first. Return `n` or more;
 DIRA keeps the first `n` it can use and skips the rest: a unit without imagery, in a held-out
-block, already queued or picked, or already labeled (unless the pick asks for a review).
+tile, already queued or picked, or already labeled (unless the pick asks for a review).
 
 A `dira.Pick` is one task:
 
@@ -390,7 +393,7 @@ def _estimate(k: dict) -> float | None:
 def inspect(image: str) -> dict:
     """Read GeoTIFF details: size, bands, coordinate system, resolution, and tiling.
 
-    Suggest a unit size (one input pixel), block size, grid, labeler count, iteration count, and
+    Suggest a unit size (one input pixel), tile size, grid, labeler count, iteration count, and
     the built-in dataset the bands match. Also return settings saved in dira/config.toml, machine
     defaults, and installed coding CLIs.
     Always call this first.
@@ -406,9 +409,9 @@ def inspect(image: str) -> dict:
         raise ToolError(f"{path} does not exist")
     try:
         if is_tiled:  # tiles: a folder, or a pattern like tiles/{id}/<key>.tif
-            facts = tiles.inspect(path, cfg.project.get("unit_m"), cfg.project.get("block_m"))
+            facts = tiles.inspect(path, cfg.project.get("unit_m"))
         else:
-            facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("block_m"))
+            facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("tile_m"))
     except Exception as exc:
         raise ToolError(f"cannot read {path}: {exc}") from exc
     return facts | {
@@ -426,7 +429,7 @@ def setup(
     classes: list[str],
     description: str | None = None,
     unit_m: float | None = None,  # None: one input pixel per unit
-    block_m: float | None = None,  # None: automatic
+    tile_m: float | None = None,  # None: automatic; a folder of tiles brings its own
     times: list[str] | None = None,  # None: detect a multi-date stack from the GeoTIFF
     bands: list[str] | None = None,  # None: band names from the GeoTIFF
     dataset: str | None = None,  # None: RasterDataset; else a built-in source from inspect
@@ -447,17 +450,16 @@ def setup(
 ) -> dict:
     """Save confirmed settings to dira/config.toml and prepare the project.
 
-    Create dira/pipeline.py from built-in components, but keep it if it already exists. If the
-    image lacks tiles or overviews, prepare a GeoTIFF with both in dira/cache. `unit_m` is the
-    map pixel and `block_m` the labeling block, both in meters. `times` and `bands` name the
-    dates and bands of a multi-date stack when detection gets them wrong. `dataset` names a
+    Create dira/pipeline.py from built-in components, but keep it if it already exists. If the image
+    lacks tiles or overviews, prepare a GeoTIFF with both in dira/cache. `unit_m` is the map pixel
+    and `tile_m` the tile cross-validation holds out whole, both in meters. `times` and `bands` name
+    the dates and bands of a multi-date stack when detection gets them wrong. `dataset` names a
     built-in source from inspect's `suggest.dataset` (sentinel2, sentinel1, landsat8, landsat9,
-    landsat7, landsat5, landsat4): pipeline.py then builds that class, with named bands,
-    physical units and true color. `iters_per_epoch`
-    is how often the judge reviews the map (default min(max_iters, 3); 0 never). Set `brief` to
-    infer, provided, or research. Pass `brief_text` to write dira/BRIEF.md. Set `remember` to
-    save the runner and models as machine-wide defaults. Return the grid details, loop
-    constants, and a cost estimate.
+    landsat7, landsat5, landsat4): pipeline.py then builds that class, with named bands, physical
+    units and true color. `iters_per_epoch` is how often the judge reviews the map (default
+    min(max_iters, 3); 0 never). Set `brief` to infer, provided, or research. Pass `brief_text` to
+    write dira/BRIEF.md. Set `remember` to save the runner and models as machine-wide defaults.
+    Return the grid details, loop constants, and a cost estimate.
     """
     if len(classes) < 2:
         raise ToolError("give at least two classes")
@@ -475,7 +477,7 @@ def setup(
         "description": description.strip() if description else None,
         "brief": brief,
         "unit_m": unit_m,
-        "block_m": block_m,
+        "tile_m": tile_m,
         "times": times,
         "bands": bands,
         "dataset": dataset,
@@ -518,14 +520,14 @@ def setup(
             "side": int(ds.side),
             "unit_m": float(ds.unit_m),
             "n_units": int(ds.n_units),
-            "block_m": float(ds.block_units * ds.unit_m),
-            "n_blocks": ds.n_blocks,
+            "n_tiles": ds.n_tiles,
         }
         if ds.tiled:  # the grid never moves once a run exists: pin it
             grid["tiled"] = True
             if not cfg.project.get("grid"):
                 config.save(h, project={"grid": ds.grid_spec()})  # ty: ignore[unresolved-attribute]
         else:
+            grid["tile_m"] = float(ds.tile_units * ds.unit_m)
             grid["valid_share"] = 1.0 if ds.valid is None else round(float(ds.valid.mean()), 3)
     except Exception as exc:
         grid = {"error": f"{type(exc).__name__}: {exc}"}

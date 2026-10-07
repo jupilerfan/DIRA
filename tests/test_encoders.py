@@ -37,7 +37,7 @@ def test_pixel_stats_are_nan_off_the_imagery_and_cached(tmp_path):
     enc = PixelStatsEncoder(ds, cache_dir=tmp_path / "cache")
     F = enc.encode_all()
     assert F.shape == (6400, 12) and ds.valid is not None and enc.path is not None
-    assert np.isnan(F[~ds.valid]).all(axis=1).mean() > 0.9  # padding and the nodata block
+    assert np.isnan(F[~ds.valid]).all(axis=1).mean() > 0.9  # padding and the nodata corner
     assert np.isfinite(F[ds.valid][:, :4]).all()  # every valid unit has a mean
     assert enc.path.exists()
     again = PixelStatsEncoder(ds, cache_dir=tmp_path / "cache").encode_all()

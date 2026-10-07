@@ -17,7 +17,7 @@ from sklearn.utils.class_weight import compute_sample_weight
 
 from dira import domain
 from dira.core import Trainer
-from dira.model import CHUNK, Fitted, despeckle_3x3, despeckle_blocks
+from dira.model import CHUNK, Fitted, despeckle_3x3, despeckle_sparse
 from dira.project import Project
 
 MODEL = "model.pkl"
@@ -82,7 +82,7 @@ def cross_validate(
     scored = ~np.isnan(oof[:, 0])
     if not fold_f1 or scored.sum() < 2:
         oof = fit_model(trainer, X, y, k, w).predict_proba(X)
-        reason = f"{n} labels, {len(classes)} classes, {len(np.unique(groups))} blocks"
+        reason = f"{n} labels, {len(classes)} classes, {len(np.unique(groups))} tiles"
         cv = {"n_splits": 0, "fold_f1": [], "f1": None, "degenerate": True, "reason": reason}
         return cv | {"f1_in_sample": _macro_f1(y, oof.argmax(1), classes)}, oof
     per_class = f1_score(
@@ -157,7 +157,7 @@ def empty_map(project: Project) -> dict:
     summary = {
         "iteration": project.iteration,
         "n_labels": 0,
-        "n_blocks": 0,
+        "n_tiles": 0,
         "cv_f1": None,
         "f1_in_sample": None,
         "degenerate": True,
@@ -185,7 +185,7 @@ def train(project: Project) -> dict:
     F = project.features()
     project.timing("features", project.iteration, t0)
     X = np.asarray(F[units], dtype=np.float32)
-    groups = pipeline.unit_block[units]
+    groups = pipeline.dataset.tile_index(units)  # cross-validation folds whole tiles
     w = weights_for(project, df)
     cv, oof = cross_validate(
         trainer_for(project), X, y, groups, k, seed=int(project.k["seed"]), w=w
@@ -219,7 +219,7 @@ def train(project: Project) -> dict:
     summary = {
         "iteration": project.iteration,
         "n_labels": int(len(df)),
-        "n_blocks": int(len(np.unique(groups))),
+        "n_tiles": int(len(np.unique(groups))),
         "cv_f1": None if cv["f1"] is None else round(cv["f1"], 4),
         "f1_in_sample": cv.get("f1_in_sample"),
         "degenerate": cv["degenerate"],
@@ -241,14 +241,15 @@ def train(project: Project) -> dict:
 def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarray, dict]:
     """A tiled run's map: the model over the domain's units, chunk by chunk, despeckled as the
     dense map is; saved beside domain.npy, with each tile's units per class."""
-    from dira.tiles import as_tiled, by_block
+    from dira.tiles import as_tiled, groups_of
 
     ds = as_tiled(project.pipeline.dataset)
     tiles = project.domain_tiles()
     units = project.domain_units(tiles)
-    groups = list(by_block(ds.block_of(units)))
-    F.ensure([c for c, _ in groups])
-    # block by block, so each block's features load once; then in unit order
+    groups = list(groups_of(ds.tile_index(units)))
+    ids = ds.tile_boxes()[0]
+    F.ensure([ids[j] for j, _ in groups])
+    # tile by tile, so each tile's features load once; then in unit order
     units = np.concatenate([units[at] for _, at in groups] or [np.zeros(0, dtype=np.int64)])
     map_class = np.full(len(units), -1, dtype=np.int16)
     unc = np.full(len(units), np.nan, dtype=np.float32)
@@ -264,8 +265,8 @@ def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarr
     project.progress(mapped=[n, n], map_tiles=len(tiles))
     order = np.argsort(units, kind="stable")
     units, map_class, unc, probs = units[order], map_class[order], unc[order], probs[order]
-    map_class = despeckle_blocks(units, map_class, int(ds.side), int(ds.block_units))
+    map_class = despeckle_sparse(units, map_class, int(ds.side))
     counts = ds.class_counts(units, map_class, tiles, k)
     domain.save(project.it_dir(), units, map_class, unc, tiles, probs, counts)
-    extra = {"domain_tiles": len(tiles), "domain_blocks": len(groups), "domain_units": len(units)}
+    extra = {"domain_tiles": len(tiles), "domain_units": len(units)}
     return map_class, unc, extra

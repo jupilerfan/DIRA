@@ -4,7 +4,7 @@
 """Where to label next. After each training step the loop asks the pipeline's `Sampler`s, in
 order, for the places that fill the batch. A sampler returns `Pick`s, best first: a unit to label
 (`location`), or an area to search (`path`), with `meta` for the task line. DIRA keeps the first
-picks it can use until the batch is full: a unit with imagery, outside held-out blocks, not
+picks it can use until the batch is full: a unit with imagery, outside held-out tiles, not
 queued, not picked already, and unlabeled unless the pick asks for a review (`meta["review"]`).
 Every task names the sampler that posted it. The built-ins are `JudgeSampler` (a VLM reviews the
 map and posts areas to search), `MistakeSampler` (reviews of labels the cross-validated model
@@ -78,7 +78,7 @@ def labeled_units(ctx: SampleContext) -> np.ndarray:
 
 def open_units(ctx: SampleContext) -> np.ndarray:
     """The mapped units a new task can go to: unlabeled, and with the run at hand also among
-    the run's candidates (imagery, outside held-out blocks) and not queued; before any map, every
+    the run's candidates (imagery, outside held-out tiles) and not queued; before any map, every
     candidate. DIRA checks again after `pick`."""
     units = mapped_units(ctx)
     drop = labeled_units(ctx)

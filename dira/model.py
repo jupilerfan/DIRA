@@ -51,11 +51,11 @@ def despeckle_3x3(map_class: np.ndarray, side: int) -> np.ndarray:
     return out.reshape(-1).astype(map_class.dtype)
 
 
-def despeckle_blocks(
-    units: np.ndarray, classes: np.ndarray, side: int, block_units: int, chunk: int = 4096
+def despeckle_sparse(
+    units: np.ndarray, classes: np.ndarray, side: int, patch: int = 32, chunk: int = 4096
 ) -> np.ndarray:
-    """`despeckle_3x3` of a map known only at `units` (sorted): units elsewhere count as -1, so
-    over every block of the grid it is the same filter."""
+    """`despeckle_3x3` of a map known only at `units` (sorted), run over the square patches
+    that hold them: units elsewhere count as -1, so it is the same filter."""
     from dira.domain import UnitMap, positions
 
     units = np.asarray(units, dtype=np.int64)
@@ -64,12 +64,12 @@ def despeckle_blocks(
         return out
     k = max(int(out.max()) + 1, 1)
     lookup = UnitMap(units, out.copy(), -1)
-    bu, blocks_side = int(block_units), int(side) // int(block_units)
+    bu, n = int(patch), -(-int(side) // int(patch))
     rows, cols = np.divmod(units, side)
-    blocks = np.unique((rows // bu) * blocks_side + cols // bu)
+    patches = np.unique((rows // bu) * n + cols // bu)
     ring = np.arange(-1, bu + 1)
-    for i in range(0, len(blocks), chunk):
-        br, bc = np.divmod(blocks[i : i + chunk], blocks_side)
+    for i in range(0, len(patches), chunk):
+        br, bc = np.divmod(patches[i : i + chunk], n)
         r = (br * bu)[:, None, None] + ring[None, :, None]
         c = (bc * bu)[:, None, None] + ring[None, None, :]
         inside = (r >= 0) & (r < side) & (c >= 0) & (c < side)

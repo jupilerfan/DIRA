@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """The `[ablation]` switches: labelers without tools, a pruned `read`, a memory without notes or
-history, held-out blocks the loop never samples, the early-stop switch and the price table."""
+history, held-out tiles the loop never samples, the early-stop switch and the price table."""
 
 import inspect
 import json
@@ -19,7 +19,7 @@ from dira import sample as sample_
 from dira.agents import prompts, runner
 from dira.agents.unit_server import job_tools
 from dira.memory import Memory
-from dira.project import Project
+from dira.project import Project, tile_ids
 from dira.raster import RasterDataset
 from tests.conftest import make_project_dir
 from tests.fixtures import at_site, rasters
@@ -45,10 +45,12 @@ def test_ablation_defaults_and_validation(tmp_path, monkeypatch):
     k = config.constants_for(config.load(home))
     assert k["early_stop"] is True and k["ablation"] == config.ABLATION
     config.save(
-        home, ablation={"holdout_blocks": ["3", 1], "tools": 0}, advanced={"early_stop": False}
+        home,
+        ablation={"holdout_tiles": ["r0c3", "r0c1", "r0c3"], "tools": 0},
+        advanced={"early_stop": False},
     )
     k = config.constants_for(config.load(home))
-    assert k["ablation"]["holdout_blocks"] == [1, 3] and k["ablation"]["tools"] is False
+    assert k["ablation"]["holdout_tiles"] == ["r0c1", "r0c3"] and k["ablation"]["tools"] is False
     assert k["early_stop"] is False
     config.save(home, ablation={"zoomed": True})
     with pytest.raises(ValueError, match="unknown \\[ablation\\] keys: zoomed"):
@@ -99,7 +101,7 @@ def test_memory_without_notes_or_history(tmp_path):
     m = Memory(root)
     m.add("brief", "", "system", 0, "toy world")
     m.add("note", "1", "j0_00", 0, "green is forest")
-    meta = {"block": 1, "label": "crop", "model": "grass", "oof_confidence": 0.9}
+    meta = {"tile": "r0c1", "label": "crop", "model": "grass", "oof_confidence": 0.9}
     tid = m.add(
         "mistake", "1/1/1", "system", 1, unit=7, meta=meta | {"labeler_reason": "it was green"}
     )
@@ -171,33 +173,33 @@ def test_labelers_without_tools_get_one_image_each(tmp_path, world, monkeypatch,
     truth = np.load(Path(p.meta["image"]).with_name("truth.npy")).reshape(-1)
     assert (truth[labels["unit"].to_numpy()] == labels["label"].to_numpy()).mean() > 0.6
     task = next(x for x in Memory(p.root).tasks() if x.unit is not None)
-    assert set(task.meta) == {"block", "lat", "lon"}  # a task line never shows the map's guess
+    assert set(task.meta) == {"tile", "lat", "lon"}  # a task line never shows the map's guess
 
 
-def test_holdout_blocks_are_never_sampled_but_still_mapped(tmp_path, world):
-    held = [0, 1, 2, 3, 5, 7, 11, 13]
-    p = make(tmp_path, world, ablation={"holdout_blocks": held})
-    assert (
-        p.holdout == set(held) and len(p.train_blocks) == 8 and p.status()["n_holdout_blocks"] == 8
-    )
+def test_holdout_tiles_are_never_sampled_but_still_mapped(tmp_path, world):
+    held = ["r0c0", "r0c1", "r0c2", "r0c3", "r1c1", "r1c3", "r2c3", "r3c1"]
+    p = make(tmp_path, world, ablation={"holdout_tiles": held})
+    assert p.holdout == set(held) and len(p.train_tiles) == 8 and p.status()["n_holdout_tiles"] == 8
+    ds = p.pipeline.dataset
+    assert tile_ids(ds, [0, 5, 13]) == ["r0c0", "r1c1", "r3c1"]  # a block number from before
     fabricate(p, n_mistakes=3)
-    block = p.pipeline.unit_block
-    assert not np.isin(block[p.labels()["unit"].to_numpy()], held).any()
+    assert not set(ds.tile_of(p.labels()["unit"].to_numpy())) & set(held)
     train.train(p)
     mc = np.load(p.it_dir(0) / "map_class.npy")
-    assert (mc[p.pipeline.units_in(held)] >= 0).all()  # the map covers the held-out blocks
+    assert (mc[ds.units_of_tiles(held)] >= 0).all()  # the map covers the held-out tiles
     out = sample_.sample(p)
     sites = np.asarray(out["next_sites"], dtype=int)
-    assert len(sites) == p.k["batch_size"] and not np.isin(block[sites], held).any()
+    assert len(sites) == p.k["batch_size"] and not set(ds.tile_of(sites)) & set(held)
     m = p.memory()
-    assert all(int(block[x.unit]) not in held for x in m.tasks() if x.unit is not None)
+    tasked = [x.unit for x in m.tasks() if x.unit is not None]
+    assert not set(ds.tile_of(tasked)) & set(held)
     gid = m.add("explore", "", "judge", 1, "find water", meta={"view": None})
     m.pick([gid], "j1_00")
     ex = spatial.Explorer(p, p.pipeline, m, "j1_00")
     with pytest.raises(ToolError, match="held out"):
-        ex.locate(m.state()[gid], 10.0, 10.0)  # the top-left block, id 0
-    with pytest.raises(ValueError, match="holdout_blocks not on the grid"):
-        make(tmp_path / "bad", world, ablation={"holdout_blocks": [99]})
+        ex.locate(m.state()[gid], 10.0, 10.0)  # the top-left tile, r0c0
+    with pytest.raises(ValueError, match="holdout_tiles are not tiles of the grid"):
+        make(tmp_path / "bad", world, ablation={"holdout_tiles": ["r9c9"]})
 
 
 def test_early_stop_off_runs_to_the_iteration_cap(synthetic_project):

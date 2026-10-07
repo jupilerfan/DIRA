@@ -62,9 +62,9 @@ def sample(project: Project) -> dict:
     if out["stop"]:
         (it / "next.json").write_text(json.dumps(out, indent=1))
         return out
-    new_cells: list[int] = []
-    if not project.tiled:  # a tiled run's domain holds every cell of its tiles already
-        new_cells = seed.open_cells(project, int(k["new_cells_per_iter"]), project.rng(salt=2))
+    new_blocks: list[int] = []
+    if not project.tiled:  # a tiled run's domain holds every block of its tiles already
+        new_blocks = seed.open_blocks(project, int(k["new_blocks_per_iter"]), project.rng(salt=2))
     ids = meta.post(project, mem, picks, t + 1)
     tasks: dict[str, list[str]] = {}
     for (name, _), i in zip(picks, ids):
@@ -76,7 +76,7 @@ def sample(project: Project) -> dict:
     got = np.asarray(domain.load_map(it)[np.array(fresh, dtype=int)])
     out |= {
         "n_reviews": sum(1 for _, p in picks if p.meta.get("review")),
-        "new_cells": new_cells,
+        "new_blocks": new_blocks,
         "new_sites": fresh,
         "n_explore": sum(1 for _, p in picks if p.location is None),
         "min_sep_m": float(k["min_sep_m"] or 0.0),

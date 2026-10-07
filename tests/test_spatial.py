@@ -95,7 +95,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
     a = png_array(img.data)
     assert a.shape[0] > 448 and a.shape[1] > 900 and "no map yet" not in cap  # imagery + map
     rec = m.state()[gid]
-    sid = m.add("seed", "1/1/1", "system", 1, unit=5, meta={"cell": 0})
+    sid = m.add("seed", "1/1/1", "system", 1, unit=5, meta={"block": 0})
     seed = m.state()[sid]
     with pytest.raises(ToolError, match="x and y pin an explore task"):
         ex.locate(seed, 50.0, 50.0)

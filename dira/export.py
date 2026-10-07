@@ -28,7 +28,7 @@ FILES = {
     "html": "diagnostics.html",
 }
 CV_NOTE = (
-    "CV F1 is cross-validation on the agent's own labels (cell-grouped folds), not accuracy "
+    "CV F1 is cross-validation on the agent's own labels (block-grouped folds), not accuracy "
     "against ground truth."
 )
 
@@ -86,7 +86,7 @@ def write_map(project: Project, t: int, out: Path) -> Path:
 
 def write_tiles(project: Project, t: int, out: Path) -> Path:
     """A tiled run's map as one COG per tile under `out/tiles/` (the tiles holding a domain
-    cell; the rest are gone), listed in `out/tiles.json`."""
+    block; the rest are gone), listed in `out/tiles.json`."""
     from rasterio.transform import Affine
 
     from dira.predict import write_codes
@@ -98,10 +98,10 @@ def write_tiles(project: Project, t: int, out: Path) -> Path:
     tdir = out / "tiles"
     tdir.mkdir(parents=True, exist_ok=True)
     ids, boxes = ds.tile_boxes()
-    cells = np.unique(ds.cell_of(mc.units))
+    blocks = np.unique(ds.block_of(mc.units))
     meta = {"classes": pipeline.classes, "colors": pipeline.colors, "iteration": t}
     listed = {}
-    touched = holding(boxes, cells, int(ds.cells_side), int(ds.cell_units))
+    touched = holding(boxes, blocks, int(ds.blocks_side), int(ds.block_units))
     for tid, (r0, c0, r1, c1), hit in zip(ids, boxes, touched):
         if not hit:
             continue
@@ -204,10 +204,10 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         f"- Classes: {', '.join(pipeline.classes)}",
         f"- Unit: {ds.unit_m:g} m; "
         + (
-            f"tiled grid, domain {cv.get('domain_cells', 0)} cells, "
+            f"tiled grid, domain {cv.get('domain_blocks', 0)} blocks, "
             f"{cv.get('domain_units', 0)} units"
             if ds.tiled
-            else f"grid {ds.side} x {ds.side} units, {ds.n_cells} cells"
+            else f"grid {ds.side} x {ds.side} units, {ds.n_blocks} blocks"
         ),
         f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}",
         f"- Runner: {k.get('runner')} (labelers {k.get('model')}, judge {k.get('judge_model')})",

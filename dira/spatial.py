@@ -323,8 +323,8 @@ class Explorer:
             raise ToolError(f"unit {unit} at that spot is labeled; pick another spot")
         if ds.valid is not None and not ds.valid[unit]:
             raise ToolError(f"unit {unit} has no imagery (black); pick another spot")
-        if int(self.pipeline.unit_cell[unit]) in self.project.holdout:
-            raise ToolError(f"unit {unit} is in a cell held out for evaluation; pick another spot")
+        if int(self.pipeline.unit_block[unit]) in self.project.holdout:
+            raise ToolError(f"unit {unit} is in a block held out for evaluation; pick another spot")
         map_class, unc = self.current_map()
         meta = self.pipeline.site(unit, map_class, unc) | {"found_by": self.job, "x": x, "y": y}
         return self.mem.locate(rec.id, self.job, unit, path_of_unit(ds, unit, self.n), meta)

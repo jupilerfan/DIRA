@@ -42,12 +42,14 @@ def serve() -> None:
 @main.command()
 @click.argument("image", type=click.Path(exists=True, dir_okay=False))
 @click.option("--unit-m", type=float, default=None, help="Unit width in meters; default one pixel.")
-@click.option("--cell-m", type=float, default=None, help="Cell width in meters; default automatic.")
-def inspect(image: str, unit_m: float | None, cell_m: float | None) -> None:
+@click.option(
+    "--block-m", type=float, default=None, help="Block width in meters; default automatic."
+)
+def inspect(image: str, unit_m: float | None, block_m: float | None) -> None:
     """Show image details and suggest a mapping grid."""
     from dira import raster
 
-    _echo(raster.inspect(Path(image), unit_m, cell_m))
+    _echo(raster.inspect(Path(image), unit_m, block_m))
 
 
 @main.command()
@@ -55,7 +57,7 @@ def inspect(image: str, unit_m: float | None, cell_m: float | None) -> None:
 @click.option("--classes", required=True, help="Class names, separated by commas.")
 @click.option("--description")
 @click.option("--unit-m", type=float)
-@click.option("--cell-m", type=float, help="Cell width in meters; default automatic.")
+@click.option("--block-m", type=float, help="Block width in meters; default automatic.")
 @click.option("--dataset", help="Built-in source: sentinel2, sentinel1, landsat8, landsat9, ...")
 @click.option("--labelers", type=int)
 @click.option("--max-iters", type=int)

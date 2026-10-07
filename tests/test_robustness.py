@@ -32,7 +32,7 @@ def test_view_tag_names_the_default_step(tmp_path):
 def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
     p = synthetic_project
     m = Memory(p.root)
-    tid = m.add("seed", "1/1/1", "system", 0, unit=650, meta={"cell": 1})
+    tid = m.add("seed", "1/1/1", "system", 0, unit=650, meta={"block": 1})
     m.pick([tid], "j0_00")
     m.done(tid, "j0_00", "label: unknown (low). fake abstain")
     p.write_labels(
@@ -55,7 +55,7 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
         pd.read_parquet(it / "oof.parquet")
     ) == 0
     rows = [p.pipeline.site(u) for u in (7, 9)]  # no student: plain sites
-    assert all(set(r) == {"cell", "lat", "lon"} for r in rows)
+    assert all(set(r) == {"block", "lat", "lon"} for r in rows)
     p.write_labels(
         pd.DataFrame(
             {
@@ -64,7 +64,7 @@ def test_a_wave_without_labels_keeps_the_loop_going(synthetic_project):
             }
         )
     )
-    assert set(p.pipeline.site(7)) == {"cell", "lat", "lon"}  # jobs all failed
+    assert set(p.pipeline.site(7)) == {"block", "lat", "lon"}  # jobs all failed
     p.meta["constants"]["iters_per_epoch"] = 0
     assert not p.judged
     nx = sample.sample(p)

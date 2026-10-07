@@ -33,7 +33,7 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     cap = round(p.k["similarity_uncertainty_split"] * batch)
     nx = it0["sample"]
     assert nx["stop"] is False and nx["n_reviews"] == min(it0["train"]["n_mistakes"], cap)
-    assert len(nx["new_cells"]) == 3 and len(nx["next_sites"]) == batch
+    assert len(nx["new_blocks"]) == 3 and len(nx["next_sites"]) == batch
     assert log[1]["label"]["n"] == batch  # one job per task: mistakes and uncertain sites alike
     s1 = log[1]["label"]
     to_correct = s1["reviewed"] - s1["defended"]

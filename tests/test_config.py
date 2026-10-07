@@ -56,8 +56,8 @@ def test_constants_for(tmp_path, monkeypatch):
         runner={"name": "copilot"},
     )
     k = config.constants_for(config.load(home))
-    assert k["batch_size"] == 9 and k["workers"] == 9 and k["new_cells_per_iter"] == 1
-    assert k["seed_cells"] == 9
+    assert k["batch_size"] == 9 and k["workers"] == 9 and k["new_blocks_per_iter"] == 1
+    assert k["seed_blocks"] == 9
     assert k["min_sep_m"] == 196 and k["n_max"] == 27 and k["usd_max"] is None
     assert k["model"] == "gpt-6-astra" == k["judge_model"] and k["runner"] == "copilot"
     assert k["iters_per_epoch"] == 3  # min(max_iters, 3)
@@ -69,7 +69,7 @@ def test_constants_for(tmp_path, monkeypatch):
     )
     k = config.constants_for(config.load(home))
     assert k["usd_max"] == 8.0 and k["workers"] == config.MAX_WORKERS
-    assert k["new_cells_per_iter"] == 6
+    assert k["new_blocks_per_iter"] == 6
     assert k["judge_model"] == "gpt-x" and k["effort"] == "medium" and k["iters_per_epoch"] == 2
     config.save(home, project={"iters_per_epoch": 0})
     assert config.constants_for(config.load(home))["iters_per_epoch"] == 0
@@ -99,3 +99,16 @@ def test_name_is_a_plain_folder(tmp_path):
     assert config.Config(tmp_path, {"project": {"image": "x.tif", "name": ""}}).name == "x"
     with pytest.raises(ValueError, match="plain folder name"):
         config.Config(tmp_path, {"project": {"image": "...tif"}}).run_root
+
+
+def test_old_cell_keys_load_and_save_as_blocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "USER_PATH", tmp_path / "user.toml")
+    home = tmp_path / "dira"
+    home.mkdir()
+    (home / "config.toml").write_text(
+        '[project]\nimage = "a.tif"\ncell_m = 640\n[ablation]\nholdout_cells = [3]\n'
+    )
+    cfg = config.load(home)
+    assert cfg.project["block_m"] == 640 and cfg["ablation"]["holdout_blocks"] == [3]
+    config.save(home, project={"labelers": 4})
+    assert "cell" not in (home / "config.toml").read_text()

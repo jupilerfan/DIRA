@@ -31,8 +31,8 @@ def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     valid = _mask(p.pipeline, lambda r, c: c >= 32)  # the left half has no imagery
     out = loop.seed(p)
     assert valid[out["sites"]].all() and len(out["sites"]) == p.k["batch_size"]
-    imaged = {c for c in p.pipeline.cell_ids if len(p.pipeline.units_in(c))}
-    assert p.k["seed_cells"] > len(imaged) and set(out["cells"]) == imaged  # capped, none empty
+    imaged = {c for c in p.pipeline.block_ids if len(p.pipeline.units_in(c))}
+    assert p.k["seed_blocks"] > len(imaged) and set(out["blocks"]) == imaged  # capped, none empty
     fabricate(p, n_mistakes=5)
     res = sample.sample(p)
     picks = np.array(res["new_sites"], int)
@@ -42,7 +42,7 @@ def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
 def test_student_maps_nothing_off_imagery_and_export_masks_it(synthetic_project):
     p = synthetic_project
     pipeline = p.pipeline
-    valid = _mask(pipeline, lambda r, c: (r >= 16) | (c >= 16))  # the top-left cell has no imagery
+    valid = _mask(pipeline, lambda r, c: (r >= 16) | (c >= 16))  # the top-left block has no imagery
     rng = np.random.default_rng(0)
     units = rng.choice(np.flatnonzero(valid), 40, replace=False)
     rows = [

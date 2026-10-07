@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Sampling stays off eval cells; CV flags degenerate input; stop needs three flat steps."""
+"""Sampling stays off eval blocks; CV flags degenerate input; stop needs three flat steps."""
 
 import numpy as np
 import pandas as pd
@@ -15,13 +15,15 @@ from dira.trainers import RandomForestTrainer
 from tests.fixtures.synthetic_project import write_history
 
 
-def test_seed_opens_cells_anywhere(synthetic_project):
+def test_seed_opens_blocks_anywhere(synthetic_project):
     p = synthetic_project
     out = loop.seed(p)
-    assert len(out["cells"]) == p.k["seed_cells"] == p.k["batch_size"]
-    assert set(out["cells"]) <= set(p.pipeline.cell_ids)
+    assert len(out["blocks"]) == p.k["seed_blocks"] == p.k["batch_size"]
+    assert set(out["blocks"]) <= set(p.pipeline.block_ids)
     assert len(out["sites"]) == p.k["batch_size"] == len(out["tasks"])
-    assert sorted(p.pipeline.unit_cell[out["sites"]]) == sorted(out["cells"])  # one site per cell
+    assert sorted(p.pipeline.unit_block[out["sites"]]) == sorted(
+        out["blocks"]
+    )  # one site per block
     posted = Memory(p.root).tasks("open")
     assert [x.id for x in posted] == out["tasks"] and {x.kind for x in posted} == {"label"}
     assert {x.creator for x in posted} == {"seed"}
@@ -29,24 +31,24 @@ def test_seed_opens_cells_anywhere(synthetic_project):
     assert all(
         x.iteration == 0 and x.creator == "seed" and "predicted" not in x.meta for x in posted
     )
-    more = seed.open_cells(p, 3, p.rng(salt=9))
-    assert not set(more) & set(out["cells"])
-    assert sorted(p.meta["active_cells"]) == sorted(set(out["cells"]) | set(more))
+    more = seed.open_blocks(p, 3, p.rng(salt=9))
+    assert not set(more) & set(out["blocks"])
+    assert sorted(p.meta["active_blocks"]) == sorted(set(out["blocks"]) | set(more))
 
 
-def test_open_cells_skips_cells_without_units(synthetic_project, monkeypatch):
+def test_open_blocks_skips_blocks_without_units(synthetic_project, monkeypatch):
     p = synthetic_project
-    empty = p.pipeline.cell_ids[0]
+    empty = p.pipeline.block_ids[0]
     original = p.pipeline.dataset.__class__.units_in
     monkeypatch.setattr(
         p.pipeline.dataset.__class__,
         "units_in",
-        lambda self, cells: np.array([], int) if cells == empty else original(self, cells),
+        lambda self, blocks: np.array([], int) if blocks == empty else original(self, blocks),
     )
     opened = set()
     for salt in range(20):
-        opened |= set(seed.open_cells(p, 3, p.rng(salt=salt)))
-    assert empty not in opened and len(opened) == len(p.pipeline.cell_ids) - 1
+        opened |= set(seed.open_blocks(p, 3, p.rng(salt=salt)))
+    assert empty not in opened and len(opened) == len(p.pipeline.block_ids) - 1
 
 
 def test_despeckle_3x3_flips_only_fully_isolated_units():

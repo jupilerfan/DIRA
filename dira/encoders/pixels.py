@@ -4,7 +4,7 @@
 """The default encoder: per-band mean and standard deviation inside each unit, plus the mean of
 the unit means over its 3 x 3 neighbourhood. Exact statistics, read blockwise, no torch. Every
 plane of the raster is a band here, so a time stack yields the whole series per unit. With a
-cache directory the features go straight to a memory-mapped .npy, block by block."""
+cache directory the features go straight to a memory-mapped .npy, chunk by chunk."""
 
 from __future__ import annotations
 
@@ -24,9 +24,9 @@ VERSION = "pixels-v1"
 
 class PixelStatsEncoder:
     def __init__(
-        self, dataset: RasterDataset, block_units: int = 64, cache_dir: Path | None = None
+        self, dataset: RasterDataset, chunk_units: int = 64, cache_dir: Path | None = None
     ):
-        self.ds, self.block_units = dataset, int(block_units)
+        self.ds, self.chunk_units = dataset, int(chunk_units)
         self.path = None
         if cache_dir is not None and not dataset.tiled:
             stem, px = dataset.source.stem, dataset.unit_px
@@ -35,17 +35,17 @@ class PixelStatsEncoder:
         self._feats: np.ndarray | None = None
 
     def version(self, row0: int, col0: int, rows: int, cols: int) -> str:
-        """What `encode_block` of this box reads: a unit of halo around it."""
-        box = self.ds.version(row0 - 1, col0 - 1, rows + 2, cols + 2)  # ty: ignore[unresolved-attribute]
-        return f"{VERSION}|{self.ds.name}|{box}"
+        """What `encode_box` of this box reads: a unit of halo around it."""
+        v = self.ds.version(row0 - 1, col0 - 1, rows + 2, cols + 2)  # ty: ignore[unresolved-attribute]
+        return f"{VERSION}|{self.ds.name}|{v}"
 
-    def encode_block(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:
+    def encode_box(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:
         """(rows * cols, 3 * planes) features of a box of units, row-major; the same values
         `encode_all` gives those units, from the box and a unit of halo."""
         ds, px = self.ds, self.ds.unit_px
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            v = ds.block(row0 - 1, col0 - 1, rows + 2, cols + 2)
+            v = ds.box(row0 - 1, col0 - 1, rows + 2, cols + 2)
             nb = v.shape[0]
             v = v.reshape(nb, rows + 2, px, cols + 2, px)
             mean = np.nanmean(v, axis=(2, 4)).astype(np.float32)
@@ -88,10 +88,10 @@ class PixelStatsEncoder:
         cube = out.reshape(grid.side, grid.side, PIXEL_STATS * nb)  # (row, col, feature)
         cube[h:] = np.nan  # padding rows and columns hold no imagery
         cube[:h, w:] = np.nan
-        blocks = [(r0, min(r0 + self.block_units, h)) for r0 in range(0, h, self.block_units)]
+        chunks = [(r0, min(r0 + self.chunk_units, h)) for r0 in range(0, h, self.chunk_units)]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            for r0, r1 in blocks:  # mean and std per unit, straight from the pixels
+            for r0, r1 in chunks:  # mean and std per unit, straight from the pixels
                 rows = (r0 * px, min(r1 * px, ds.height))
                 with IO_LOCK:
                     raw = src.read(window=Window.from_slices(rows, (0, ds.width)))
@@ -101,7 +101,7 @@ class PixelStatsEncoder:
                 v = full.reshape(nb, r1 - r0, px, w, px)
                 cube[r0:r1, :w, :nb] = np.nanmean(v, axis=(2, 4)).transpose(1, 2, 0)
                 cube[r0:r1, :w, nb : 2 * nb] = np.nanstd(v, axis=(2, 4)).transpose(1, 2, 0)
-            for r0, r1 in blocks:  # the 3 x 3 mean of unit means, from the rows just written
+            for r0, r1 in chunks:  # the 3 x 3 mean of unit means, from the rows just written
                 lo, hi = max(r0 - 1, 0), min(r1 + 1, h)
                 m = np.asarray(cube[lo:hi, :w, :nb])
                 m = np.pad(m, ((lo - r0 + 1, r1 + 1 - hi), (1, 1), (0, 0)), constant_values=np.nan)

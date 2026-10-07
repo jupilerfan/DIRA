@@ -33,7 +33,7 @@ Encoder, Trainer, and Sampler interfaces, with a pipeline.py example and the bri
 Follow these steps in order:
 
 1. Call inspect(image). The result includes image details and these fields: `suggest` for the
-   recommended unit size, cell size, grid, labelers, iterations, and `suggest.dataset` when
+   recommended unit size, block size, grid, labelers, iterations, and `suggest.dataset` when
    the bands match a built-in source (sentinel2, sentinel1, landsat8, ...); `stack` when the
    GeoTIFF is a multi-date stack (its dates and bands); `user_defaults` for the machine's settings;
    `effective` for defaults combined with machine and project settings; `runners` for installed
@@ -46,10 +46,10 @@ Follow these steps in order:
    epoch; 0 turns it off), runner, models, encoder, trainer, and a one-sentence description of the
    imagery. The unit is the output map's pixel. By default it is one input pixel, so the map
    has the input's resolution; say this in plain words with `suggest.unit_m` and
-   `suggest.n_units`, and have the user confirm it. Also state the cell with
-   `suggest.cell_m`, `suggest.cell_units`, and `suggest.n_cells`: the block of units the loop
+   `suggest.n_units`, and have the user confirm it. Also state the block with
+   `suggest.block_m`, `suggest.block_units`, and `suggest.n_blocks`: the block of units the loop
    opens for labeling and groups for cross-validation, about a quarter of the image by default.
-   Have the user confirm it or set `cell_m`. `given` in `unit_source` or `cell_source` means
+   Have the user confirm it or set `block_m`. `given` in `unit_source` or `block_source` means
    the value comes from dira/config.toml. When `stack` is set, say the image has
    `stack.n_times` dates x B bands, name the first and last date, and say labelers read a
    per-date table and can compute indices with `expression`; pass `times` and `bands` to setup
@@ -103,7 +103,7 @@ from dira import (JudgeSampler, MistakeSampler, Pipeline, PixelStatsEncoder, Ran
 
 def build(cfg) -> Pipeline:
     p = cfg["project"]
-    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), cell_m=p.get("cell_m"),
+    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), block_m=p.get("block_m"),
                          times=p.get("times"), bands=p.get("bands"),
                          description=p.get("description", ""), stretch=p.get("stretch", "auto"),
                          cache_dir=cfg.cache_dir)
@@ -138,7 +138,7 @@ dates and ranges of dates, and `stat`, and tables and images show every date unl
 picks some),
 `true_color: tuple[str, str, str] | None` (bands of the default image; `None` shows the first
 band in grayscale), `stretch: (lo, hi) | None` (the fixed display range of true color; `None`
-stretches each image to its 2..98 percentiles), `cell_m: float` (the width of the blocks
+stretches each image to its 2..98 percentiles), `block_m: float` (the width of the blocks
 cross-validation holds out; about a quarter of the map by default), and `site_only: bool`
 (`True`: labelers read it only at their own site, e.g. a label map of another year).
 
@@ -153,10 +153,10 @@ Implement one method:
 
 DIRA does the rest. It evaluates formulas such as NDVI, asking `read` only for the bands they
 use. It lays the map's grid over `bounds`: units of `unit_m`, `grid_shape() -> (rows, cols)`
-of them, padded to a square of whole cells. It finds the units with imagery with one
-low-resolution read per cell, and it gives `n_units`, `n_cells`, `cell_units`, `unit_cell` (cell
-id per unit), `unit_xy` (unit centers), `center(unit)` (its WGS84 point, where reads at the unit
-go), and `units_in(cells)`. A dataset can add methods of its own; DIRA does not call them.
+of them, padded to a square of whole blocks. It finds the units with imagery with one
+low-resolution read per block, and it gives `n_units`, `n_blocks`, `block_units`, `unit_block`
+(block id per unit), `unit_xy` (unit centers), `center(unit)` (its WGS84 point, where reads at
+the unit go), and `units_in(blocks)`. A dataset can add methods of its own; DIRA does not call them.
 
 ```python
 import math
@@ -227,13 +227,13 @@ run on threads, and GDAL handles are not thread-safe.
 ### Tiled datasets
 
 For areas too large for one GeoTIFF, `dira.TiledDataset` reads tiles on one pixel lattice
-(`cells/{id}/<key>.tif`; subclass it with a source, `class S2Tiles(TiledDataset, Sentinel2)`,
+(`tiles/{id}/<key>.tif`; subclass it with a source, `class S2Tiles(TiledDataset, Sentinel2)`,
 to decode that source's bands) through a tile source: `dira.FolderTiles(folder or pattern
 with {id})`, or any
 object with `tiles()` and `fetch(tile_id) -> local path`. One global unit grid covers every
 planned tile; `grid=` (the `grid_spec()` saved in `[project] grid`) pins it, so unit ids never
-move. No array over every unit exists: `valid`, `unit_cell` and `unit_xy` are computed per unit
-on demand, `units_in(cells)` lists a cell's valid units, and a cell exists once every tile under
+move. No array over every unit exists: `valid`, `unit_block` and `unit_xy` are computed per unit
+on demand, `units_in(blocks)` lists a block's valid units, and a block exists once every tile under
 it has arrived. Each iteration maps whole tiles, its domain: every arrived tile, or with
 `[project] max_tiles = N` at most N of them (the tiles holding labels always, then the last
 iteration's). A tile that arrives mid-iteration joins at the next map. The samplers and the
@@ -242,15 +242,15 @@ judge's views pick from the domain, and the export writes one COG per tile under
 
 On a tiled dataset the encoder implements, besides or instead of `encode_all`:
 
-- `encode_block(row0, col0, rows, cols) -> (rows * cols, d) float32`: the features of a box of
+- `encode_box(row0, col0, rows, cols) -> (rows * cols, d) float32`: the features of a box of
   units (row-major), computed from the box alone plus whatever margin it reads itself. A
-  dataset's `block(row0, col0, rows, cols)` returns every plane of a box as
+  dataset's `box(row0, col0, rows, cols)` returns every plane of a box as
   `(planes, rows * unit_px, cols * unit_px)` float32 with NaN off the imagery.
 - `version(row0, col0, rows, cols) -> str`: changes whenever those features would, e.g.
   `f"my-encoder-v1|{dataset.version(row0 - 1, col0 - 1, rows + 2, cols + 2)}"`, the dataset's
   version of what the box and a one-unit margin read (tile ids and their versions).
 
-Features are cached per cell under `cache/cells/`, keyed by `version`. The same encoder object
+Features are cached per block under `cache/blocks/`, keyed by `version`. The same encoder object
 runs on a cluster node for large-scale inference: it must not rely on files outside the map's
 folder, and must pickle (keep open handles out of its state). `dira.PixelStatsEncoder` and
 `dira.StackEncoder([...])` (features of several encoders side by side) do both.
@@ -282,7 +282,7 @@ accepts `sample_weight`.
 
 Provide `pick(ctx, n) -> list[Pick]`: places to label next, best first. Return `n` or more;
 DIRA keeps the first `n` it can use and skips the rest: a unit without imagery, in a held-out
-cell, already queued or picked, or already labeled (unless the pick asks for a review).
+block, already queued or picked, or already labeled (unless the pick asks for a review).
 
 A `dira.Pick` is one task:
 
@@ -389,7 +389,7 @@ def _estimate(k: dict) -> float | None:
 def inspect(image: str) -> dict:
     """Read GeoTIFF details: size, bands, coordinate system, resolution, and tiling.
 
-    Suggest a unit size (one input pixel), cell size, grid, labeler count, iteration count, and
+    Suggest a unit size (one input pixel), block size, grid, labeler count, iteration count, and
     the built-in dataset the bands match. Also return settings saved in dira/config.toml, machine
     defaults, and installed coding CLIs.
     Always call this first.
@@ -404,10 +404,10 @@ def inspect(image: str) -> dict:
     if not path.exists() and not is_tiled:
         raise ToolError(f"{path} does not exist")
     try:
-        if is_tiled:  # tiles: a folder, or a pattern like cells/{id}/<key>.tif
-            facts = tiles.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
+        if is_tiled:  # tiles: a folder, or a pattern like tiles/{id}/<key>.tif
+            facts = tiles.inspect(path, cfg.project.get("unit_m"), cfg.project.get("block_m"))
         else:
-            facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("cell_m"))
+            facts = raster.inspect(path, cfg.project.get("unit_m"), cfg.project.get("block_m"))
     except Exception as exc:
         raise ToolError(f"cannot read {path}: {exc}") from exc
     return facts | {
@@ -425,7 +425,7 @@ def setup(
     classes: list[str],
     description: str | None = None,
     unit_m: float | None = None,  # None: one input pixel per unit
-    cell_m: float | None = None,  # None: automatic
+    block_m: float | None = None,  # None: automatic
     times: list[str] | None = None,  # None: detect a multi-date stack from the GeoTIFF
     bands: list[str] | None = None,  # None: band names from the GeoTIFF
     dataset: str | None = None,  # None: RasterDataset; else a built-in source from inspect
@@ -448,7 +448,7 @@ def setup(
 
     Create dira/pipeline.py from built-in components, but keep it if it already exists. If the
     image lacks tiles or overviews, prepare a GeoTIFF with both in dira/cache. `unit_m` is the
-    map pixel and `cell_m` the labeling block, both in meters. `times` and `bands` name the
+    map pixel and `block_m` the labeling block, both in meters. `times` and `bands` name the
     dates and bands of a multi-date stack when detection gets them wrong. `dataset` names a
     built-in source from inspect's `suggest.dataset` (sentinel2, sentinel1, landsat8, landsat9,
     landsat7, landsat5, landsat4): pipeline.py then builds that class, with named bands,
@@ -474,7 +474,7 @@ def setup(
         "description": description.strip() if description else None,
         "brief": brief,
         "unit_m": unit_m,
-        "cell_m": cell_m,
+        "block_m": block_m,
         "times": times,
         "bands": bands,
         "dataset": dataset,
@@ -517,8 +517,8 @@ def setup(
             "side": int(ds.side),
             "unit_m": float(ds.unit_m),
             "n_units": int(ds.n_units),
-            "cell_m": float(ds.cell_units * ds.unit_m),
-            "n_cells": ds.n_cells,
+            "block_m": float(ds.block_units * ds.unit_m),
+            "n_blocks": ds.n_blocks,
         }
         if ds.tiled:  # the grid never moves once a run exists: pin it
             grid["tiled"] = True

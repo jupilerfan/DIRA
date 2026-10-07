@@ -58,7 +58,7 @@ def test_recipient_starts_from_the_donors_first_batch(tmp_path, world, monkeypat
     tasks = mem.tasks()
     assert len(tasks) == batch and all(x.status == "done" for x in tasks)
     assert mem.live_units() == set()
-    assert p.meta["active_cells"] == donor.meta["active_cells"]
+    assert p.meta["active_blocks"] == donor.meta["active_blocks"]
     mine, theirs = p.labels(), donor.labels()
     cols = ["unit", "label", "confidence", "reason"]
     assert mine[cols].reset_index(drop=True).equals(theirs[cols].reset_index(drop=True))

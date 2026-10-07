@@ -5,7 +5,7 @@
 that any machine loads without the run, and `predict_tiles`, which maps every unit of whole
 tiles, strip by strip, into one class and confidence COG per tile on the run's unit grid.
 
-    python -m dira.predict BUNDLE --tiles sentinel2='cells/{id}/s2.tif' --out predictions \\
+    python -m dira.predict BUNDLE --tiles sentinel2='tiles/{id}/s2.tif' --out predictions \\
         [--shard 0/4]
 """
 
@@ -161,7 +161,7 @@ def predict_box(b: Bundle, r0: int, c0: int, r1: int, c1: int, rows: int = ROWS)
     for a in range(r0, r1, rows):
         e = min(a + rows, r1)
         h = e - a
-        X = b.encoder.encode_block(a - 1, c0 - 1, h + 2, w + 2)
+        X = b.encoder.encode_box(a - 1, c0 - 1, h + 2, w + 2)
         P = b.model.predict_proba(X)
         cls = P.argmax(1).reshape(h + 2, w + 2)
         pmax = P.max(1).reshape(h + 2, w + 2)

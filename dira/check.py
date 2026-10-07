@@ -56,28 +56,28 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
         raise ValueError(f"{ds.name}.read(bands=[{first!r}]) -> {one.shape}, expected (T, 1, H, W)")
 
 
-TILED_CELLS = 2  # cells a tiled check encodes: the contract, not the whole area
+TILED_BLOCKS = 2  # blocks a tiled check encodes: the contract, not the whole area
 
 
 def _pool(pipeline: Pipeline) -> np.ndarray:
     """The units the check exercises: every valid one, or on a tiled grid those of a couple
-    of random cells of arrived tiles."""
+    of random blocks of arrived tiles."""
     ds = pipeline.dataset
     if not ds.tiled:
         return ds.valid_units
     from dira.tiles import as_tiled
 
     tds = as_tiled(ds)
-    cells = tds.random_cells(TILED_CELLS, np.random.default_rng(0))
-    tds.prefetch(cells)
-    return tds.units_in(cells)
+    blocks = tds.random_blocks(TILED_BLOCKS, np.random.default_rng(0))
+    tds.prefetch(blocks)
+    return tds.units_in(blocks)
 
 
 def _view(ds: Dataset, u: int) -> tuple[tuple[float, float], float]:
     """A wide view the judge could ask for, as a WGS84 point and a width: the whole grid, or on
-    a tiled grid two cells around `u`."""
+    a tiled grid two blocks around `u`."""
     if ds.tiled:
-        return ds.center(u), 2 * int(ds.cell_units) * float(ds.unit_m)
+        return ds.center(u), 2 * int(ds.block_units) * float(ds.unit_m)
     from dira.spatial import square_of
 
     lon, lat, width_m = square_of(ds, "")
@@ -119,7 +119,7 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
         "side": side,
         "unit_m": float(ds.unit_m),
         "n_units": n,
-        "n_cells": ds.n_cells,
+        "n_blocks": ds.n_blocks,
         "bands": list(ds.bands),
         "times": len(ds.times) if ds.times else 0,
         "crs": str(getattr(ds, "crs", "")),
@@ -138,7 +138,7 @@ def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray, cfg: Config):
     if pipeline.dataset.tiled:
         from dira.tiles import FeatureStore
 
-        X = FeatureStore(pipeline.dataset, pipeline.encoder, cfg.cache_dir / "cells")
+        X = FeatureStore(pipeline.dataset, pipeline.encoder, cfg.cache_dir / "blocks")
         sample = np.asarray(X[pool], dtype=np.float32)
         out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
         _features(sample, out, [len(pool), sample.shape[1]], False)
@@ -167,7 +167,7 @@ def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> 
     out["encoder"] = {
         "shape": shape,
         "nan_share": round(nan_share, 3),
-        "nan_cells": round(float(missing.mean()), 3),
+        "nan_blocks": round(float(missing.mean()), 3),
         "memmap": memmap,
     }
 
@@ -188,7 +188,7 @@ def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) ->
     if P.shape != (len(units), k) or not np.allclose(P.sum(1), 1.0, atol=1e-3):
         raise ValueError(f"predict_proba -> {P.shape}, rows must sum to 1 over {k} classes")
     t0 = time.perf_counter()
-    cv, _ = cross_validate(pipeline.trainer, Xs, y, pipeline.unit_cell[units], k, seed=0, w=w)
+    cv, _ = cross_validate(pipeline.trainer, Xs, y, pipeline.unit_block[units], k, seed=0, w=w)
     out["timings"]["cv_s"] = round(time.perf_counter() - t0, 3)
     out["trainer"] = {
         "proba_shape": list(P.shape),
@@ -211,7 +211,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, cfg: Config, pool: np.ndarray) ->
         cand = np.asarray(pool, dtype=np.int64)
         probs = UnitMap(cand, rng.dirichlet(np.ones(k), size=len(cand)), np.nan)
     else:
-        cand = pipeline.units_in(pipeline.cell_ids[:4])  # a few cells: enough for the contract
+        cand = pipeline.units_in(pipeline.block_ids[:4])  # a few blocks: enough for the contract
         probs = np.full((pipeline.n_units, k), np.nan, dtype=np.float32)
         probs[cand] = rng.dirichlet(np.ones(k), size=len(cand))
     ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out

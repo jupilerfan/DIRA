@@ -23,6 +23,14 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Changed
 
+- Cells are now blocks, so "cell" no longer means both a tile in a sow grid and DIRA's group of
+  units. Config keys `block_m`, `seed_blocks`, `new_blocks_per_iter`, `[ablation]
+  holdout_blocks`; the CLI's `--block-m`; `inspect` reports `block_m`, `block_units`,
+  `n_blocks`; datasets give `n_blocks`, `blocks_side`, `unit_block`, `units_in(blocks)`. Old
+  keys in config.toml (rewritten on the next save), pipeline.py, and saved runs still load under
+  the new names. To keep "block" to one meaning, `encode_block` is `encode_box`, `block()` is
+  `box()`, and `PixelStatsEncoder(block_units=)` is `chunk_units=`. A tiled run's feature
+  cache moves to `cache/blocks/`, so it encodes again once.
 - Time is dates, never step numbers. A stack's `times` are ISO dates or intervals of dates
   (sow's window keys `YYYY_bwNN`, `YYYY_mMM` and `YYYY_dDDD` read as their dates; other labels
   are an error), `read` takes `period` as dates and ranges (`"2025-07-20"`,

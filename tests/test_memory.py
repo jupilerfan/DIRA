@@ -22,7 +22,7 @@ CLASSES = ["water", "forest", "field", "built"]
 
 
 def _tasks(m: Memory, n: int, kind="label", start=100, it=0) -> list[str]:
-    return [m.add(kind, "1/1/1", "system", it, unit=start + i, meta={"cell": 1}) for i in range(n)]
+    return [m.add(kind, "1/1/1", "system", it, unit=start + i, meta={"block": 1}) for i in range(n)]
 
 
 def _tools(m: Memory, job="j0_00", bound=None):
@@ -46,7 +46,7 @@ def test_ids_are_padded_sequential_and_lines_regex_friendly(tmp_path):
     assert _tasks(m, 3) == ["M0002", "M0003", "M0004"]
     assert [x.id for x in m.tasks("open")] == ["M0002", "M0003", "M0004"]
     line = m.line(m.state()["M0002"])
-    assert re.fullmatch(r"M0002 · label · unit: 100 · cell: 1 · path: 1/1/1", line)
+    assert re.fullmatch(r"M0002 · label · unit: 100 · block: 1 · path: 1/1/1", line)
     brief = m.brief()
     assert brief is not None and brief.status == "" and not brief.task
     with pytest.raises(ValueError, match="unknown kind"):
@@ -178,7 +178,7 @@ def test_a_location_that_comes_back_reopens_its_record(tmp_path):
     rec = m.state()[a]
     assert rec.status == "open" and rec.kind == "review" and rec.by is None and rec.iteration == 2
     assert [h["kind"] for h in rec.history] == ["label", "review"] and rec.jobs == ["j0_00"]
-    assert rec.history[0]["meta"] == {"cell": 1} and rec.history[0]["status"] == "done"
+    assert rec.history[0]["meta"] == {"block": 1} and rec.history[0]["status"] == "done"
     assert rec.history[0]["by"] == "j0_00" and rec.history[1]["meta"]["label"] == "field"
     assert [e["op"] for e in rec.events] == ["add", "claim", "done", "reopen"]  # the log stays
     assert m.line(rec).endswith("label: field · model says: water · reopened: 1")
@@ -203,7 +203,7 @@ def test_review_defend_opens_a_refill_task_claimed_by_the_same_job(tmp_path):
 
     def refill(st):
         seen["taken"] = sorted(m.by_unit(st))
-        return "label", 200, "2/1", {"cell": 7}
+        return "label", 200, "2/1", {"block": 7}
 
     mist, sim = m.review(a, "j1_00", "defend", "canopy over water is forest", refill)
     assert seen["taken"] == [100, 300]  # chosen under the lock against every task's unit

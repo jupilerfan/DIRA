@@ -106,7 +106,7 @@ def timed(fn: Callable[[Project], dict], name: str) -> Callable[[Project], dict]
 class Project:
     def __init__(self, root: Path):
         self.root = Path(root)
-        self.meta = json.loads((self.root / "project.json").read_text())
+        self.meta = config.renamed(json.loads((self.root / "project.json").read_text()))
         self._features: Any = None
 
     @classmethod
@@ -116,11 +116,11 @@ class Project:
             raise FileExistsError(f"project exists: {root}")
         c = pipelinefile.load_pipeline(cfg)
         k = config.constants_for(cfg, c.unit_m)
-        n_cells = c.dataset.n_cells
-        bad = sorted(x for x in k["ablation"]["holdout_cells"] if not 0 <= x < n_cells)
+        n_blocks = c.dataset.n_blocks
+        bad = sorted(x for x in k["ablation"]["holdout_blocks"] if not 0 <= x < n_blocks)
         if bad:
             raise ValueError(
-                f"holdout_cells not on the grid of {c.dataset.n_cells} cells: {bad[:5]}"
+                f"holdout_blocks not on the grid of {c.dataset.n_blocks} blocks: {bad[:5]}"
             )
         root.mkdir(parents=True, exist_ok=True)
         meta = {
@@ -129,11 +129,11 @@ class Project:
             "image": str(cfg.image),
             "out_dir": str(cfg.out_dir.resolve()),
             "constants": k,
-            "active_cells": [],
+            "active_blocks": [],
             "iteration": 0,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "n_units": c.n_units,
-            "n_cells": c.dataset.n_cells,
+            "n_blocks": c.dataset.n_blocks,
             "side": int(c.dataset.side),
             "unit_m": float(c.unit_m),
             "classes": c.classes,
@@ -204,13 +204,13 @@ class Project:
 
     @property
     def holdout(self) -> set[int]:
-        """Cells the loop never samples; the map still covers them."""
-        return {int(c) for c in self.ablation["holdout_cells"]}
+        """Blocks the loop never samples; the map still covers them."""
+        return {int(c) for c in self.ablation["holdout_blocks"]}
 
     @property
-    def train_cells(self) -> list[int]:
+    def train_blocks(self) -> list[int]:
         held = self.holdout
-        return [c for c in self.pipeline.cell_ids if c not in held]
+        return [c for c in self.pipeline.block_ids if c not in held]
 
     @property
     def tiled(self) -> bool:
@@ -221,7 +221,7 @@ class Project:
         """The tiles a tiled run maps this iteration, at most `max_tiles` of the arrived ones (0:
         all): a tile holding each label not dropped (abstentions too), past the cap if need be,
         then the last iteration's tiles, then the rest in a fixed shuffled order. The seed
-        iteration keeps to whole cells (the area clips none of them) while any has arrived."""
+        iteration keeps to whole tiles (the area clips none of them) while any has arrived."""
         import hashlib
 
         from dira import domain
@@ -269,7 +269,7 @@ class Project:
 
     def domain_units(self, tiles: list[str] | None = None) -> np.ndarray:
         """A tiled run's units: every valid unit of `tiles` (this iteration's domain tiles by
-        default), whole, and of the held-out cells."""
+        default), whole, and of the held-out blocks."""
         from dira.tiles import as_tiled
 
         ds = as_tiled(self.pipeline.dataset)
@@ -277,10 +277,10 @@ class Project:
         return np.union1d(units, ds.units_in(sorted(self.holdout)))
 
     def candidates(self) -> np.ndarray:
-        """Units a sampler may pick from: the valid units outside the held-out cells; on a
+        """Units a sampler may pick from: the valid units outside the held-out blocks; on a
         tiled grid those of this iteration's domain."""
         if not self.tiled:
-            return self.pipeline.units_in(self.train_cells)
+            return self.pipeline.units_in(self.train_blocks)
         from dira.domain import DOMAIN
 
         path = self.it_dir() / DOMAIN
@@ -288,7 +288,7 @@ class Project:
 
         units = np.load(path) if path.exists() else self.domain_units()
         held = np.array(sorted(self.holdout), dtype=np.int64)
-        return units[~np.isin(as_tiled(self.pipeline.dataset).cell_of(units), held)]
+        return units[~np.isin(as_tiled(self.pipeline.dataset).block_of(units), held)]
 
     def labeler_tools(self) -> tuple[str, ...]:
         """What this run's labelers may call: nothing when `tools` is off (each gets one fixed
@@ -334,9 +334,9 @@ class Project:
             from dira.tiles import FeatureStore
 
             ds = self.pipeline.dataset
-            cells = self.snapshot.cache_dir / "cells"
+            blocks = self.snapshot.cache_dir / "blocks"
             cap = int(self.k["cache_gb"] * 1e9)
-            store = FeatureStore(ds, self.pipeline.encoder, cells, max_bytes=cap)
+            store = FeatureStore(ds, self.pipeline.encoder, blocks, max_bytes=cap)
             self._features = store
             return store
         path = self.root / "features.npy"
@@ -422,12 +422,12 @@ class Project:
             "iteration": self.iteration,
             "classes": self.meta["classes"],
             "n_units": self.meta["n_units"],
-            "n_cells": self.meta["n_cells"],
-            "active_cells": self.meta["active_cells"],
+            "n_blocks": self.meta["n_blocks"],
+            "active_blocks": self.meta["active_blocks"],
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
             "constants": self.k,
-            "n_holdout_cells": len(self.holdout),
+            "n_holdout_blocks": len(self.holdout),
             "ablation": self.ablation,
             "out_dir": self.meta["out_dir"],
             "history": history(self),

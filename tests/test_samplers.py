@@ -96,7 +96,7 @@ def test_a_custom_sampler_fills_the_batch(synthetic_project):
     fabricate(p, n_mistakes=0)
     res = sample.sample(p)
     taken = set(p.labels()["unit"].tolist())
-    cand = [u for u in p.pipeline.units_in(p.pipeline.cell_ids).tolist() if u not in taken]
+    cand = [u for u in p.pipeline.units_in(p.pipeline.block_ids).tolist() if u not in taken]
     assert res["new_sites"] == cand[: p.k["batch_size"]]
     assert list(res["tasks"]) == ["Ranked"]
 

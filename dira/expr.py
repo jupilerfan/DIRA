@@ -112,7 +112,7 @@ def fmt_value(name: str, val: float, stat: str | None = None) -> str:
     return f"{val:.{d}f}"
 
 
-def _cell(v) -> str:
+def _block(v) -> str:
     if isinstance(v, str):
         return v
     if isinstance(v, int | np.integer):
@@ -143,6 +143,6 @@ def series_table(
     for i in range(n):
         row = f"{dates[i]:<{tw}}  " if dates else ""
         row += " ".join(fmt(c, float(values[c][i])).rjust(width) for c in cols)
-        row += "  " + " ".join(_cell(extra[k][i]).rjust(ew[k]) for k in extra)
+        row += "  " + " ".join(_block(extra[k][i]).rjust(ew[k]) for k in extra)
         lines.append(row.rstrip())
     return "\n".join(lines)

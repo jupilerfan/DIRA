@@ -73,7 +73,7 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
 def test_memory_tools_over_stdio(synthetic_project, tmp_path):
     p = synthetic_project
     m = Memory(p.root)
-    t1, t2 = (m.add("seed", "1/1/1", "system", 0, unit=u, meta={"cell": 0}) for u in (7, 9))
+    t1, t2 = (m.add("seed", "1/1/1", "system", 0, unit=u, meta={"block": 0}) for u in (7, 9))
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
     rb.mkdir()
@@ -90,7 +90,7 @@ def test_memory_tools_over_stdio(synthetic_project, tmp_path):
 
     early, idx, c, rd = _call(env_a, fa)
     assert early.is_error and "`claim_task`" in _text(early)
-    assert f"\n{t1} · label · unit: 7 · cell: 0" in _text(idx)
+    assert f"\n{t1} · label · unit: 7 · block: 0" in _text(idx)
     assert "claim with `claim_task`, ids in order of preference" in _text(idx)
     assert not c.is_error and "unit: 7" in _text(c) and not rd.is_error
     assert _text(c).startswith(f"granted {t1}\n# {t1} ")

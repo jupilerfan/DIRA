@@ -529,7 +529,7 @@ function nearest(pt) {
   return best;
 }
 const tip = $('#tip');
-const SITE = new Set(['unit', 'cell', 'lat', 'lon']);
+const SITE = new Set(['unit', 'block', 'lat', 'lon']);
 function tipHtml(s) {
   const r = REC[s.id];
   const done = s.status === 'done' ? labelOf(EV_OF[r.id].filter(x => x.op === 'done').pop()?.text) : null;

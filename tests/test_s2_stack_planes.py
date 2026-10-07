@@ -51,4 +51,4 @@ def test_uint8_stack_pipeline_reads_the_stack_and_passes_check(tmp_path):
     assert np.isnan(scaled[0, 0]) and scaled[0, 1] == 0.0 and scaled[0, 2] == 1.0
     out = check.check(cfg)
     assert out["ok"], out["errors"]
-    assert out["dataset"]["times"] == 3 and out["encoder"]["nan_cells"] > 0
+    assert out["dataset"]["times"] == 3 and out["encoder"]["nan_blocks"] > 0

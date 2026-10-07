@@ -12,10 +12,10 @@ from dira import check, config, pipelinefile
 def test_demo_pipeline_passes_with_timings(project_dir):
     out = check.check(project_dir)
     assert out["ok"], out["errors"]
-    assert out["dataset"]["side"] == 64 and out["dataset"]["n_cells"] == 16
+    assert out["dataset"]["side"] == 64 and out["dataset"]["n_blocks"] == 16
     assert out["encoder"]["shape"] == [64 * 64, 9] and out["encoder"]["nan_share"] == 0.0
     assert out["trainer"]["proba_shape"] == [40, 4]
-    o = out["sampler"]  # the loop's spacing rule keeps picks 140 m apart inside four cells
+    o = out["sampler"]  # the loop's spacing rule keeps picks 140 m apart inside four blocks
     assert o["names"] == ["JudgeSampler", "MistakeSampler", "UncertaintySampler"]
     assert 1 <= o["picked"] <= o["asked"] == 10
     assert {"read_s", "view_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
@@ -94,6 +94,16 @@ def test_an_old_case_py_is_named_not_overwritten(project_dir):
         pipelinefile.write_template(cfg)
     assert not cfg.pipeline_path.exists()
     assert pipelinefile.write_template(cfg, force=True) and cfg.pipeline_path.exists()
+
+
+def test_a_pipeline_py_from_before_blocks_still_loads(project_dir):
+    ds = pipelinefile.load_pipeline(project_dir).dataset
+    want = 16 if ds.block_units == 8 else 8
+    config.save(project_dir.project_dir, project={"block_m": want * ds.unit_m})
+    cfg = config.load(project_dir.project_dir)
+    path = cfg.pipeline_path
+    path.write_text(path.read_text().replace("block_m", "cell_m"))
+    assert pipelinefile.load_pipeline(cfg).dataset.block_units == want
 
 
 def test_subclasses_must_hang_off_a_class(tmp_path, world):

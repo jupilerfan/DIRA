@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """The demo world cut into tiles: n x n GeoTIFFs on the world's pixel lattice at
-`cells/<id>/img.tif`, neighbours overlapping by a pixel, and a `grid.geojson` plan."""
+`tiles/<id>/img.tif`, neighbours overlapping by a pixel, and a `grid.geojson` plan."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ from rasterio.windows import bounds as window_bounds
 
 
 def cut_world(world: Path, root: Path, n: int = 2, overlap: int = 1) -> str:
-    """Tiles at `root/cells/<id>/img.tif`, the plan at `root/grid.geojson`; returns the pattern."""
-    pattern = str(Path(root) / "cells" / "{id}" / "img.tif")
+    """Tiles at `root/tiles/<id>/img.tif`, the plan at `root/grid.geojson`; returns the pattern."""
+    pattern = str(Path(root) / "tiles" / "{id}" / "img.tif")
     feats = []
     with rasterio.open(world) as src:
         step = src.width // n

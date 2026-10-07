@@ -15,6 +15,7 @@ from typing import Protocol
 
 import numpy as np
 
+from dira.config import renamed
 from dira.dataset import Dataset
 from dira.samplers import Sampler, default_samplers
 
@@ -80,12 +81,12 @@ class Pipeline:
 
     @property
     def dataset(self) -> Dataset:
-        """The pipeline's own imagery: geometry, cell views and the film come from it."""
+        """The pipeline's own imagery: geometry, block views and the film come from it."""
         return self.datasets[0]
 
     @property
-    def unit_cell(self) -> np.ndarray:
-        return self.dataset.unit_cell
+    def unit_block(self) -> np.ndarray:
+        return self.dataset.unit_block
 
     @property
     def unit_xy(self) -> np.ndarray | None:
@@ -100,13 +101,13 @@ class Pipeline:
         return self.dataset.n_units
 
     @property
-    def cell_ids(self) -> list[int]:
+    def block_ids(self) -> list[int]:
         if self.dataset.tiled:
-            raise ValueError("a tiled grid has no list of every cell: use the run's domain")
-        return list(range(self.dataset.n_cells))
+            raise ValueError("a tiled grid has no list of every block: use the run's domain")
+        return list(range(self.dataset.n_blocks))
 
-    def units_in(self, cells) -> np.ndarray:
-        return self.dataset.units_in(cells)
+    def units_in(self, blocks) -> np.ndarray:
+        return self.dataset.units_in(blocks)
 
     def xy(self) -> np.ndarray:
         if self.unit_xy is None:
@@ -114,11 +115,11 @@ class Pipeline:
         return self.unit_xy
 
     def site(self, unit: int, map_class=None, unc=None) -> dict:
-        """A task's site fields: cell and coordinates, plus the map's class and uncertainty at
+        """A task's site fields: block and coordinates, plus the map's class and uncertainty at
         the unit when a map is given."""
         ll = self.dataset.lonlat(int(unit))
         meta = {
-            "cell": int(self.unit_cell[unit]),
+            "block": int(self.unit_block[unit]),
             "lon": None if ll is None else round(ll[0], 5),
             "lat": None if ll is None else round(ll[1], 5),
         }
@@ -131,7 +132,7 @@ class Pipeline:
 def read_json(path: Path, default=None):
     """The JSON object in `path`, or `default` when the file is missing."""
     path = Path(path)
-    return json.loads(path.read_text()) if path.exists() else default
+    return renamed(json.loads(path.read_text())) if path.exists() else default
 
 
 def write_atomic(path: Path, text: str) -> None:

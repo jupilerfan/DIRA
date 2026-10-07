@@ -27,11 +27,11 @@ USER_JOB = "user"  # the `job` of labels a person set by hand (a web client's ed
 
 
 def _seed(project: Project) -> dict:
-    """Open the first cells and post `batch_size` uniform seed sites for this iteration."""
-    cells, units = seed_sampler.pick(project)
+    """Open the first blocks and post `batch_size` uniform seed sites for this iteration."""
+    blocks, units = seed_sampler.pick(project)
     picks = [("seed", Pick(u)) for u in units]
     tasks = meta.post(project, project.memory(), picks, project.iteration)
-    return {"iteration": project.iteration, "cells": cells, "sites": units, "tasks": tasks}
+    return {"iteration": project.iteration, "blocks": blocks, "sites": units, "tasks": tasks}
 
 
 seed = timed(_seed, "seed")
@@ -46,11 +46,11 @@ def import_seed(project: Project, donor: Path) -> dict:
     if not (donor / "labels.parquet").exists():
         raise ValueError(f"seed_from {donor}: not a run with labels")
     d = _donor(project, donor, "seed_from")
-    for key in ("seed", "batch_size", "seed_cells"):
+    for key in ("seed", "batch_size", "seed_blocks"):
         if project.k[key] != d.k[key]:
             raise ValueError(f"seed_from {donor}: {key} {d.k[key]} differs from {project.k[key]}")
-    if project.k["ablation"]["holdout_cells"] != d.k["ablation"]["holdout_cells"]:
-        raise ValueError(f"seed_from {donor}: held-out cells differ from this run's")
+    if project.k["ablation"]["holdout_blocks"] != d.k["ablation"]["holdout_blocks"]:
+        raise ValueError(f"seed_from {donor}: held-out blocks differ from this run's")
     labels = d.labels()
     rows = labels[labels["iteration"] == 0]
     if rows.empty:
@@ -58,7 +58,7 @@ def import_seed(project: Project, donor: Path) -> dict:
     k = len(project.meta["classes"])
     if rows["unit"].duplicated().any() or not rows["label"].between(-1, k - 1).all():
         raise ValueError(f"seed_from {donor}: iteration-0 labels are not one valid label per unit")
-    cells, units = seed_sampler.pick(project)
+    blocks, units = seed_sampler.pick(project)
     extra = set(rows["unit"].astype(int)) - set(units)
     if extra:
         raise ValueError(
@@ -81,7 +81,7 @@ def import_seed(project: Project, donor: Path) -> dict:
     project.write_labels(out[LABEL_COLUMNS].reset_index(drop=True))
     return {
         "donor": str(donor),
-        "cells": cells,
+        "blocks": blocks,
         "n": int(len(rows)),
         "abstained": int((rows["label"] < 0).sum()),
         "open": int(len(units) - len(rows)),
@@ -102,7 +102,7 @@ def _donor(project: Project, donor: Path, key: str) -> Project:
 def import_run(project: Project, donor: Path) -> dict:
     """Continue from another run of the same grid and classes: its active labels (the latest per
     unit) become this run's iteration-0 labels, each posted as a seed task done by the donor, so
-    iteration 0 trains on them; their cells and the donor's cells open, and the donor's notes
+    iteration 0 trains on them; their blocks and the donor's blocks open, and the donor's notes
     and latest judge findings carry over."""
     donor = Path(donor)
     d = _donor(project, donor, "continue_from")
@@ -111,9 +111,9 @@ def import_run(project: Project, donor: Path) -> dict:
     if rows.empty:
         raise ValueError(f"continue_from {donor}: no labels")
     pipeline, by = project.pipeline, donor.name
-    cells = {int(c) for c in pipeline.unit_cell[rows["unit"].to_numpy(dtype=int)]}
-    project.meta["active_cells"] = sorted(
-        set(project.meta["active_cells"]) | cells | set(d.meta["active_cells"])
+    blocks = {int(c) for c in pipeline.unit_block[rows["unit"].to_numpy(dtype=int)]}
+    project.meta["active_blocks"] = sorted(
+        set(project.meta["active_blocks"]) | blocks | set(d.meta["active_blocks"])
     )
     project.save()
     mem = project.memory()
@@ -135,7 +135,7 @@ def import_run(project: Project, donor: Path) -> dict:
     return {
         "donor": str(donor),
         "n": int(len(rows)),
-        "cells": sorted(cells),
+        "blocks": sorted(blocks),
         "memory": len(carried),
     }
 

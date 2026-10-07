@@ -6,9 +6,9 @@
 Every dataset reads a square around a longitude and latitude, so datasets need not share a grid:
 a basemap, another period or another region read the same way. The pipeline's own imagery (the
 first dataset) also says where the map lies: its `crs` and `bounds`. DIRA lays the map's grid
-over the bounds from there: units of `unit_m` meters, grouped in cells about `cell_m` wide,
+over the bounds from there: units of `unit_m` meters, grouped in blocks about `block_m` wide,
 padded to a square; a unit's id is `row * side + col`, row 0 at the top. Which units hold
-imagery, unit cells, centres and WGS84 positions derive here once. `dira.read` turns the
+imagery, unit blocks, centres and WGS84 positions derive here once. `dira.read` turns the
 declarations into the one `read` MCP tool the sub-agents call; the agent picks a dataset by name.
 """
 
@@ -85,7 +85,7 @@ class Dataset(ABC):
     # ---- the pipeline's own imagery says where the map lies; other datasets need not
     crs: Any = None  # the CRS the map is written in
     bounds: tuple[float, float, float, float] | None = None  # west, south, east, north in `crs`
-    cell_m: float | None = None  # blocks cross-validation holds out; None: about a quarter
+    block_m: float | None = None  # blocks cross-validation holds out; None: about a quarter
     tiled: bool = False  # True: read from tiles (`dira.tiles`); no array over every unit exists
     min_zoom: int = 0  # the widest quadtree view a tiled read serves
     site_only: bool = False  # True: `read` serves it at the labeler's own site only
@@ -111,7 +111,7 @@ class Dataset(ABC):
         every band, in `bands` order); `times` are indices into `times` (None: every step; static
         data returns T = 1); `px` is the pixels per side (None: the native resolution)."""
 
-    # ---- the grid DIRA maps on, from `crs`, `bounds`, `unit_m` and `cell_m`
+    # ---- the grid DIRA maps on, from `crs`, `bounds`, `unit_m` and `block_m`
     def grid_shape(self) -> tuple[int, int]:
         """(rows, cols) of units that cover `bounds`, from the top-left; the rest is padding."""
         if self.bounds is None:
@@ -126,12 +126,12 @@ class Dataset(ABC):
 
     @cached_property
     def _layout(self) -> tuple[int, int]:
-        """(side, cells_side): `grid_shape()` padded to a square of whole cells."""
-        from dira.raster import cell_units_from, grid_for
+        """(side, blocks_side): `grid_shape()` padded to a square of whole blocks."""
+        from dira.raster import block_units_from, grid_for
 
         rows, cols = self.grid_shape()
-        g = grid_for(cols, rows, 1, cell_units_from(self.cell_m, float(self.unit_m)))
-        return g.side, g.cells_side
+        g = grid_for(cols, rows, 1, block_units_from(self.block_m, float(self.unit_m)))
+        return g.side, g.blocks_side
 
     @cached_property
     def side(self) -> int:
@@ -139,8 +139,8 @@ class Dataset(ABC):
         return self._layout[0]
 
     @cached_property
-    def cells_side(self) -> int:
-        """Cells per side of the square grid."""
+    def blocks_side(self) -> int:
+        """Blocks per side of the square grid."""
         return self._layout[1]
 
     @cached_property
@@ -156,21 +156,21 @@ class Dataset(ABC):
     @cached_property
     def valid(self) -> np.ndarray | None:
         """(n_units,) bool: units where any time step of the first band holds data, from one
-        low-resolution read per cell; None when every unit does."""
-        cu, n_side, side = int(self.cell_units), int(self.cells_side), int(self.side)
+        low-resolution read per block; None when every unit does."""
+        bu, n_side, side = int(self.block_units), int(self.blocks_side), int(self.side)
         first = [next(iter(self.bands))]
         out = np.zeros(self.n_units, dtype=bool)
-        for cell in range(self.n_cells):
-            cr, cc = divmod(cell, n_side)
-            lon, lat = self.point((cr + 0.5) * cu, (cc + 0.5) * cu)
+        for block in range(self.n_blocks):
+            br, bc = divmod(block, n_side)
+            lon, lat = self.point((br + 0.5) * bu, (bc + 0.5) * bu)
             with IO_LOCK:
-                arr = np.asarray(self.read(lon, lat, cu * float(self.unit_m), first, None, cu))
-            if arr.shape[-2:] != (cu, cu):
+                arr = np.asarray(self.read(lon, lat, bu * float(self.unit_m), first, None, bu))
+            if arr.shape[-2:] != (bu, bu):
                 raise ValueError(
-                    f"{self.name}.read(px={cu}) returned {arr.shape}, expected {cu} x {cu}"
+                    f"{self.name}.read(px={bu}) returned {arr.shape}, expected {bu} x {bu}"
                 )
-            rows = np.arange(cr * cu, (cr + 1) * cu)[:, None]
-            cols = np.arange(cc * cu, (cc + 1) * cu)[None, :]
+            rows = np.arange(br * bu, (br + 1) * bu)[:, None]
+            cols = np.arange(bc * bu, (bc + 1) * bu)[None, :]
             out[(rows * side + cols).ravel()] = np.isfinite(arr).any(axis=(0, 1)).ravel()
         return None if out.all() else out
 
@@ -180,20 +180,20 @@ class Dataset(ABC):
         return int(self.side) * int(self.side)
 
     @property
-    def n_cells(self) -> int:
-        return int(self.cells_side) * int(self.cells_side)
+    def n_blocks(self) -> int:
+        return int(self.blocks_side) * int(self.blocks_side)
 
     @property
-    def cell_units(self) -> int:
-        return int(self.side) // int(self.cells_side)
+    def block_units(self) -> int:
+        return int(self.side) // int(self.blocks_side)
 
     @cached_property
-    def unit_cell(self) -> np.ndarray:
-        """(n_units,) cell id of every unit."""
+    def unit_block(self) -> np.ndarray:
+        """(n_units,) block id of every unit."""
         rows, cols = np.divmod(np.arange(self.n_units), int(self.side))
-        return ((rows // self.cell_units) * int(self.cells_side) + cols // self.cell_units).astype(
-            int
-        )
+        return (
+            (rows // self.block_units) * int(self.blocks_side) + cols // self.block_units
+        ).astype(int)
 
     @cached_property
     def unit_xy(self) -> np.ndarray | None:
@@ -233,9 +233,9 @@ class Dataset(ABC):
         """Every unit with imagery, in id order."""
         return np.arange(self.n_units) if self.valid is None else np.flatnonzero(self.valid)
 
-    def units_in(self, cells) -> np.ndarray:
-        """The valid units of `cells`."""
-        m = np.isin(self.unit_cell, np.asarray(cells, dtype=int))
+    def units_in(self, blocks) -> np.ndarray:
+        """The valid units of `blocks`."""
+        m = np.isin(self.unit_block, np.asarray(blocks, dtype=int))
         if self.valid is not None:
             m &= self.valid
         return np.flatnonzero(m)

@@ -51,11 +51,11 @@ def despeckle_3x3(map_class: np.ndarray, side: int) -> np.ndarray:
     return out.reshape(-1).astype(map_class.dtype)
 
 
-def despeckle_cells(
-    units: np.ndarray, classes: np.ndarray, side: int, cell_units: int, chunk: int = 4096
+def despeckle_blocks(
+    units: np.ndarray, classes: np.ndarray, side: int, block_units: int, chunk: int = 4096
 ) -> np.ndarray:
     """`despeckle_3x3` of a map known only at `units` (sorted): units elsewhere count as -1, so
-    over every cell of the grid it is the same filter."""
+    over every block of the grid it is the same filter."""
     from dira.domain import UnitMap, positions
 
     units = np.asarray(units, dtype=np.int64)
@@ -64,14 +64,14 @@ def despeckle_cells(
         return out
     k = max(int(out.max()) + 1, 1)
     lookup = UnitMap(units, out.copy(), -1)
-    cu, cells_side = int(cell_units), int(side) // int(cell_units)
+    bu, blocks_side = int(block_units), int(side) // int(block_units)
     rows, cols = np.divmod(units, side)
-    cells = np.unique((rows // cu) * cells_side + cols // cu)
-    ring = np.arange(-1, cu + 1)
-    for i in range(0, len(cells), chunk):
-        cr, cc = np.divmod(cells[i : i + chunk], cells_side)
-        r = (cr * cu)[:, None, None] + ring[None, :, None]
-        c = (cc * cu)[:, None, None] + ring[None, None, :]
+    blocks = np.unique((rows // bu) * blocks_side + cols // bu)
+    ring = np.arange(-1, bu + 1)
+    for i in range(0, len(blocks), chunk):
+        br, bc = np.divmod(blocks[i : i + chunk], blocks_side)
+        r = (br * bu)[:, None, None] + ring[None, :, None]
+        c = (bc * bu)[:, None, None] + ring[None, None, :]
         inside = (r >= 0) & (r < side) & (c >= 0) & (c < side)
         ids = np.where(inside, r * side + c, -1)
         grid = np.where(inside, lookup[ids], -1).astype(int)

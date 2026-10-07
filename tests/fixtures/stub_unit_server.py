@@ -18,7 +18,7 @@ from pathlib import Path
 
 DIGEST = (
     "# Brief\nA stub.\n\n# Open tasks (1); claim with `claim_task`\n"
-    "M0001 · seed · unit: 5 · cell: 0 · path: 1/1\n\n# Notes (0)\n"
+    "M0001 · seed · unit: 5 · block: 0 · path: 1/1\n\n# Notes (0)\n"
 )
 TOOLS = [
     {
@@ -67,7 +67,7 @@ def call(name, args, png) -> list[dict]:
     if name == "read_memory":
         return [{"type": "text", "text": DIGEST}]
     if name == "claim_task":
-        return [{"type": "text", "text": "granted M0001 · seed · unit: 5 · cell: 0"}]
+        return [{"type": "text", "text": "granted M0001 · seed · unit: 5 · block: 0"}]
     if name == "read":
         if args.get("buffer") is None:
             return [

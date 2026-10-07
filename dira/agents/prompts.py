@@ -202,7 +202,7 @@ def judge(
     )
     if pipeline.dataset.tiled:
         where += (
-            "The map covers only the cells around labels, not the whole region: black on the "
+            "The map covers only the blocks around labels, not the whole region: black on the "
             "map side is ground not mapped yet (or without imagery); do not score it. "
         )
     elif pipeline.dataset.valid is not None:

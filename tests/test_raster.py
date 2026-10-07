@@ -58,16 +58,16 @@ def test_unit_px_clamps_to_the_lattice_range():
 
 
 def test_lattice_geometry():
-    assert [raster.cell_units_for(s) for s in (128, 64, 40, 320)] == [32, 16, 8, 32]
-    assert [raster.cell_units_for(64, c) for c in (2, 12, 64, 500)] == [8, 12, 64, 64]
-    assert raster.cell_units_from(None, 2.5) is None and raster.cell_units_from(100, 2.5) == 40
-    grid = raster.grid_for(256, 256, 1, 40)  # a 100 m cell of 2.5 m pixels
-    assert (grid.side, grid.cells_side, grid.cell_units, grid.n_cells) == (280, 7, 40, 49)
+    assert [raster.block_units_for(s) for s in (128, 64, 40, 320)] == [32, 16, 8, 32]
+    assert [raster.block_units_for(64, c) for c in (2, 12, 64, 500)] == [8, 12, 64, 64]
+    assert raster.block_units_from(None, 2.5) is None and raster.block_units_from(100, 2.5) == 40
+    grid = raster.grid_for(256, 256, 1, 40)  # a 100 m block of 2.5 m pixels
+    assert (grid.side, grid.blocks_side, grid.block_units, grid.n_blocks) == (280, 7, 40, 49)
     grid = raster.grid_for(4480, 4480, 14)  # a 4480 px NAIP scene in 14 px units
-    assert (grid.side, grid.cells_side, grid.cell_units, grid.n_cells) == (320, 10, 32, 100)
+    assert (grid.side, grid.blocks_side, grid.block_units, grid.n_blocks) == (320, 10, 32, 100)
     assert grid.h_units == grid.w_units == 320 and grid.n_units == 102_400
     grid = raster.grid_for(300, 200, 4)
-    assert (grid.h_units, grid.w_units, grid.side, grid.cells_side) == (50, 75, 80, 5)
+    assert (grid.h_units, grid.w_units, grid.side, grid.blocks_side) == (50, 75, 80, 5)
     with pytest.raises(ValueError, match="lower unit_m"):
         raster.grid_for(40, 40, 4)
 
@@ -193,18 +193,18 @@ def test_inspect_reports_facts_and_a_suggestion(world, tmp_path):
     assert info["epsg"] == 32618 and not info["geographic"] and info["res_m"] == 2.5
     assert info["bands"] == ["r", "g", "b"] and info["nodata"] is None
     s = info["suggest"]  # one pixel per unit by default
-    assert (s["unit_m"], s["unit_px"], s["side"], s["n_cells"]) == (2.5, 1, 256, 64)
-    assert (s["cell_m"], s["cell_units"], s["cell_source"]) == (80.0, 32, "auto")
+    assert (s["unit_m"], s["unit_px"], s["side"], s["n_blocks"]) == (2.5, 1, 256, 64)
+    assert (s["block_m"], s["block_units"], s["block_source"]) == (80.0, 32, "auto")
     assert s["padded_share"] == 0 and s["labelers"] == 9 and s["max_iters"] == 5
     assert s["unit_source"] == "pixel"
     s = raster.inspect(world, 10.0)["suggest"]
-    assert (s["unit_m"], s["unit_px"], s["side"], s["n_cells"]) == (10.0, 4, 64, 16)
+    assert (s["unit_m"], s["unit_px"], s["side"], s["n_blocks"]) == (10.0, 4, 64, 16)
     assert s["unit_source"] == "given"
     s = raster.inspect(world, 10.0, 200.0)["suggest"]
-    assert (s["cell_m"], s["cell_units"], s["n_cells"]) == (200.0, 20, 16)
-    assert s["cell_source"] == "given" and s["side"] == 80  # padded to whole cells
-    ds = raster.RasterDataset(world, 10.0, cell_m=200.0, cache_dir=tmp_path)
-    assert ds.cell_units * ds.unit_m == 200.0 and ds.n_cells == 16 and ds.cell_units == 20
+    assert (s["block_m"], s["block_units"], s["n_blocks"]) == (200.0, 20, 16)
+    assert s["block_source"] == "given" and s["side"] == 80  # padded to whole blocks
+    ds = raster.RasterDataset(world, 10.0, block_m=200.0, cache_dir=tmp_path)
+    assert ds.block_units * ds.unit_m == 200.0 and ds.n_blocks == 16 and ds.block_units == 20
     geo = raster.inspect(rasters.geographic(tmp_path / "geo.tif"))
     assert geo["geographic"] and geo["needs_prepare"] and 2.0 < geo["res_m"] < 4.0
     assert raster.inspect(tmp_path / "missing.tif") == {

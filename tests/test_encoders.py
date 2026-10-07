@@ -19,7 +19,7 @@ from tests.fixtures import rasters
 def test_pixel_stats_match_brute_force(tmp_path):
     world = make_world(tmp_path / "demo.tif", size=128)
     ds = raster.RasterDataset(world, 10.0, stretch=(0, 255), cache_dir=tmp_path)
-    F = PixelStatsEncoder(ds, block_units=8).encode_all()
+    F = PixelStatsEncoder(ds, chunk_units=8).encode_all()
     assert F.shape == (ds.n_units, 9) and F.dtype == np.float32 and np.isfinite(F).all()
     with rasterio.open(world) as src:
         raw = src.read().astype(np.float32)
@@ -46,8 +46,8 @@ def test_pixel_stats_are_nan_off_the_imagery_and_cached(tmp_path):
 
 def test_pixel_stats_memmap_equals_in_memory_and_covers_a_stack(tmp_path):
     ds = raster.RasterDataset(rasters.stack(tmp_path / "st.tif"), cache_dir=tmp_path)
-    ram = PixelStatsEncoder(ds, block_units=32).encode_all()
-    disk = PixelStatsEncoder(ds, block_units=32, cache_dir=tmp_path / "cache").encode_all()
+    ram = PixelStatsEncoder(ds, chunk_units=32).encode_all()
+    disk = PixelStatsEncoder(ds, chunk_units=32, cache_dir=tmp_path / "cache").encode_all()
     assert isinstance(disk, np.memmap) and not isinstance(ram, np.memmap)
     assert ram.shape == disk.shape == (64 * 64, 3 * 12)  # every plane of the stack
     assert np.array_equal(ram, disk, equal_nan=True)

@@ -61,6 +61,36 @@ def test_tiled_features_match_dense(world, tiles, tmp_path, encoder):
     assert store[int(units[7])].shape == (F.shape[1],)
 
 
+def test_concurrent_cold_reads_of_a_tile_encode_it_once(world, tiles, tmp_path):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    class Slow(PixelStatsEncoder):
+        calls = 0
+
+        def encode_box(self, row0, col0, rows, cols):
+            Slow.calls += 1
+            time.sleep(0.2)  # the other reads arrive while this one encodes
+            return super().encode_box(row0, col0, rows, cols)
+
+    _, tiled = pair(world, tiles)
+    store = FeatureStore(tiled, Slow(tiled), tmp_path / "cache")
+    tile = tiled.tile_ids()[0]
+    start = threading.Barrier(3)
+
+    def read(_):
+        start.wait()
+        return store.tile(tile)
+
+    with ThreadPoolExecutor(3) as pool:
+        out = list(pool.map(read, range(3)))
+    assert Slow.calls == 1
+    for X in out[1:]:
+        np.testing.assert_array_equal(X, out[0])
+    assert not list((tmp_path / "cache").glob("*.part*"))
+
+
 def test_feature_cache_follows_tile_versions(world, tmp_path):
     tiles = cut_world(world, tmp_path / "tiles", n=3)
     tiled = TiledDataset(FolderTiles(tiles), 10.0)

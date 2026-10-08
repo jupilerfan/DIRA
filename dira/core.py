@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import InitVar, dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -130,8 +131,8 @@ def write_atomic(path: Path, text: str) -> None:
 
 def part_path(path: Path) -> Path:
     """A temp name beside `path` for a large file written then `os.replace`d into place; the
-    process id keeps concurrent writers apart."""
-    return path.with_name(f"{path.stem}.{os.getpid()}.part{path.suffix}")
+    process and thread ids keep concurrent writers apart."""
+    return path.with_name(f"{path.stem}.{os.getpid()}-{threading.get_ident()}.part{path.suffix}")
 
 
 def evict_oldest(files, budget: float) -> int:

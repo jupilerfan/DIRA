@@ -781,6 +781,7 @@ class FeatureStore:
         self.max_bytes = max_bytes
         self._bytes: int | None = None  # the folder's size, counted at a capped store's first write
         self._trimming = threading.Lock()
+        self._encoding: dict[Path, threading.Lock] = {}
 
     def path(self, tile: str) -> Path:
         key = (tile, self.ds.epoch)
@@ -805,22 +806,35 @@ class FeatureStore:
                 with suppress(OSError):
                     os.utime(path)  # read now: the trim drops the tiles read longest ago
         except FileNotFoundError:  # never encoded, or trimmed
-            r0, c0, r1, c1 = self.ds.tile_box(tile)
-            with ENCODING:
-                X = np.asarray(self.encoder.encode_box(r0, c0, r1 - r0, c1 - c0), np.float32)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = part_path(path)
-                np.save(tmp, X)
-                os.replace(tmp, path)
-            if self.max_bytes:
-                self._wrote(path.stat().st_size)
-            with suppress(FileNotFoundError):  # else trimmed already: it stays in memory
-                X = np.load(path, mmap_mode="r")
+            X = self._encode(tile, path)
         with self._lock:
             self._open[str(path)] = X
             while len(self._open) > self._cache:
                 self._open.popitem(last=False)
         return X
+
+    def _encode(self, tile: str, path: Path) -> np.ndarray:
+        with self._lock:
+            lock = self._encoding.setdefault(path, threading.Lock())
+        try:
+            with lock:  # concurrent cold reads of one tile wait for one encode
+                with suppress(FileNotFoundError):
+                    return np.load(path, mmap_mode="r")
+                r0, c0, r1, c1 = self.ds.tile_box(tile)
+                with ENCODING:
+                    X = np.asarray(self.encoder.encode_box(r0, c0, r1 - r0, c1 - c0), np.float32)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = part_path(path)
+                    np.save(tmp, X)
+                    os.replace(tmp, path)
+                if self.max_bytes:
+                    self._wrote(path.stat().st_size)
+                with suppress(FileNotFoundError):  # else trimmed already: it stays in memory
+                    X = np.load(path, mmap_mode="r")
+                return X
+        finally:  # later reads find the file
+            with self._lock:
+                self._encoding.pop(path, None)
 
     def _wrote(self, size: int) -> None:
         with self._lock:

@@ -74,6 +74,7 @@ def events(rec: Record, side: int, runs: dict) -> list[dict]:
         job = f"judge{it - (1 if kind in TASK_KINDS else 0)}" if judged else by
         ev = {"n": e["n"], "t": e["t"], "op": e["op"], "id": rec.id, "it": it, "by": by}
         ev |= {"job": job if job in runs else None, "kind": kind}
+        ev["stage"] = runs[job][1] if job in runs else None  # "label" or "judge"
         ev |= {k: e[k] for k in ("reason", "decision", "next", "similar") if e.get(k)}
         if e["op"] == "done" and e.get("text"):
             ev["text"] = e["text"]
@@ -202,21 +203,30 @@ def _chip(b64: str) -> str | None:
     return data_url(img)
 
 
+def images(run_dir: Path) -> list[tuple[str, str]]:
+    """Every image the job's tools returned, as the agent saw it: (mime type, base64), in the
+    order of the `n` its steps' shrunk `imgs` carry."""
+    runner = read_json(run_dir / "result.json", {}).get("runner")
+    return [i["raw"] for s in steps(run_dir, [], runner, full=True) for i in s.get("imgs", [])]
+
+
 def _tool(name: str, args) -> dict:
     return {"k": "tool", "name": name, "args": args or {}, "ok": None, "ms": None, "t": None}
 
 
 def _result(step: dict, content, images: list | None = None) -> None:
-    """Fill a tool step from an MCP result: text, and the images as data URLs."""
+    """Fill a tool step from an MCP result: text, and the images as returned (steps() shrinks
+    them)."""
     step["text"] = _texts(content)[:TEXT_MAX]
     cap = step["text"].split("\n")[0][:160]
     imgs = []
     for c in content if isinstance(content, list) else images or []:
         if c.get("type") != "image":
             continue
-        data = c.get("data") or (c.get("source") or {}).get("data")
-        if data and (url := _chip(data)):
-            imgs.append({"src": url, "cap": cap})
+        src = c.get("source") or {}
+        if data := c.get("data") or src.get("data"):
+            mime = c.get("mimeType") or src.get("media_type") or "image/png"
+            imgs.append({"raw": (mime, data), "cap": cap})
     if imgs:
         step["imgs"] = imgs
 
@@ -361,14 +371,19 @@ def _codex(evs: list[dict], steps: list[dict], prefix: str) -> None:
 
 
 def steps(
-    run_dir: Path, calls: list[dict], runner: str | None, events: list[dict] | None = None
+    run_dir: Path,
+    calls: list[dict],
+    runner: str | None,
+    events: list[dict] | None = None,
+    full: bool = False,
 ) -> list[dict]:
     """The job's steps in order: reasoning, messages and tool calls from cc.jsonl in the
     runner's dialect, then the unit server's log (tools.jsonl) paired to the calls by order
     within each tool name, so every call carries the server's clock and duration. A run dir
     without a stream, or from an unknown runner, still lists the logged calls. The last message
     is the answer, shown without the JSON the runner already parsed into result.json. `events`
-    is cc.jsonl already read, when the caller has it."""
+    is cc.jsonl already read, when the caller has it. Each image is numbered `n` in the job
+    and shrunk to a data URL; `full` keeps it as the agent saw it, in `raw`."""
     out: list[dict] = []
     if runner in PARSERS:
         prefix = runners.get(runner).namespaced("")
@@ -385,6 +400,18 @@ def steps(
         s = _tool(str(c.get("tool")), None)
         _apply_row(s, c)
         _before_says(out, s)
+    for n, i in enumerate(i for s in out for i in s.get("imgs", [])):
+        i["n"] = n
+    for s in [] if full else out:
+        if "imgs" in s:  # a corrupt image keeps its number, so `n` still finds the rest
+            imgs = [
+                {"src": u, "cap": i["cap"], "n": i["n"]}
+                for i in s["imgs"]
+                if (u := _chip(i["raw"][1]))
+            ]
+            s.pop("imgs")
+            if imgs:
+                s["imgs"] = imgs
     tail = [s for s in out if s["k"] != "think"]
     if tail and tail[-1]["k"] == "say":  # a message after the last call is the answer
         last = tail[-1]

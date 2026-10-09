@@ -115,6 +115,9 @@ def test_copilot_stream(tmp_path):
     assert [s["t"] for s in tools(steps)] == [100.0, 101.0, 102.0]
     assert steps[1]["imgs"][0]["src"].startswith("data:image/jpeg;base64,")
     assert steps[3]["text"] == "green means forest" and steps[4]["text"] == ""
+    (tmp_path / "result.json").write_text(json.dumps({"runner": "copilot"}))
+    assert steps[1]["imgs"][0]["n"] == 0
+    assert diagnostics.images(tmp_path) == [("image/png", PNG)]  # as the agent saw it
 
 
 def test_claude_stream_skips_rejected_calls_when_pairing(tmp_path):

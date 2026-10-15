@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""A dataset cut into tiles, for areas too large for one GeoTIFF: a `TileSource` lists the tiles
+"""An example tiled Dataset, for areas too large for one GeoTIFF: a `TileSource` lists the tiles
 (planned and arrived) and fetches one to a local file; `TiledDataset` lays one global unit grid
 over them, pinned to their shared pixel lattice, and reads any box from the tiles under it.
 
@@ -17,15 +17,12 @@ of every tile."""
 from __future__ import annotations
 
 import glob
-import hashlib
 import json
 import math
-import os
 import threading
 from collections import OrderedDict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -35,9 +32,9 @@ import rasterio
 from rasterio.transform import Affine
 from rasterio.windows import Window
 
-from dira.core import evict_oldest, part_path
 from dira.domain import ByUnit
-from dira.raster import (
+from dira.tilestore import groups_of
+from dira_examples.raster import (
     MIN_SIDE,
     VALID_SHARE,
     Grid,
@@ -45,7 +42,6 @@ from dira.raster import (
     dated,
     slugs,
     unit_px_for,
-    user_tags,
 )
 
 VIEW_UNITS = 512  # the widest view (units a side) a region read serves on a tiled grid
@@ -53,7 +49,6 @@ HANDLES = 32  # open tile files per dataset
 LIST_TTL_S = 30.0  # how long a tile listing is trusted before `refresh` lists again
 FETCHERS = 8
 VALID_CACHE = 256  # tiles whose valid units a dataset keeps
-ENCODING = threading.BoundedSemaphore(4)  # tiles encoding at once: each holds its features
 
 
 @dataclass(frozen=True)
@@ -291,13 +286,6 @@ class BoxIndex:
 def _within(n: np.ndarray) -> np.ndarray:
     """0..n[i]-1 for each i, concatenated."""
     return np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
-
-
-def groups_of(keys: np.ndarray):
-    """(key, positions) for each distinct value of `keys`, from one sort."""
-    order = np.argsort(keys, kind="stable")
-    uk, start = np.unique(keys[order], return_index=True)
-    return zip(uk.tolist(), np.split(order, start[1:]))
 
 
 def bin_mean(arr: np.ndarray, out_px: int) -> np.ndarray:
@@ -739,208 +727,3 @@ class TiledDataset(RasterDataset):
                 h[0].close()
             self._handles.clear()
         super().close()
-
-
-_POOL: list[ThreadPoolExecutor] = []
-
-
-def pool() -> ThreadPoolExecutor:
-    """One thread per core this process may use, shared by every feature store."""
-    if not _POOL:
-        n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-        _POOL.append(ThreadPoolExecutor(n or 1, thread_name_prefix="dira-tiles"))
-    return _POOL[0]
-
-
-def as_tiled(ds) -> TiledDataset:
-    """`ds` as the tiled dataset it must be."""
-    if not getattr(ds, "tiled", False):
-        raise TypeError(f"{type(ds).__name__} is not a tiled dataset")
-    return ds
-
-
-class FeatureStore:
-    """A tiled dataset's features, indexed like the dense (n_units, d) array: `F[units]`. Each
-    arrived tile's box is encoded once (`encoder.encode_box`) into `root/<tile>-<key>.npy`, the
-    key hashing what the box read, so a new or replaced tile re-encodes only itself and the
-    neighbours it overlaps. A unit on two tiles' edges reads from the first. With `max_bytes`,
-    the tile files read longest ago go once the folder outgrows it (to 90%)."""
-
-    def __init__(self, ds, encoder, root: Path, cache: int = 64, max_bytes: int = 0):
-        ds = as_tiled(ds)
-        if not hasattr(encoder, "encode_box"):
-            raise TypeError(
-                f"{type(encoder).__name__} has no encode_box: a tiled dataset needs an encoder "
-                "that encodes a box of units (dira.PixelStatsEncoder, dira.StackEncoder)"
-            )
-        self.ds, self.encoder, self.root = ds, encoder, Path(root)
-        self._open: OrderedDict[str, np.ndarray] = OrderedDict()
-        self._keys: dict[tuple[str, int], str] = {}
-        self._cache = cache
-        self._lock = threading.Lock()
-        self.max_bytes = max_bytes
-        self._bytes: int | None = None  # the folder's size, counted at a capped store's first write
-        self._trimming = threading.Lock()
-        self._encoding: dict[Path, threading.Lock] = {}
-
-    def path(self, tile: str) -> Path:
-        key = (tile, self.ds.epoch)
-        name = self._keys.get(key)
-        if name is None:
-            r0, c0, r1, c1 = self.ds.tile_box(tile)
-            v = self.encoder.version(r0, c0, r1 - r0, c1 - c0)
-            h = hashlib.sha1(v.encode(), usedforsecurity=False).hexdigest()[:16]
-            name = self._keys[key] = f"{tile}-{h}.npy"
-        return self.root / name
-
-    def tile(self, tile: str) -> np.ndarray:
-        path = self.path(tile)
-        with self._lock:
-            hit = self._open.get(str(path))
-            if hit is not None:
-                self._open.move_to_end(str(path))
-                return hit
-        try:
-            X = np.load(path, mmap_mode="r")  # a read pages in only the rows it takes
-            if self.max_bytes:
-                with suppress(OSError):
-                    os.utime(path)  # read now: the trim drops the tiles read longest ago
-        except FileNotFoundError:  # never encoded, or trimmed
-            X = self._encode(tile, path)
-        with self._lock:
-            self._open[str(path)] = X
-            while len(self._open) > self._cache:
-                self._open.popitem(last=False)
-        return X
-
-    def _encode(self, tile: str, path: Path) -> np.ndarray:
-        with self._lock:
-            lock = self._encoding.setdefault(path, threading.Lock())
-        try:
-            with lock:  # concurrent cold reads of one tile wait for one encode
-                with suppress(FileNotFoundError):
-                    return np.load(path, mmap_mode="r")
-                r0, c0, r1, c1 = self.ds.tile_box(tile)
-                with ENCODING:
-                    X = np.asarray(self.encoder.encode_box(r0, c0, r1 - r0, c1 - c0), np.float32)
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = part_path(path)
-                    np.save(tmp, X)
-                    os.replace(tmp, path)
-                if self.max_bytes:
-                    self._wrote(path.stat().st_size)
-                with suppress(FileNotFoundError):  # else trimmed already: it stays in memory
-                    X = np.load(path, mmap_mode="r")
-                return X
-        finally:  # later reads find the file
-            with self._lock:
-                self._encoding.pop(path, None)
-
-    def _wrote(self, size: int) -> None:
-        with self._lock:
-            if self._bytes is not None:
-                self._bytes += size
-            due = self._bytes is None or self._bytes > self.max_bytes
-        if due and self._trimming.acquire(blocking=False):  # one trim at a time
-            try:
-                first = self._bytes is None
-                self._bytes = self.trim(self.max_bytes if first else int(self.max_bytes * 0.9))
-            finally:
-                self._trimming.release()
-
-    def trim(self, max_bytes: int) -> int:
-        """Delete the tile files read longest ago until the folder holds at most `max_bytes`;
-        returns the bytes left. A deleted tile encodes again the next time it is read."""
-        files = []
-        try:
-            with os.scandir(self.root) as it:
-                for e in it:
-                    if e.name.endswith(".npy") and e.is_file():
-                        st = e.stat()
-                        files.append((st.st_mtime, st.st_size, e.path))
-        except FileNotFoundError:
-            return 0
-        return evict_oldest(files, max_bytes)
-
-    def ensure(self, tiles) -> None:
-        """Fetch what the tiles not yet encoded read, side by side; they encode when read."""
-        missing = [t for t in tiles if not self.path(t).exists()]
-        if missing:
-            self.ds.prefetch(missing)
-
-    def __getitem__(self, units):
-        u = np.asarray(units, dtype=np.int64)
-        flat = u.ravel()
-        at_tile = self.ds.tile_index(flat)
-        if (at_tile < 0).any():
-            bad = flat[at_tile < 0][:5].tolist()
-            raise ValueError(f"units outside the arrived tiles: {bad}")
-        ids, boxes = self.ds.tile_boxes()
-        groups = list(groups_of(at_tile))
-        if len(groups) > 1 and getattr(self.encoder, "concurrent", False):
-            for j, _ in groups:  # keys first, here: they read the tile listing
-                self.path(ids[j])
-            loaded = pool().map(self.tile, [ids[j] for j, _ in groups])  # side by side, in order
-        else:
-            loaded = (self.tile(ids[j]) for j, _ in groups)
-        rows, cols = np.divmod(flat, int(self.ds.side))
-        out = None
-        for (j, at), X in zip(groups, loaded):
-            if out is None:
-                out = np.empty((len(flat), X.shape[1]), dtype=np.float32)
-            r0, c0, _, c1 = boxes[j]
-            out[at] = X[(rows[at] - r0) * (c1 - c0) + cols[at] - c0]
-        if out is None:
-            return np.zeros((0, 0), dtype=np.float32)
-        return out[0] if u.ndim == 0 else out.reshape(u.shape + (out.shape[1],))
-
-
-def inspect(root: Path | str, unit_m: float | None = None) -> dict:
-    """What `raster.inspect` says of one GeoTIFF, for a folder of tiles."""
-    source = FolderTiles(root)
-    tiles = source.tiles()
-    arrived = [t for t in tiles if t.version is not None]
-    out: dict = {"path": str(root), "exists": bool(arrived), "tiled": True}
-    if not arrived:
-        return out
-    ds = TiledDataset(source, unit_m)
-    tags = {k: v[:200] for k, v in user_tags(ds.src).items()}
-    stack = (
-        {"times": ds.times, "bands": list(ds.bands), "n_times": len(ds.times)} if ds.times else None
-    )
-    from rasterio.warp import transform_bounds
-
-    left, bottom = ds.origin[0], ds.origin[1] - ds.side * ds.unit_m
-    right, top = ds.origin[0] + ds.side * ds.unit_m, ds.origin[1]
-    out |= {
-        "n_tiles": len(tiles),
-        "n_arrived": len(arrived),
-        "crs": ds.crs.to_string(),
-        "res_m": ds.res,
-        "bands": list(ds.bands),
-        "tags": tags,
-        "stack": stack,
-        "bounds_wgs84": [
-            round(v, 5) for v in transform_bounds(ds.crs, "EPSG:4326", left, bottom, right, top)
-        ],
-        "suggest": {
-            "tiled": True,
-            "unit_m": ds.unit_m,
-            "unit_px": ds.unit_px,
-            "unit_source": "pixel" if unit_m is None else "given",
-            "side": int(ds.side),
-            "n_units": int(ds.side) ** 2,
-            "grid": ds.grid_spec(),
-        },
-    }
-    ds.close()
-    return out
-
-
-def sources_of(encoder) -> list:
-    """The datasets an encoder reads, a stack's in order."""
-    parts = getattr(encoder, "encoders", None)
-    if parts is not None:
-        return [d for e in parts for d in sources_of(e)]
-    ds = getattr(encoder, "ds", None)
-    return [] if ds is None else [ds]

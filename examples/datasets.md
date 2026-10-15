@@ -1,6 +1,6 @@
-# Datasets
+# Example datasets
 
-DIRA reads one GeoTIFF: a static multiband image, or a time-major stack of period composites
+`dira_examples/raster.py` reads one GeoTIFF: a static multiband image, or a time-major stack of period composites
 (T dates x B bands, plane `t * B + b + 1`) whose band descriptions read `"{time}_{band}"`
 or whose JSON tags `times` and `bands` list the axes. Each time is an ISO date
 (`"2024-06-15"`) or an ISO interval of dates (`"2024-06-01/2024-06-30"`); sow's window keys
@@ -9,12 +9,11 @@ numbers. A JSON tag `qc` of the form
 `{"2024-06-01/2024-06-30": {"valid_frac": 0.97, "n_scenes": 4}, ...}`, keyed by the file's own
 time labels, ranks the dates and adds a `scenes` column to the labelers' table.
 
-## Use a built-in source
+## Source classes
 
-`inspect` reads the band descriptions and returns `suggest.dataset` when they match a source.
-Pass it to `setup(dataset=...)`, or `dira setup --dataset sentinel2`, and `dira/pipeline.py`
-builds that class instead of the plain `RasterDataset`. The agent then sees canonical band
-names, physical units, the right true color and a fixed stretch, with no code.
+`dira_examples/datasets/` declares what some sensors' bands mean. Build one of these classes in
+`dira/pipeline.py` instead of the plain `RasterDataset`, and the agents see canonical band
+names, physical units, the right true color and a fixed stretch.
 
 | `dataset` | Class | Bands | Units | True color | Stretch |
 |---|---|---|---|---|---|
@@ -41,7 +40,7 @@ class S2Offset(Sentinel2):
 A source class declares what the bands mean and inherits everything else from `RasterDataset`:
 
 ```python
-from dira import RasterDataset
+from dira_examples.raster import RasterDataset
 
 
 class PlanetScope(RasterDataset):
@@ -60,7 +59,7 @@ encoding, such as a Sentinel-2 stack quantized to uint8 (reflectance `(q - 1) / 
 data):
 
 ```python
-class S2Stack(dira.Sentinel2):
+class S2Stack(Sentinel2):  # from dira_examples.datasets.sentinel
     def planes(self, arr):
         out = (arr.astype(np.float32) - 1.0) / 254
         out[arr == 0] = np.nan

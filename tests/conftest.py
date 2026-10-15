@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Shared fixtures: the demo world as the test pipeline, a project on it, and PATH guards so no test
-can reach a real coding CLI."""
+"""Shared fixtures: the synthetic world with the toy pipeline of tests/fixtures/parts.py, a project
+on it, and PATH guards so no test can reach a real coding CLI."""
 
 import os
 import tempfile
@@ -89,16 +89,16 @@ def no_real_cli(tmp_path_factory, monkeypatch):
 @pytest.fixture(scope="session")
 def world(tmp_path_factory) -> Path:
     """A 256 px hue-coded GeoTIFF: 64 x 64 units of 4 px at 10 m, 16 tiles."""
-    from dira.demo import make_world
+    from tests.fixtures.parts import make_world
 
     return make_world(tmp_path_factory.mktemp("world") / "demo.tif", size=256)
 
 
 def make_project_dir(project_dir: Path, world: Path, **project):
     from dira import config
-    from dira.demo import write_project
+    from tests.fixtures.parts import write_project
 
-    cfg = write_project(project_dir, world, labelers=LABELERS, max_iters=3, test=True)
+    cfg = write_project(project_dir, world, labelers=LABELERS, max_iters=3)
     config.save(project_dir, project={"budget_usd": 5.0} | project, advanced=ADVANCED)
     return config.load(cfg.project_dir)
 

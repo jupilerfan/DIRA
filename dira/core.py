@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from dataclasses import InitVar, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -18,7 +18,7 @@ import numpy as np
 
 from dira.config import renamed
 from dira.dataset import Dataset
-from dira.samplers import Sampler, default_samplers
+from dira.samplers import Sampler
 
 
 class Encoder(Protocol):
@@ -60,18 +60,12 @@ class Pipeline:
     datasets: list[Dataset]  # what `read` serves; the first is the pipeline's own imagery
     encoder: Encoder
     trainer: Trainer
+    samplers: list[Sampler]  # asked in order after each training step; their picks fill the batch
     colors: list[str] = field(default_factory=list)
-    # asked in order after each training step; their picks fill the batch
-    samplers: list[Sampler] = field(default_factory=default_samplers)
-    sampler: InitVar[Sampler | None] = None  # the fill alone: replaces the last default sampler
     # answers a labeler may give instead of a class, stored as that class: {"other": ["water"]}
     subclasses: dict[str, list[str]] = field(default_factory=dict)
     # places of another period with known classes, for the `practice` tool; None: no practice
     practice: Practice | None = None
-
-    def __post_init__(self, sampler: Sampler | None) -> None:
-        if sampler is not None:
-            self.samplers[-1] = sampler
 
     def codes(self) -> dict[str, int]:
         """Lower-cased class and subclass names to the class code an answer is stored as."""

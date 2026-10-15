@@ -32,8 +32,9 @@ def test_layers_merge_and_round_trip(tmp_path, monkeypatch):
         "judge_model": "opus",
         "effort": "high",
     }
-    assert cfg.project["unit_m"] == 14 and cfg.project["encoder"] == "pixels"
-    assert cfg.image == (tmp_path / "a.tif").resolve() and cfg.name == "a"
+    assert cfg.project["unit_m"] == 14 and "encoder" not in cfg.project
+    assert cfg.image == (tmp_path / "a.tif").resolve() and cfg.name == "a"  # the old key reads
+    assert cfg.imagery == [cfg.image]
     assert cfg.run_root == home / "runs" / "a" and cfg.out_dir == home / "out" / "a"
     assert config.missing(cfg) == ["brief"] and "brief" not in cfg.project
     text = (home / "config.toml").read_text()
@@ -93,10 +94,10 @@ def test_dumps_formats_every_value_type():
 def test_name_is_a_plain_folder(tmp_path):
     for bad in ("../x", "a/b", "..", "a\\b"):
         with pytest.raises(ValueError, match="plain folder name"):
-            config.Config(tmp_path, {"project": {"image": "x.tif", "name": bad}}).name
-    assert config.Config(tmp_path, {"project": {"image": "x.tif", "name": ""}}).name == "x"
+            config.Config(tmp_path, {"project": {"imagery": ["x.tif"], "name": bad}}).name
+    assert config.Config(tmp_path, {"project": {"imagery": ["x.tif"], "name": ""}}).name == "x"
     with pytest.raises(ValueError, match="plain folder name"):
-        config.Config(tmp_path, {"project": {"image": "...tif"}}).run_root
+        config.Config(tmp_path, {"project": {"imagery": ["...tif"]}}).run_root
 
 
 @pytest.mark.parametrize("old", ["cell", "block"])
@@ -111,3 +112,20 @@ def test_old_cell_and_block_keys_load_and_save_as_tiles(tmp_path, monkeypatch, o
     assert cfg.project["tile_m"] == 640 and cfg["ablation"]["holdout_tiles"] == [3]
     config.save(home, project={"labelers": 4})
     assert old not in (home / "config.toml").read_text()
+
+
+def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "USER_PATH", tmp_path / "none.toml")
+    home = tmp_path / "dira"
+    project = {"imagery": ["a.tif", "tiles/*.tif"], "classes": ["x", "y"], "max_iters": 6}
+    config.save(home, project=project, advanced={"early_stop": False, "timeuot_s": 9})
+    cfg = config.load(home)
+    assert cfg.imagery == [(tmp_path / "a.tif").resolve(), (tmp_path / "tiles/*.tif").resolve()]
+    with pytest.raises(ValueError, match="unknown \\[advanced\\] keys: timeuot_s"):
+        config.constants_for(cfg)
+    trial = config.trial(cfg, labelers=3, effort="low")
+    assert (trial.name, trial.project["max_iters"], trial.project["labelers"]) == ("a-trial", 2, 3)
+    assert trial.project["iters_per_epoch"] == 1 and trial["runner"]["effort"] == "low"
+    assert cfg.project["max_iters"] == 6  # the big run's settings stay
+    with pytest.raises(ValueError, match="2 iterations or more"):
+        config.trial(cfg, iters=1)

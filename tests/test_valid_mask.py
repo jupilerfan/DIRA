@@ -40,7 +40,7 @@ def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     assert len(picks) and valid[picks].all()
 
 
-def test_student_maps_nothing_off_imagery_and_export_masks_it(synthetic_project):
+def test_the_model_maps_nothing_off_imagery_and_export_masks_it(synthetic_project):
     p = synthetic_project
     pipeline = p.pipeline
     valid = _mask(pipeline, lambda r, c: (r >= 16) | (c >= 16))  # the top-left tile has no imagery

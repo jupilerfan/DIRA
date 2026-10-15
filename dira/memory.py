@@ -327,7 +327,7 @@ class Memory:
         return self.of_kind("note", st)
 
     def brief(self, st: dict[str, Record] | None = None) -> Record | None:
-        """The latest brief: `set_brief` replaces it mid-run for the next wave's prompts."""
+        """The latest brief: `set_brief` replaces it mid-run for the next iteration's prompts."""
         recs = self.of_kind("brief", st)
         return recs[-1] if recs else None
 

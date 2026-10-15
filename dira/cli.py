@@ -40,51 +40,62 @@ def serve() -> None:
 
 
 @main.command()
-@click.argument("image", type=click.Path(exists=True, dir_okay=False))
-@click.option("--unit-m", type=float, default=None, help="Unit width in meters; default one pixel.")
-@click.option("--tile-m", type=float, default=None, help="Tile width in meters; default automatic.")
-def inspect(image: str, unit_m: float | None, tile_m: float | None) -> None:
-    """Show image details and suggest a mapping grid."""
-    from dira import raster
+@click.argument("paths", nargs=-1, required=True)
+def inspect(paths: tuple[str, ...]) -> None:
+    """Show facts about imagery files, folders or patterns."""
+    from dira import facts
 
-    _echo(raster.inspect(Path(image), unit_m, tile_m))
+    _echo(facts.inspect([Path(p).expanduser().resolve() for p in paths]))
 
 
 @main.command()
-@click.option("--image", required=True)
-@click.option("--classes", required=True, help="Class names, separated by commas.")
-@click.option("--description")
+@click.option("--imagery", "--image", multiple=True, help="A file, folder or pattern; repeatable.")
+@click.option("--classes", help="Class names, separated by commas.")
+@click.option("--description", help="Saved as [project] description.")
 @click.option("--unit-m", type=float)
-@click.option("--tile-m", type=float, help="Tile width in meters; default automatic.")
-@click.option("--dataset", help="Built-in source: sentinel2, sentinel1, landsat8, landsat9, ...")
+@click.option("--tile-m", type=float, help="Tile width in meters.")
 @click.option("--labelers", type=int)
 @click.option("--max-iters", type=int)
 @click.option("--iters-per-epoch", type=int, help="Judge every N iterations; 0 never.")
 @click.option("--colors", help="Hex colors, separated by commas.")
 @click.option("--name")
-@click.option("--encoder", type=click.Choice(["pixels"]))
-@click.option("--trainer", type=click.Choice(["rf"]))
 @click.option("--runner", type=click.Choice(["copilot", "claude", "codex"]))
 @click.option("--labeler-model")
 @click.option("--judge-model")
+@click.option("--effort")
 @click.option("--budget-usd", type=float)
 @click.option("--brief", type=click.Choice(config.BRIEFS))
 @click.option("--brief-text", help="Brief text to save in dira/BRIEF.md.")
-@click.option("--remember", is_flag=True, help="Save the runner and models as machine defaults.")
-@click.option("--force-pipeline", is_flag=True, help="Overwrite an existing dira/pipeline.py.")
 @click.option("--home")
-def setup(home: str | None, force_pipeline: bool, classes: str, colors: str | None, **kw) -> None:
-    """Save settings, create dira/pipeline.py if needed, and prepare the image."""
-    from dira import mcp_server, pipelinefile
+def setup(
+    home: str | None,
+    imagery: tuple[str, ...],
+    classes: str | None,
+    description: str | None,
+    iters_per_epoch: int | None,
+    colors: str | None,
+    brief: str | None,
+    **kw,
+) -> None:
+    """Save the run settings. dira/pipeline.py is yours to write."""
+    from dira import mcp_server
 
-    os.environ["DIRA_HOME"] = str(_home(home))  # what `home()` reads
+    h = _home(home)
+    os.environ["DIRA_HOME"] = str(h)  # what `home()` reads
+    extra = {
+        "description": description.strip() if description else None,
+        "iters_per_epoch": iters_per_epoch,
+        "colors": [c.strip() for c in colors.split(",")] if colors else None,
+        "brief": "provided" if brief == "provided" else None,  # dira/BRIEF.md is written
+    }
+    if any(v is not None for v in extra.values()):
+        config.save(h, project=extra)
     out = mcp_server.setup(
-        classes=[c.strip() for c in classes.split(",") if c.strip()],
-        colors=[c.strip() for c in colors.split(",")] if colors else None,
+        imagery=list(imagery) or None,
+        classes=[c.strip() for c in classes.split(",") if c.strip()] if classes else None,
+        brief="research" if brief == "research" else "infer" if brief == "infer" else None,
         **kw,
     )
-    if force_pipeline:
-        out["pipeline_written"] = pipelinefile.write_template(config.load(_home(home)), force=True)
     _echo(out)
 
 
@@ -147,7 +158,7 @@ def run(
 @click.option("--wait", is_flag=True)
 @click.option("--timeout-s", type=float, default=110.0)
 def status(home: str | None, wait: bool, timeout_s: float) -> None:
-    """Show progress and history for the configured run."""
+    """Show the state and latest iteration of the run started last."""
     from dira import runctl
 
     _echo(runctl.status(config.load(_home(home)), wait=wait, timeout_s=timeout_s))
@@ -173,21 +184,6 @@ def export(root: str, t: int | None, out: str | None) -> None:
     from dira.project import Project
 
     _echo(_export.export(Project(Path(root)), t, Path(out) if out else None))
-
-
-@main.command()
-@click.option("--out", type=click.Path(file_okay=False), default="dira-demo")
-@click.option("--size", type=int, default=512)
-def demo(out: str, size: int) -> None:
-    """Create a small synthetic GeoTIFF and a ready-to-use dira/ folder."""
-    from dira import demo as _demo
-
-    root = Path(out)
-    root.mkdir(parents=True, exist_ok=True)
-    image = _demo.make_world(root / "demo.tif", size=size)
-    cfg = _demo.write_project(root / "dira", image)
-    click.echo(f"wrote {image} and {cfg.project_dir}/{{config.toml, pipeline.py}}")
-    click.echo(f"next: cd {root} && dira check && dira run --detach && dira status --wait")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The head-agent server: inspect, setup, check, run, status, stop over stdio, end to end on the
-demo world with the fake CLI."""
+"""The server end to end over stdio with the fake CLI: inspect the files, save the settings,
+write pipeline.py, check it, prove the loop on a trial run, then start and stop the big run."""
 
 import asyncio
 import json
@@ -16,6 +16,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from dira import export
 from tests.conftest import ADVANCED
 from tests.fixtures.fake_cli import install
+from tests.fixtures.parts import PIPELINE
 
 TOOLS = ["check", "inspect", "run", "setup", "status", "stop"]
 
@@ -25,7 +26,7 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     from dira import config
 
     home = tmp_path / "proj" / "dira"
-    config.save(home, advanced=ADVANCED, runner={"name": "copilot"})
+    config.save(home, advanced={"timeout_s": ADVANCED["timeout_s"]}, runner={"name": "copilot"})
     env = {**os.environ, "DIRA_HOME": str(home)}
     params = StdioServerParameters(command=sys.executable, args=["-m", "dira.mcp_server"], env=env)
 
@@ -46,60 +47,57 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
                     text = getattr(res.content[0], "text", "{}")
                     return res.structured_content or json.loads(text)
 
-                out["inspect"] = await call("inspect", image=str(world))
-                out["setup_1px"] = await call(
-                    "setup", image=str(world), classes=["water", "land"], name="fine"
-                )
+                async def follow():
+                    st = await call("status", wait=True, timeout_s=90)
+                    for _ in range(20):
+                        if st["state"] != "running":
+                            break
+                        st = await call("status", wait=True, timeout_s=90)
+                    return st
+
+                out["inspect"] = await call("inspect", paths=[str(world.parent)])
                 out["setup"] = await call(
                     "setup",
-                    image=str(world),
+                    imagery=[str(world)],
                     classes=["water", "forest", "field", "built"],
-                    description="a synthetic hue-coded world",
                     unit_m=10.0,
                     tile_m=160.0,
                     brief_text="# Area brief\nA synthetic world.\n# Labeling heuristics\nHue.",
                     labelers=4,
                     max_iters=1,
-                    iters_per_epoch=1,
                     name="demo",
                 )
-                (home / "pipeline.py").write_text(
-                    (home / "pipeline.py")
-                    .read_text()
-                    .replace("RandomForestTrainer()", "RandomForestTrainer(n_estimators=50)")
-                )
+                (home / "pipeline.py").write_text(PIPELINE)
                 out["check"] = await call("check")
-                out["run"] = await call("run")
-                st = await call("status", wait=True, timeout_s=90)
-                for _ in range(20):
-                    if st["finished"] or st["error"] or not st["running"]:
-                        break
-                    st = await call("status", wait=True, timeout_s=90)
-                out["status"] = st
+                out["trial"] = await call("run", trial=True, labelers=2)
+                out["trial_status"] = await follow()
+                out["big"] = await call("run")
+                out["big_status"] = await call("status")
                 out["stop"] = await call("stop")
         return out
 
     out = asyncio.run(go())
     assert out["tools"] == TOOLS and out["prompts"] == ["map"]
     assert out["resources"] == ["dira://contracts"] and "## Sampler" in out["contracts"]
-    assert out["inspect"]["width"] == 256 and out["inspect"]["suggest"]["unit_px"] == 1
-    assert out["inspect"]["missing"] == ["image", "classes", "brief"]
-    assert out["setup_1px"]["grid"]["unit_m"] == 2.5  # one pixel per unit, saved to config
-    assert out["setup"]["grid"]["unit_m"] == 10.0
-    assert out["inspect"]["suggest"]["tile_units"] == 32  # 8 tiles across the 256 px world
-    assert (out["setup"]["grid"]["tile_m"], out["setup"]["grid"]["n_tiles"]) == (160.0, 16)
-    assert out["inspect"]["effective"]["runner"]["name"] == "copilot"
-    assert out["setup_1px"]["pipeline_written"] and out["setup"]["grid"]["side"] == 64
-    assert out["setup"]["brief"] == "provided"
+    files = out["inspect"]["files"]
+    assert out["inspect"]["n_files"] == 1 and files[0]["width"] == 256
+    assert out["inspect"]["missing"] == ["imagery", "classes", "brief"]
+    assert out["inspect"]["saved"]["runner"]["name"] == "copilot"
+    assert out["setup"]["next"].startswith("write dira/pipeline.py")
+    assert (
+        out["setup"]["estimate_usd"] == round(4 * 0.17 + 0.40, 2) and not out["setup"]["warnings"]
+    )
     assert (home / "BRIEF.md").read_text().startswith("# Area")
-    assert out["setup"]["constants"]["batch_size"] == 4 and out["setup"]["next"] == "check"
-    assert out["setup"]["constants"]["iters_per_epoch"] == 1  # one judge for the one iteration
-    assert out["setup"]["estimate_usd"] == round(4 * 0.17 + 0.40, 2)
-    assert out["check"]["ok"], out["check"]["errors"]
-    assert out["run"]["pid"] and Path(out["run"]["log"]).exists()
-    st = out["status"]
-    assert st["finished"] is True and st["error"] is None, st
-    assert st["history"][0]["n_labels"] >= 3 and "cv_f1" in st["history"][0]
-    assert st["progress"]["iterations_done"] == 1 and len(st["history"]) == 1
-    assert {Path(p).name for p in st["out"]} == set(export.FILES.values())
+    c = out["check"]
+    assert c["ok"] and c["dataset"]["side"] == 64 and c["dataset"]["n_tiles"] == 16, c["errors"]
+    assert c["failed"] is None and "labelers" in c["untested"]
+    assert out["trial"]["pid"] and out["trial"]["run_root"].endswith("runs/demo-trial")
+    st = out["trial_status"]
+    assert st["run"] == "demo-trial" and st["state"] == "done", st
+    assert (st["iteration"], st["of"]) == (2, 2) and st["latest"]["n_labels"] >= 2
+    assert {"labels_added", "cv_f1", "judge_score", "usd"} <= st["latest"].keys()
+    assert {Path(p).name for p in st["outputs"]} == set(export.FILES.values())
+    assert st["next"].startswith("show the big run")
+    assert not out["big"]["resumed"] and out["big"]["run_root"].endswith("runs/demo")
+    assert out["big_status"]["run"] == "demo"  # status follows the run started last
     assert out["stop"]["running"] is False

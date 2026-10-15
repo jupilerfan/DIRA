@@ -27,7 +27,9 @@ from typing import Any
 
 import numpy as np
 
-IO_LOCK = threading.Lock()  # around every dataset read from the unit server's threads
+# around every dataset read from the unit server's threads; reentrant, so a dataset's own `read`
+# may take it as well (GDAL handles are not thread-safe)
+IO_LOCK = threading.RLock()
 TILE_ID = re.compile(r"^r(\d+)c(\d+)$")  # a tile of one image: r{row}c{col}
 SOW_KEY = re.compile(r"^(\d{4})_(bw|m|d)(\d{2,3})$")  # sow's windows: YYYY_bwNN, _mMM, _dDDD
 # sow's 24 biweekly windows, as days of the year (sow/plan.py BIWEEKS_DOY)
@@ -88,7 +90,7 @@ class Dataset(ABC):
     crs: Any = None  # the CRS the map is written in
     bounds: tuple[float, float, float, float] | None = None  # west, south, east, north in `crs`
     tile_m: float | None = None  # tile width; cross-validation holds out whole tiles; None: auto
-    tiled: bool = False  # True: read from tiles (`dira.tiles`); no array over every unit exists
+    tiled: bool = False  # True: the area is too large for one array; the loop maps whole tiles
     min_zoom: int = 0  # the widest quadtree view a tiled read serves
     site_only: bool = False  # True: `read` serves it at the labeler's own site only
 
@@ -129,7 +131,7 @@ class Dataset(ABC):
     @cached_property
     def _layout(self) -> tuple[int, int]:
         """(side, tiles_side): `grid_shape()` padded to a square of whole tiles."""
-        from dira.raster import grid_for, tile_units_from
+        from dira.grid import grid_for, tile_units_from
 
         rows, cols = self.grid_shape()
         g = grid_for(cols, rows, 1, tile_units_from(self.tile_m, float(self.unit_m)))
@@ -155,25 +157,41 @@ class Dataset(ABC):
         u = float(self.unit_m)
         return from_origin(float(self.bounds[0]), float(self.bounds[3]), u, u)
 
+    def tile_mask(self, tile: str) -> np.ndarray:
+        """(rows, cols) bool over the tile's box: units where any time step of the first band
+        holds data, from one low-resolution read; kept until `epoch` changes."""
+        cache = self.__dict__.setdefault("_tile_masks", {})
+        hit = cache.get(tile)
+        if hit is not None and hit[0] == self.epoch:
+            return hit[1]
+        r0, c0, r1, c1 = self.tile_box(tile)
+        h, w = r1 - r0, c1 - c0
+        lon, lat = self.point((r0 + r1) / 2, (c0 + c1) / 2)
+        first = [next(iter(self.bands))]
+        with IO_LOCK:
+            arr = np.asarray(
+                self.read(lon, lat, max(h, w) * float(self.unit_m), first, None, max(h, w))
+            )
+        if arr.shape[-2:] != (max(h, w),) * 2:
+            raise ValueError(
+                f"{self.name}.read(px={max(h, w)}) returned {arr.shape}, expected a square of that"
+            )
+        mask = np.isfinite(arr).any(axis=(0, 1))[:h, :w]
+        cache[tile] = (self.epoch, mask)
+        return mask
+
     @cached_property
     def valid(self) -> np.ndarray | None:
         """(n_units,) bool: units where any time step of the first band holds data, from one
-        low-resolution read per tile; None when every unit does."""
-        bu, n_side, side = int(self.tile_units), int(self.tiles_side), int(self.side)
-        first = [next(iter(self.bands))]
+        low-resolution read per tile; None when every unit does. A tiled dataset never builds it:
+        `valid_at` and `units_of_tiles` read tile by tile."""
+        side = int(self.side)
         out = np.zeros(self.n_units, dtype=bool)
-        for tile in range(self.n_tiles):
-            br, bc = divmod(tile, n_side)
-            lon, lat = self.point((br + 0.5) * bu, (bc + 0.5) * bu)
-            with IO_LOCK:
-                arr = np.asarray(self.read(lon, lat, bu * float(self.unit_m), first, None, bu))
-            if arr.shape[-2:] != (bu, bu):
-                raise ValueError(
-                    f"{self.name}.read(px={bu}) returned {arr.shape}, expected {bu} x {bu}"
-                )
-            rows = np.arange(br * bu, (br + 1) * bu)[:, None]
-            cols = np.arange(bc * bu, (bc + 1) * bu)[None, :]
-            out[(rows * side + cols).ravel()] = np.isfinite(arr).any(axis=(0, 1)).ravel()
+        for t in Dataset.tile_ids(self):
+            r0, c0, r1, c1 = self.tile_box(t)
+            rows = np.arange(r0, r1)[:, None]
+            cols = np.arange(c0, c1)[None, :]
+            out[(rows * side + cols).ravel()] = self.tile_mask(t).ravel()
         return None if out.all() else out
 
     # ---- derived from the declaration
@@ -216,6 +234,67 @@ class Dataset(ABC):
 
     def prefetch(self, tiles) -> None:
         """Fetch `tiles` before their pixels are read; a local dataset has nothing to fetch."""
+
+    # ---- a tiled dataset (`tiled = True`) overrides these when its tiles arrive over time;
+    # the defaults fit a grid whose every tile is there from the start
+    epoch: int = 0  # changes whenever the set of arrived tiles does: it re-keys feature caches
+
+    def refresh(self, force: bool = False) -> None:
+        """List the tiles again; a change in what has arrived bumps `epoch`."""
+
+    def arrived_tiles(self, full: bool = False) -> list[str]:
+        """The tiles that can be read now; with `full`, only those the area does not clip."""
+        return self.tile_ids()
+
+    def tile_boxes(self) -> tuple[list[str], np.ndarray]:
+        """The arrived tile ids and their (n, 4) unit boxes (row0, col0, row1, col1), in the
+        order `tile_index` counts; kept until `epoch` changes."""
+        cached = self.__dict__.get("_tile_boxes")
+        if cached is None or cached[0] != self.epoch:
+            ids = self.arrived_tiles()
+            boxes = np.array([self.tile_box(t) for t in ids], dtype=np.int64).reshape(-1, 4)
+            cached = self._tile_boxes = (self.epoch, ids, boxes)
+        return cached[1], cached[2]
+
+    def own_box(self, tile_id: str) -> tuple[int, int, int, int]:
+        """(row0, col0, row1, col1) of the units a tile's own map covers."""
+        return self.tile_box(tile_id)
+
+    def valid_at(self, units) -> np.ndarray:
+        """(n,) bool: whether each unit holds imagery; off the arrived tiles, False."""
+        u = np.asarray(units, dtype=np.int64).ravel()
+        if not self.tiled:
+            return np.ones(len(u), dtype=bool) if self.valid is None else self.valid[u]
+        out = np.zeros(len(u), dtype=bool)
+        at, ids = self.tile_index(u), self.tile_boxes()[0]
+        rows, cols = np.divmod(u, int(self.side))
+        for j in np.unique(at[at >= 0]):
+            sel = at == j
+            r0, c0, _, _ = self.tile_box(ids[j])
+            out[sel] = self.tile_mask(ids[j])[rows[sel] - r0, cols[sel] - c0]
+        return out
+
+    def version(self, row0: int, col0: int, rows: int, cols: int) -> str:
+        """What a box of units reads; it changes whenever the pixels under the box do. Feature
+        caches key on it."""
+        return f"{self.name}|{self.side}|{self.unit_m}"
+
+    def grid_spec(self) -> dict:
+        """What pins the grid of a tiled dataset across runs, saved as `[project] grid`."""
+        return {}
+
+    def class_counts(self, units, map_class, tiles: Sequence[str], k: int) -> dict:
+        """Each of `tiles`' units per class (k of them) in a map over `units` (-1: none)."""
+        u, mc = np.asarray(units, dtype=np.int64), np.asarray(map_class, dtype=np.int64)
+        ids = self.tile_boxes()[0]
+        at = self.tile_index(u)
+        ok = (mc >= 0) & (at >= 0)
+        counts = np.bincount(at[ok] * k + mc[ok], minlength=len(ids) * k).reshape(-1, k)
+        want = set(tiles)
+        return {t: row.tolist() for t, row in zip(ids, counts) if t in want and row.any()}
+
+    def attach(self, source) -> None:
+        """Read from `source` after unpickling elsewhere, for large-scale inference."""
 
     def tile_box(self, tile: str) -> tuple[int, int, int, int]:
         """(row0, col0, row1, col1) in units of the tile `r{row}c{col}`."""
@@ -271,6 +350,7 @@ class Dataset(ABC):
         for t in tiles:
             r0, c0, r1, c1 = self.tile_box(t)
             rows, cols = np.arange(r0, r1, dtype=np.int64), np.arange(c0, c1, dtype=np.int64)
-            parts.append((rows[:, None] * side + cols[None, :]).ravel())
+            box = (rows[:, None] * side + cols[None, :]).ravel()
+            parts.append(box[self.tile_mask(t).ravel()] if self.tiled else box)
         units = np.unique(np.concatenate(parts))
-        return units if self.valid is None else units[self.valid[units]]
+        return units if self.tiled or self.valid is None else units[self.valid[units]]

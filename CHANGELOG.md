@@ -8,6 +8,18 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Added
 
+- The assistant designs the loop with the user, part by part, and writes every part in
+  `dira/pipeline.py`. `check` names the part that failed (`failed`) and those only a live run
+  tests (`untested`).
+- `run(trial=true)`: a new small run of the same pipeline.py, `<name>-trial`, of 2 or more
+  iterations (the samplers act only between iterations), 2 labelers by default, another model or
+  effort if asked, the judge every iteration. The big run starts with no labels of its own.
+- `status` follows the run started last and returns one `state` (not_started, running, done,
+  stopped, failed, crashed) and the `latest` iteration with its own cost. A run whose worker
+  died without an end mark is `crashed`.
+- `setup(effort=...)`; `[advanced]` refuses a key DIRA does not know.
+- `dira.IO_LOCK` is reentrant, so a dataset's own `read` may hold it as the contracts say; DIRA
+  holds it around every read, and a plain lock deadlocked `check` on the first such dataset.
 - `practice` and `answer_practice`: with a pipeline `Practice` (places of another period whose
   class is known), a labeler who cannot decide between classes reads one such place, answers,
   and sees its class, one place per call, before it labels its own site. Each try goes to the
@@ -21,8 +33,28 @@ All notable changes to DIRA are listed here. The format follows
   compare with a place whose class is known; `[ablation] at = false` turns it off. Runs created
   before this read only at their site.
 
+### Removed
+
+- DIRA ships no Dataset, Encoder, Trainer or Sampler. `RasterDataset`, `TiledDataset`,
+  `FolderTiles`, the Sentinel and Landsat sources, `PixelStatsEncoder`, `StackEncoder`,
+  `SubprocessEncoder`, `RandomForestTrainer` and the judge, mistake, uncertainty and diversity
+  samplers moved to `examples/` as code to read or copy; nothing installs them, and
+  `Pipeline.samplers` has no default. A judging sampler sets `judge = True` and calls
+  `dira.judge`. The pipeline.py template, `dira demo`, `python -m dira.predict` and the COG copy
+  that `setup` prepared are gone. A pipeline.py that imports a moved class must change its
+  imports.
+- `setup` keeps the run settings only: `dataset`, `encoder`, `trainer` and `remember` are gone,
+  and `description`, `times`, `bands`, `iters_per_epoch` and `colors` live in config.toml (the
+  CLI options still save them). `image` is `imagery`, a list of files, folders or patterns; an
+  old `image` key still reads. `inspect(paths)` reports facts about the files and no suggestion.
+
 ### Changed
 
+- The server instructions give the goal and pointers, not a script, and speak of imagery, not
+  one GeoTIFF. The Dataset contract has the tile hooks the loop calls on a tiled dataset
+  (`arrived_tiles`, `refresh`, `tile_boxes`, `valid_at`, `version`, `grid_spec`, `attach`), with
+  defaults for a grid whose every tile is there from the start. A model bundle pickles the
+  encoder with the pipeline's datasets.
 - A capped tiled run (`[project] max_tiles`) picks its tiles by the last map's class entropy:
   until the cap each iteration adds new tiles, then the 10% of mapped tiles whose map is least
   mixed (entropy over every class) give way to tiles never mapped, at least one. A tile that

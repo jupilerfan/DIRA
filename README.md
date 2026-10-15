@@ -5,7 +5,7 @@
 
 DIRA (Distributed Imagery Reasoning Agents) turns remote sensing imagery into a map by using Vision-language models to create and improve on its own labels. It connects to your coding assistant through the Model Context Protocol (MCP).
 
-DIRA can be used in Copilot CLI, Claude Code, or Codex. It runs `Samplers` to decide where to label: the judge sampler reviews the map and posts search tasks, the mistake sampler flags labels the model disputes, and the uncertainty sampler picks the least certain units. It assigns those tasks in parallel to VLMs for labeling, and fits a `Trainer` model on the labels to create a map that is used to generate feedback and prepare the next iteration of labeling. This process does not require ground-truth data and instead relies on the VLM's reasoning capability and feature-label alignment to generate feedback.
+DIRA can be used in Copilot CLI, Claude Code, or Codex. You design the loop with your coding assistant: a `Dataset` reads your imagery, an `Encoder` turns it into features, a `Trainer` learns a map from the labels, and `Samplers` decide where to label next, for example a judge that reviews the map and posts search tasks. DIRA assigns those tasks in parallel to VLMs for labeling, and fits the `Trainer` on the labels to create a map that is used to generate feedback and prepare the next iteration of labeling. This process does not require ground-truth data and instead relies on the VLM's reasoning capability and feature-label alignment to generate feedback.
 
 At the end, you get a core set of labels, a map, and a diagnostic report.
 
@@ -29,7 +29,7 @@ For Coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 
 ## Use
 
-![DIRA workflow: a Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery to the VLM labelers and, through the Encoder, features to the Trainer. Blue arrows show the loop: labelers work the Tasks in parallel, the Trainer learns a Map of classes and uncertainty, and the Samplers read the map and post the next tasks: the judge sampler reviews the map and names what to find, the mistake sampler flags labels the student disputes, and the uncertainty sampler picks the least certain sites.](docs/assets/dira-workflow.svg)
+![DIRA workflow: a Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery to the VLM labelers and, through the Encoder, features to the Trainer. Blue arrows show the loop: labelers work the Tasks in parallel, the Trainer learns a Map of classes and uncertainty, and the Samplers read the map and post the next tasks: the judge sampler reviews the map and names what to find, the mistake sampler flags labels the model disputes, and the uncertainty sampler picks the least certain sites.](docs/assets/dira-workflow.svg)
 
 ### From imagery to a map
 
@@ -48,18 +48,18 @@ labels.
 
 *Imagery: USDA NAIP. Tasks are shortened for readability.*
 
-### Map your own image
+### Map your own imagery
 
-Ask your coding assistant to map an image:
+Ask your coding assistant to map your imagery, one file or many:
 
-> Use DIRA to map crop land in @data/site.tif
+> Use DIRA to map crop land in @data/s2/
 
-The assistant follows this workflow:
-1. Reads the image details and suggest a loop configuration.
-2. Asks you to confirm the classes and how to prepare the labelers.
-3. Saves `dira/config.toml`, creates `dira/pipeline.py` for the config, and saves any heuristics you provide.
-4. It `run`s to start the loop in the background.
-5. It keeps calling `status` until the run finishes, and reports progress after each iteration.
+The assistant works with you:
+1. Reads the facts of your files and asks what you want to map.
+2. Designs each part of the loop with you, for your task, and writes them in `dira/pipeline.py`.
+3. Tests each part with `check`.
+4. Runs a small trial of two or more iterations, at a size you pick, to prove the loop works.
+5. Starts the big run after your yes, and reports progress after each iteration.
 
 Each iteration updates these files in `dira/out/<name>/`:
 
@@ -75,7 +75,7 @@ Each iteration updates these files in `dira/out/<name>/`:
 DIRA stores project state in the project's `dira/` folder:
 
 - `config.toml` stores settings.
-- `pipeline.py` connects the dataset, encoder, trainer, and samplers.
+- `pipeline.py` holds the dataset, encoder, trainer, and samplers of your loop.
 - `BRIEF.md` holds the labelers' brief, if you use one.
 - `JUDGE.md`, if present, is added to the judge's prompt at every review.
 - `cache/` holds prepared imagery and cached data.
@@ -91,49 +91,61 @@ labeler_model = "gpt-6-astra"
 judge_model = "gpt-6-astra"
 ```
 
-Set `remember=true` in the `setup` tool, or pass `--remember` to `dira setup`, to save the runner
-and models as machine-wide defaults. Starting an existing run resumes it without repeating
-finished jobs, with the settings it was created with: to map the same image differently, give
-the new run its own `name`.
+Starting an existing run resumes it without repeating finished jobs, with the settings it was
+created with: to map the same imagery differently, give the new run its own `name`. A trial run
+is `<name>-trial` and starts fresh each time.
 
 ## Customize DIRA
 
-Edit `dira/pipeline.py` to customize the four components below:
+DIRA ships the contracts of the loop's parts and no implementation of them: your assistant
+writes each part for your task in `dira/pipeline.py`. The `dira://contracts` resource has the
+full reference. [examples/](examples/README.md) holds parts that earlier versions shipped, as
+code to read or copy, not to import.
 
 ```python
-from dira import (JudgeSampler, MistakeSampler, Pipeline, PixelStatsEncoder, RandomForestTrainer,
-                  RasterDataset, UncertaintySampler)
+import dira
 
 
-def build(cfg) -> Pipeline:
+class MyDataset(dira.Dataset):
+    """How the imagery is read."""
+    def read(self, lon, lat, width_m, bands=None, times=None, px=None): ...
+
+
+class MyEncoder:
+    """What describes each unit."""
+    def encode_all(self): ...           # (n_units, d) float32
+
+
+class MyTrainer:
+    """What learns the map."""
+    def fit(self, X, y, w): ...         # a model with predict_proba(X)
+
+
+class MySampler:
+    """Where to label next."""
+    def pick(self, ctx, n): ...         # dira.Pick items, best first
+
+
+def build(cfg) -> dira.Pipeline:
     p = cfg["project"]
-    data = RasterDataset(cfg.image, unit_m=p.get("unit_m"), tile_m=p.get("tile_m"),
-                         cache_dir=cfg.cache_dir)
-    return Pipeline(
-        name=cfg.name,
-        classes=list(p["classes"]),
-        datasets=[data],
-        encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
-        trainer=RandomForestTrainer(),
-        samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
-    )
+    data = MyDataset(...)
+    return dira.Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data],
+                         encoder=MyEncoder(), trainer=MyTrainer(), samplers=[MySampler()])
 ```
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. A pipeline `Practice` (places of another period with known classes) lets an unsure labeler practice on one before it labels its own site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles. `RasterDataset` does this for one GeoTIFF; subclass `dira.Dataset` for other data.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. A pipeline `Practice` (places of another period with known classes) lets an unsure labeler practice on one before it labels its own site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
 
-Built-in sources (`Sentinel2`, `Sentinel1`, `Landsat8`, `Landsat9`, `Landsat7`, `Landsat5`, `Landsat4`) subclass `RasterDataset` and declare only what their bands mean: names, physical units, true color, and stretch. `inspect` suggests one from the band descriptions and `setup(dataset=...)` builds it. See [docs/datasets.md](docs/datasets.md) to use or add one.
-
-For areas too large for one file, `TiledDataset` reads tiles on one pixel lattice (a folder, or a pattern like `tiles/{id}/<key>.tif`, with an optional `grid.geojson` plan of every tile), fetched through a tile source when first read. No array spans every unit: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map; features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `python -m dira.predict` maps whole tiles with a saved model bundle, for example on a cluster. Point `[project] image` at the tile folder or pattern (`data/tiles/{id}/s2.tif`) and `setup` writes the tiled pipeline.
+For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` maps whole tiles with a saved model bundle, for example on a cluster.
 
 ### Encoder: turn imagery into features
 
 An `Encoder` provides `encode_all()`, which returns a `float32` array with shape `(n_units, d)`.
 Each row describes one unit using `d` features.
 
-The default `PixelStatsEncoder` calculates each band's mean and standard deviation within
-each unit. Any encoder that uses PyTorch must run in a separate process through `dira.SubprocessEncoder`.
+Any encoder that uses PyTorch must run in a separate process that writes a `.npy` file for
+DIRA to memory-map.
 
 ### Samplers: choose where to label next
 
@@ -143,14 +155,10 @@ area, `meta["review"]` to review a label). DIRA keeps the first `n` it can use, 
 names the sampler that posted it. The `ctx` object holds the model's `predicted_probs`, the
 `features`, the `labels`, a seeded `rng`, and the whole `project`.
 
-`Pipeline.samplers` runs in order after each training step and defaults to the three built-ins.
-`JudgeSampler` runs on the iteration that closes an epoch: a sub-agent scores paired imagery and
-map views and posts up to three sub-region tasks with a hint saying what to find.
-`MistakeSampler` posts a review at each label the cross-validated model disputes. The reviewer
-corrects the label, or defends it and labels the last sampler's next site instead.
-`UncertaintySampler` fills the remaining slots with the least certain units in each predicted
-class. `DiversitySampler` clusters a sample of the open units in feature space and selects the
-unit nearest each cluster centre; put it in place of `UncertaintySampler()` to use it.
+`Pipeline.samplers` runs in order after each training step. A sampler with `judge = True`
+can have a VLM judge review the map once per epoch and turn its findings into search tasks
+(`dira.judge`), and the out-of-fold predictions of each iteration let a sampler post reviews of
+the labels the model disputes.
 
 ### Trainer: learn from the labels
 
@@ -168,17 +176,17 @@ class XGBoostTrainer:
         return clf
 ```
 
-An epoch is `iters_per_epoch` iterations (default `min(max_iters, 3)`). The judge sampler runs
+An epoch is `iters_per_epoch` iterations (default `min(max_iters, 3)`). A judging sampler runs
 once at the end of each epoch; the other samplers run after every iteration. Set
-`iters_per_epoch = 0` in `[project]` to run without the judge sampler.
+`iters_per_epoch = 0` in `[project]` to run without the judge.
 
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
 `timeout_s`, `effort`, `min_sep_m`, `similarity_uncertainty_split`, and `early_stop` (`false`
-runs to the iteration cap instead of stopping on a plateau). The first batch puts one site in
+runs to the iteration cap instead of stopping on a plateau). An unknown key stops the run. The first batch puts one site in
 each of `batch_size` random tiles.
 
 For controlled comparisons, `[project] seed_from = "<run directory>"` starts a run from another
-finished run's first batch: the donor must map the same image with the same seed, and its
+finished run's first batch: the donor must map the same imagery with the same seed, and its
 iteration-0 labels are imported as done seed tasks, so this run trains on them instead of labeling
 its own first sites. Only the labels move; notes and later drops stay with the donor.
 
@@ -199,7 +207,7 @@ shipped; a run freezes the section it was created with.
 | `at` | `true` | `read` reads only at the labeler's site (and an open practice place). |
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
-| `mistakes` | `true` | The mistake sampler posts nothing; `review_mistake` is not offered. |
+| `mistakes` | `true` | No reviews of disputed labels; `review_mistake` is not offered. |
 | `holdout_tiles` | `[]` | Tile ids (`r{row}c{col}` on one image) the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 | `web` | `true` | No agent, labeler or judge, can search or fetch the web. |

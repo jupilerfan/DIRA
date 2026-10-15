@@ -5,7 +5,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
+
+from dira.samplers import Pick, SampleContext, open_units, scores, spacing
 
 
 def shares(classes: np.ndarray, n: int, weights: np.ndarray | None) -> list[int]:
@@ -94,3 +98,18 @@ def with_spares(
     rest = ~np.isin(units, first)
     spare = top_n_per_class(units[rest], scores[rest], classes[rest], n, None, xy, min_sep, first)
     return first + spare
+
+
+@dataclass
+class UncertaintySampler:
+    """The least certain units, split evenly over the predicted classes, `min_sep_m` apart
+    (None: the run's `[advanced] min_sep_m`, 14 units by default)."""
+
+    min_sep_m: float | None = None
+
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
+        units = open_units(ctx)
+        if not len(units):
+            return []
+        xy, sep = spacing(ctx, self.min_sep_m)
+        return [Pick(u) for u in with_spares(units, *scores(ctx, units), n, xy, sep)]

@@ -90,10 +90,9 @@ def write_tiles(project: Project, t: int, out: Path) -> Path:
     from rasterio.transform import Affine
 
     from dira.predict import write_codes
-    from dira.tiles import as_tiled
 
     pipeline = project.pipeline
-    ds = as_tiled(pipeline.dataset)
+    ds = pipeline.dataset
     mc, unc = domain.load(project.it_dir(t))
     tdir = out / "tiles"
     tdir.mkdir(parents=True, exist_ok=True)

@@ -6,10 +6,7 @@ order, for the places that fill the batch. A sampler returns `Pick`s, best first
 (`location`), or an area to search (`path`), with `meta` for the task line. DIRA keeps the first
 picks it can use until the batch is full: a unit with imagery, outside held-out tiles, not
 queued, not picked already, and unlabeled unless the pick asks for a review (`meta["review"]`).
-Every task names the sampler that posted it. The built-ins are `JudgeSampler` (a VLM reviews the
-map and posts areas to search), `MistakeSampler` (reviews of labels the cross-validated model
-disputes) and `UncertaintySampler` (the least certain units); `DiversitySampler` is the
-alternative last sampler."""
+Every task names the sampler that posted it."""
 
 from __future__ import annotations
 
@@ -21,7 +18,6 @@ import numpy as np
 
 from dira.domain import UnitMap, positions
 from dira.quadtree import parse
-from dira.samplers import uncertainty
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -106,31 +102,14 @@ def spacing(ctx: SampleContext, min_sep_m: float | None) -> tuple[Any, float]:
     return p.pipeline.unit_xy, float(sep or 0.0)
 
 
-@dataclass
-class UncertaintySampler:
-    """The least certain units, split evenly over the predicted classes, `min_sep_m` apart
-    (None: the run's `[advanced] min_sep_m`, 14 units by default)."""
-
-    min_sep_m: float | None = None
-
-    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
-        units = open_units(ctx)
-        if not len(units):
-            return []
-        xy, sep = spacing(ctx, self.min_sep_m)
-        return [Pick(u) for u in uncertainty.with_spares(units, *scores(ctx, units), n, xy, sep)]
-
-
-def default_samplers() -> list:
-    from dira.samplers.judge import JudgeSampler  # here: both reach dira.core through the project
-    from dira.samplers.mistake import MistakeSampler
-
-    return [JudgeSampler(), MistakeSampler(), UncertaintySampler()]
-
-
 def name_of(sampler) -> str:
     """How tasks name the sampler that posted them."""
     return type(sampler).__name__
+
+
+def judging(samplers) -> list[str]:
+    """The names of the samplers that run the judge (`judge = True`)."""
+    return [name_of(s) for s in samplers if getattr(s, "judge", False)]
 
 
 def require_signature(sampler) -> None:

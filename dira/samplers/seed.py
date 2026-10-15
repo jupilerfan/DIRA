@@ -6,10 +6,7 @@ exists."""
 
 from __future__ import annotations
 
-import numpy as np
-
 from dira.project import Project
-from dira.samplers.uncertainty import shares
 
 
 def pick(project: Project) -> tuple[list[str], list[int]]:
@@ -20,6 +17,8 @@ def pick(project: Project) -> tuple[list[str], list[int]]:
     drawn = ds.random_tiles(n, project.rng(salt=0), tiles=project.train_tiles)
     rng = project.rng(salt=3)
     units: list[int] = []
-    for t, take in zip(drawn, shares(np.arange(len(drawn)), n, None)):
+    m = len(drawn)
+    for i, t in enumerate(drawn):
+        take = n // m + (i < n % m)
         units += [int(u) for u in rng.permutation(ds.units_of_tiles([t]))[:take]]
     return drawn, units

@@ -6,7 +6,7 @@ on every Landsat; each class maps its sensor's SR_B* numbering."""
 
 from __future__ import annotations
 
-from dira.raster import RasterDataset
+from dira_examples.raster import RasterDataset
 
 BANDS = {
     "coastal": "coastal aerosol 443 nm",

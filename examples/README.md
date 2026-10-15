@@ -1,0 +1,26 @@
+# Examples
+
+Parts that earlier versions of DIRA shipped as built-ins. They show one way to write each part
+of the loop. They are not defaults, and nothing installs them: copy what you need into your
+own `dira/pipeline.py` or next to it, and change it for your task.
+
+| Part | Example | What it does |
+|---|---|---|
+| Dataset | `dira_examples/raster.py` | One GeoTIFF, static or a time-major stack, read from a tiled COG copy. |
+| Dataset | `dira_examples/tiles.py` | A folder of GeoTIFF tiles on one pixel lattice, fetched as they arrive. |
+| Dataset | `dira_examples/datasets/` | Sentinel-2, Sentinel-1 and Landsat 4 to 9: band names, physical units, true color. |
+| Encoder | `dira_examples/encoders/pixels.py` | Each band's mean and standard deviation in a unit, and the mean over its 3 x 3 neighbours. |
+| Encoder | `dira_examples/encoders/stack.py` | The features of several encoders side by side. |
+| Encoder | `dira_examples/encoders/external.py` | Features that another process writes, for encoders that need PyTorch. |
+| Trainer | `dira_examples/trainers.py` | A scikit-learn random forest. |
+| Samplers | `dira_examples/samplers/judge.py` | A VLM reviews the map once per epoch and posts areas to search. |
+| Samplers | `dira_examples/samplers/mistake.py` | Reviews of the labels the cross-validated model disputes. |
+| Samplers | `dira_examples/samplers/uncertainty.py` | The least certain units of each predicted class, spaced apart. |
+| Samplers | `dira_examples/samplers/diversity.py` | The unit nearest each k-means cluster of the open units. |
+| World | `dira_examples/demo.py` | A synthetic GeoTIFF of four land-cover regions and a project for it. |
+
+`pipelines/` holds whole `pipeline.py` files that connect them: one GeoTIFF, a Sentinel-2
+image, and a folder of tiles. To run one, put `examples/` on `PYTHONPATH` in the environment
+that runs `dira serve`, or copy the files you use.
+
+These files have no tests of their own. The contracts they follow are in `dira://contracts`.

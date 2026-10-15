@@ -81,7 +81,7 @@ def load_pipeline(project: Project) -> Pipeline:
         _PIPELINES.clear()
         pipeline = pipelinefile.load_pipeline(project.snapshot, path)
         saved = project.meta.get("grid")
-        spec = pipeline.dataset.grid_spec() if saved else {}  # ty: ignore[unresolved-attribute]
+        spec = pipeline.dataset.grid_spec() if saved else {}
         if saved and spec != {k: saved.get(k) for k in spec}:  # a retired key does not count
             raise ValueError(
                 f"the tiles' grid moved from {saved}: pass grid= from the run's project.json"
@@ -150,7 +150,7 @@ class Project:
             "classes": c.classes,
         }
         if c.dataset.tiled:
-            meta |= {"tiled": True, "grid": c.dataset.grid_spec()}  # ty: ignore[unresolved-attribute]
+            meta |= {"tiled": True, "grid": c.dataset.grid_spec()}
         write_atomic(root / "project.json", json.dumps(meta, indent=1))
         p = cls(root)
         p._snapshot(cfg)
@@ -167,7 +167,7 @@ class Project:
         files once, so its labels stop following them too."""
         if "config" not in self.meta:
             self._snapshot(config.load(self.project_dir))
-        return config.Config(self.project_dir, self.meta["config"])
+        return config.Config(self.project_dir, config.upgraded(self.meta["config"]))
 
     def drift(self, cfg: config.Config) -> list[str]:
         """What the live `cfg` and pipeline.py change about this run's pipeline: every project
@@ -206,12 +206,10 @@ class Project:
     @property
     def judged(self) -> bool:
         """A judge reviews this run's map once per epoch and posts explore tasks: the cadence is
-        on and a `JudgeSampler` is in the pipeline."""
-        from dira.samplers.judge import JudgeSampler
+        on and a sampler of the pipeline says it judges (`judge = True`)."""
+        from dira.samplers import judging
 
-        return int(self.k["iters_per_epoch"]) > 0 and any(
-            isinstance(s, JudgeSampler) for s in self.pipeline.samplers
-        )
+        return int(self.k["iters_per_epoch"]) > 0 and bool(judging(self.pipeline.samplers))
 
     @property
     def holdout(self) -> set[str]:
@@ -240,9 +238,8 @@ class Project:
         import hashlib
 
         from dira import domain, tilerank
-        from dira.tiles import as_tiled
 
-        ds = as_tiled(self.pipeline.dataset)
+        ds = self.pipeline.dataset
         arrived = (self.iteration == 0 and ds.arrived_tiles(full=True)) or ds.arrived_tiles()
         cap = int(self.k["max_tiles"])
         if not cap:
@@ -268,9 +265,7 @@ class Project:
     def domain_units(self, tiles: list[str] | None = None) -> np.ndarray:
         """A tiled run's units: every valid unit of `tiles` (this iteration's domain tiles by
         default), whole, and of the held-out tiles."""
-        from dira.tiles import as_tiled
-
-        ds = as_tiled(self.pipeline.dataset)
+        ds = self.pipeline.dataset
         units = ds.units_of_tiles(self.domain_tiles() if tiles is None else tiles)
         return np.union1d(units, ds.units_of_tiles(sorted(self.holdout)))
 
@@ -331,7 +326,7 @@ class Project:
         if self._features is not None:
             return self._features
         if self.tiled:
-            from dira.tiles import FeatureStore
+            from dira.tilestore import FeatureStore
 
             ds = self.pipeline.dataset
             root = self.snapshot.cache_dir / "tiles"
@@ -374,7 +369,7 @@ class Project:
     @contextmanager
     def labels_lock(self) -> Iterator[None]:
         """Held around every read-modify-write of labels.parquet, so a user's edit made while a
-        wave runs is neither lost nor overwritten."""
+        labeling iteration runs is neither lost nor overwritten."""
         with (self.root / "labels.lock").open("a") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             yield

@@ -10,9 +10,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from dira.datasets.landsat import Landsat4, Landsat5, Landsat7, Landsat8, Landsat9
-from dira.datasets.sentinel import Sentinel1, Sentinel2
-from dira.raster import RasterDataset, canonical, slugs
+from dira_examples.datasets.landsat import Landsat4, Landsat5, Landsat7, Landsat8, Landsat9
+from dira_examples.datasets.sentinel import Sentinel1, Sentinel2
+from dira_examples.raster import RasterDataset, canonical, slugs
 
 REGISTRY: dict[str, type[RasterDataset]] = {
     c.name: c for c in (Sentinel2, Sentinel1, Landsat8, Landsat9, Landsat7, Landsat5, Landsat4)

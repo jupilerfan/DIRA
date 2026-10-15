@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from dira.raster import RasterDataset
+from dira_examples.raster import RasterDataset
 
 S2 = {
     "b01": "coastal aerosol 443 nm (60 m)",

@@ -53,7 +53,7 @@ class CopilotRunner(Runner):
         cmd += ["--reasoning-effort", effort_level(effort)]
         # only the unit server's tools run unasked; anything else is denied, nobody to ask
         cmd += ["--output-format", "json", "--allow-tool", MCP_NAME, "--no-ask-user"]
-        # the head-agent server from the user's .mcp.json: sub-agents never need it
+        # the DIRA server from the user's .mcp.json: sub-agents never need it
         cmd += [*web_flags(job.web), "--disable-mcp-server", "dira"]
         cmd += ["--no-custom-instructions", "--no-auto-update"]
         cmd += ["--log-dir", str(run), "--usage-output-file", str(run / "usage.json")]

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dira import config, pipelinefile
+from dira import config
 from dira.config import Config
 
 CLASSES = ["water", "forest", "field", "built"]
@@ -18,6 +18,38 @@ COLORS = ["#1f77b4", "#2ca02c", "#bcbd22", "#7f7f7f"]
 HUES = np.array([[40, 90, 200], [40, 160, 60], [200, 190, 80], [150, 150, 150]], dtype=np.float32)
 PX = 4  # pixels per truth unit
 UNIT_M = 10.0
+PIPELINE = '''"""The demo world: its GeoTIFF, pixel statistics, a random forest, three samplers."""
+
+from dira import Pipeline
+from dira_examples.encoders.pixels import PixelStatsEncoder
+from dira_examples.raster import RasterDataset
+from dira_examples.samplers.judge import JudgeSampler
+from dira_examples.samplers.mistake import MistakeSampler
+from dira_examples.samplers.uncertainty import UncertaintySampler
+from dira_examples.trainers import RandomForestTrainer
+
+
+def build(cfg) -> Pipeline:
+    p = cfg["project"]
+    data = RasterDataset(
+        cfg.image,
+        unit_m=p.get("unit_m"),
+        tile_m=p.get("tile_m"),
+        description=p.get("description", ""),
+        stretch=p.get("stretch"),
+        cache_dir=cfg.cache_dir,
+    )
+    return Pipeline(
+        name=cfg.name,
+        classes=list(p["classes"]),
+        colors=list(p.get("colors", [])),
+        subclasses=dict(p.get("subclasses", {})),
+        datasets=[data],
+        encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
+        trainer=RandomForestTrainer(n_estimators=300),
+        samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
+    )
+'''
 DESCRIPTION = "Synthetic color image: four smooth land-cover regions whose hue follows the class."
 
 
@@ -80,15 +112,9 @@ def write_project(
             "stretch": [0, 255],
             "labelers": int(labelers),
             "max_iters": int(max_iters),
-            "encoder": "pixels",
-            "trainer": "rf",
         },
     )
     cfg = config.load(project_dir)
-    pipelinefile.write_template(cfg)
-    if test:
-        text = cfg.pipeline_path.read_text().replace(
-            "RandomForestTrainer()", "RandomForestTrainer(n_estimators=50)"
-        )
-        cfg.pipeline_path.write_text(text)
+    trees = 50 if test else 300
+    cfg.pipeline_path.write_text(PIPELINE.replace("n_estimators=300", f"n_estimators={trees}"))
     return cfg

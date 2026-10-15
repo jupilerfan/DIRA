@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from dira.samplers.uncertainty import with_spares
+from dira_examples.samplers.uncertainty import with_spares
 
 if TYPE_CHECKING:
     from dira.samplers import Pick, SampleContext

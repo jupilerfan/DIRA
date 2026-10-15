@@ -7,8 +7,8 @@ wherever they fall."""
 
 from dira import export, loop, sample, stop
 from dira.judge import due
-from dira.samplers.judge import JudgeSampler
 from tests.fixtures.fake_cli import calls, install
+from tests.fixtures.parts import Judge
 from tests.fixtures.synthetic_project import fabricate, project, write_history
 
 
@@ -32,7 +32,7 @@ def test_zero_disables_the_judge(synthetic_project):
     p.meta["constants"]["iters_per_epoch"] = 0
     fabricate(p, n_mistakes=0)
     assert not due(p) and not p.judged
-    assert JudgeSampler().pick(sample.context(p), 3) == []
+    assert Judge().pick(sample.context(p), 3) == []
     assert not (p.it_dir(0) / "judge.json").exists()
     assert "no judge" in open(export.export(p, 0)["report"]).read()
 

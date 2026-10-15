@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""dira/config.toml: the answers the head agent saves, in two layers (machine defaults under
+"""dira/config.toml: the answers the assistant saves, in two layers (machine defaults under
 ~/.config/dira, the project's own dira/config.toml), and the loop constants derived from them."""
 
 from __future__ import annotations
@@ -20,15 +20,11 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "project": {
         "labelers": 9,
         "max_iters": 5,
-        "encoder": "pixels",
-        "trainer": "rf",
     },
     "runner": {"name": "", "labeler_model": "", "judge_model": "", "effort": "high"},
     "advanced": {},
     "ablation": {},
 }
-# `[project] dataset` has no default: absent, pipeline.py builds `RasterDataset`; a key of
-# `dira.datasets.REGISTRY` (sentinel2, sentinel1, landsat8, ...) builds that source class.
 # `[project] seed_from` has no default: the run directory of a finished run of the same image and
 # seed whose iteration-0 labels this run starts from instead of labeling its own first batch.
 # `[project] continue_from` has no default: the run directory of an earlier run on the same grid
@@ -54,7 +50,7 @@ ABLATION: dict[str, Any] = {
     "at": True,
     "practice": True,
 }
-ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
+ASKED = ("imagery", "classes", "brief")  # the keys without a default: the agent asks for them
 BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 48
@@ -78,10 +74,21 @@ class Config:
     def project(self) -> dict[str, Any]:
         return self.data["project"]
 
+    def path(self, p) -> Path:
+        """`p` as an absolute path; a relative one is relative to the user's project."""
+        path = Path(str(p)).expanduser()
+        return path if path.is_absolute() else (self.project_dir.parent / path).resolve()
+
+    @property
+    def imagery(self) -> list[Path]:
+        """The imagery files, folders or patterns."""
+        return [self.path(p) for p in self.project.get("imagery") or []]
+
     @property
     def image(self) -> Path:
-        p = Path(str(self.project["image"])).expanduser()
-        return p if p.is_absolute() else (self.project_dir.parent / p).resolve()
+        if not self.imagery:
+            raise KeyError("no imagery saved: run setup first")
+        return self.imagery[0]
 
     @property
     def name(self) -> str:
@@ -115,8 +122,18 @@ class Config:
         return self.project_dir / BRIEF
 
 
+def upgraded(data: dict) -> dict:
+    """Saved settings under today's keys: cells and blocks as tiles, and the one `[project]
+    image` of before Oct 2026 as `imagery`."""
+    data = renamed(data)
+    p = data.get("project", {})
+    if "image" in p and "imagery" not in p:
+        data["project"] = {k: v for k, v in p.items() if k != "image"} | {"imagery": [p["image"]]}
+    return data
+
+
 def _read(path: Path) -> dict:
-    return renamed(tomllib.loads(path.read_text())) if path.exists() else {}
+    return upgraded(tomllib.loads(path.read_text())) if path.exists() else {}
 
 
 def merge(base: dict, over: dict) -> dict:
@@ -220,6 +237,34 @@ def save(config_dir: Path, **sections: dict) -> Path:
     return path
 
 
+TRIAL = {"max_iters": 2, "labelers": 2}  # the default trial: every part runs once
+
+
+def trial(
+    cfg: Config,
+    iters: int | None = None,
+    labelers: int | None = None,
+    labeler_model: str | None = None,
+    judge_model: str | None = None,
+    effort: str | None = None,
+) -> Config:
+    """`cfg` as a small run of its own, `<name>-trial`: the same pipeline.py, the judge every
+    iteration. The samplers act only between iterations, so a trial has 2 or more."""
+    n = TRIAL["max_iters"] if iters is None else int(iters)
+    if n < 2:
+        raise ValueError("a trial needs 2 iterations or more: the samplers skip the last")
+    project = {
+        "name": f"{cfg.name}-trial",
+        "trial": True,
+        "max_iters": n,
+        "labelers": int(labelers or TRIAL["labelers"]),
+        "iters_per_epoch": 1,
+    }
+    run = {"labeler_model": labeler_model, "judge_model": judge_model, "effort": effort}
+    run = {k: v for k, v in run.items() if v}
+    return Config(cfg.project_dir, merge(cfg.data, {"project": project, "runner": run}), cfg.layers)
+
+
 def brief_pending(cfg: Config) -> bool:
     """The agent promised to research a brief and has not written it yet."""
     return cfg.project.get("brief") == "research" and not cfg.brief_path.exists()
@@ -296,4 +341,7 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     for key in ("cache_gb", "keep_maps"):
         if k[key] < 0:
             raise ValueError(f"[project] {key} must be 0 (no cap) or more: {k[key]}")
+    unknown = sorted(set(cfg["advanced"]) - set(k))
+    if unknown:
+        raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}")
     return k | dict(cfg["advanced"])

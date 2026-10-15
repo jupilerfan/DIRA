@@ -150,7 +150,11 @@ class Project:
             "classes": c.classes,
         }
         if c.dataset.tiled:
-            meta |= {"tiled": True, "grid": c.dataset.grid_spec()}
+            spec = c.dataset.grid_spec()
+            meta |= {"tiled": True, "grid": spec}
+            if spec and not cfg.project.get("grid"):  # pinned: unit ids never move between runs
+                cfg.project["grid"] = spec
+                config.save(cfg.project_dir, project={"grid": spec})
         write_atomic(root / "project.json", json.dumps(meta, indent=1))
         p = cls(root)
         p._snapshot(cfg)

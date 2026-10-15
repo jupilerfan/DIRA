@@ -74,6 +74,7 @@ def iterate(project: Project) -> dict:
 def run(project: Project, iters: int) -> list[dict]:
     log = []
     reason = f"{iters} iterations done"
+    project.progress(finished=False, stopped=False, error=None)  # a resume ends no earlier mark
     project.warm()
     for _ in range(iters):
         r = iterate(project)

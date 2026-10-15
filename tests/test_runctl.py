@@ -97,3 +97,31 @@ def test_an_end_mark_wins_over_a_lock_still_held():
     assert run_state(True, True, {"error": "boom"}) == "failed"
     assert run_state(True, True, {}) == "running" and run_state(True, False, {}) == "crashed"
     assert run_state(False, False, {}) == "not_started"
+
+
+def test_a_start_waits_for_the_live_run_and_a_trial_keeps_its_last_run_on_a_bad_pipeline(
+    synthetic_project, project_dir
+):
+    from dira import config
+
+    trial = config.trial(project_dir)
+    (project_dir.project_dir / "runs" / runctl.LAST).write_text(project_dir.name)
+    held = runctl.lock(synthetic_project.root)  # the big run is live
+    try:
+        try:
+            runctl.start(trial, fresh=True)
+        except RuntimeError as exc:
+            assert f"run '{project_dir.name}' is live" in str(exc)
+        else:
+            raise AssertionError("a trial started beside a live run")
+    finally:
+        held.close()
+    old = trial.run_root / "project.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    project_dir.pipeline_path.write_text("raise RuntimeError('broken')\n")
+    try:
+        runctl.start(trial, fresh=True)
+    except RuntimeError as exc:
+        assert "broken" in str(exc)
+    assert old.exists()  # the last trial stays until a new one can start

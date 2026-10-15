@@ -20,6 +20,7 @@ import math
 import re
 import threading
 from abc import ABC, abstractmethod
+from collections import OrderedDict
 from collections.abc import Sequence
 from datetime import date, timedelta
 from functools import cached_property
@@ -30,6 +31,7 @@ import numpy as np
 # around every dataset read from the unit server's threads; reentrant, so a dataset's own `read`
 # may take it as well (GDAL handles are not thread-safe)
 IO_LOCK = threading.RLock()
+MASKS = 256  # tiles whose imagery masks a tiled dataset keeps
 TILE_ID = re.compile(r"^r(\d+)c(\d+)$")  # a tile of one image: r{row}c{col}
 SOW_KEY = re.compile(r"^(\d{4})_(bw|m|d)(\d{2,3})$")  # sow's windows: YYYY_bwNN, _mMM, _dDDD
 # sow's 24 biweekly windows, as days of the year (sow/plan.py BIWEEKS_DOY)
@@ -160,31 +162,35 @@ class Dataset(ABC):
     def tile_mask(self, tile: str) -> np.ndarray:
         """(rows, cols) bool over the tile's box: units where any time step of the first band
         holds data, from one low-resolution read; kept until `epoch` changes."""
-        cache = self.__dict__.setdefault("_tile_masks", {})
+        cache = self.__dict__.setdefault("_tile_masks", OrderedDict())
         hit = cache.get(tile)
         if hit is not None and hit[0] == self.epoch:
+            cache.move_to_end(tile)
             return hit[1]
         r0, c0, r1, c1 = self.tile_box(tile)
         h, w = r1 - r0, c1 - c0
-        lon, lat = self.point((r0 + r1) / 2, (c0 + c1) / 2)
+        n = max(h, w)  # one square read from the box's top-left corner; a clipped box is less
+        lon, lat = self.point(r0 + n / 2, c0 + n / 2)
         first = [next(iter(self.bands))]
         with IO_LOCK:
-            arr = np.asarray(
-                self.read(lon, lat, max(h, w) * float(self.unit_m), first, None, max(h, w))
-            )
-        if arr.shape[-2:] != (max(h, w),) * 2:
-            raise ValueError(
-                f"{self.name}.read(px={max(h, w)}) returned {arr.shape}, expected a square of that"
-            )
+            arr = np.asarray(self.read(lon, lat, n * float(self.unit_m), first, None, n))
+        if arr.shape[-2:] != (n, n):
+            raise ValueError(f"{self.name}.read(px={n}) returned {arr.shape}, expected {n} x {n}")
         mask = np.isfinite(arr).any(axis=(0, 1))[:h, :w]
         cache[tile] = (self.epoch, mask)
+        while len(cache) > MASKS:
+            cache.popitem(last=False)
         return mask
 
     @cached_property
-    def valid(self) -> np.ndarray | None:
+    def valid(self) -> Any:
         """(n_units,) bool: units where any time step of the first band holds data, from one
-        low-resolution read per tile; None when every unit does. A tiled dataset never builds it:
-        `valid_at` and `units_of_tiles` read tile by tile."""
+        low-resolution read per tile; None when every unit does. On a tiled dataset a lookup,
+        `valid[units]`, that reads tile by tile: no array over every unit."""
+        if self.tiled:
+            from dira.domain import ByUnit
+
+            return ByUnit(self.valid_at)
         side = int(self.side)
         out = np.zeros(self.n_units, dtype=bool)
         for t in Dataset.tile_ids(self):
@@ -192,6 +198,7 @@ class Dataset(ABC):
             rows = np.arange(r0, r1)[:, None]
             cols = np.arange(c0, c1)[None, :]
             out[(rows * side + cols).ravel()] = self.tile_mask(t).ravel()
+        self.__dict__.pop("_tile_masks", None)  # the array holds them now
         return None if out.all() else out
 
     # ---- derived from the declaration
@@ -219,8 +226,8 @@ class Dataset(ABC):
         return (rows // tu) * int(self.tiles_side) + cols // tu
 
     def tile_of(self, units) -> np.ndarray:
-        """(n,) the id of each unit's tile."""
-        return np.array(self.tile_ids(), dtype=object)[self.tile_index(units)]
+        """(n,) the id of each unit's tile; None off the tiles (`tile_index` -1)."""
+        return np.array([*self.tile_ids(), None], dtype=object)[self.tile_index(units)]
 
     def random_tiles(
         self, k: int, rng: np.random.Generator, exclude=(), tiles: Sequence[str] | None = None
@@ -229,8 +236,16 @@ class Dataset(ABC):
         valid unit."""
         skip = set(exclude)
         ids = [t for t in (self.tile_ids() if tiles is None else tiles) if t not in skip]
-        ids = [t for t in ids if len(self.units_of_tiles([t]))]
-        return [str(t) for t in rng.permutation(ids)[:k]]
+        if not self.tiled:
+            ids = [t for t in ids if len(self.units_of_tiles([t]))]
+            return [str(t) for t in rng.permutation(ids)[:k]]
+        out: list[str] = []  # a tiled grid reads a tile only until k are found
+        for i in rng.permutation(len(ids)):
+            if len(out) >= k:
+                break
+            if len(self.units_of_tiles([ids[i]])):
+                out.append(str(ids[i]))
+        return out
 
     def prefetch(self, tiles) -> None:
         """Fetch `tiles` before their pixels are read; a local dataset has nothing to fetch."""
@@ -277,6 +292,11 @@ class Dataset(ABC):
     def version(self, row0: int, col0: int, rows: int, cols: int) -> str:
         """What a box of units reads; it changes whenever the pixels under the box do. Feature
         caches key on it."""
+        if self.tiled:
+            raise NotImplementedError(
+                f"{type(self).__name__} is tiled: implement version(row0, col0, rows, cols), what "
+                "a box of units reads, so cached features follow the pixels"
+            )
         return f"{self.name}|{self.side}|{self.unit_m}"
 
     def grid_spec(self) -> dict:
@@ -305,16 +325,24 @@ class Dataset(ABC):
         r, c = int(m[1]), int(m[2])
         return r * tu, c * tu, (r + 1) * tu, (c + 1) * tu
 
+    def xy_of(self, units) -> np.ndarray:
+        """(n, 2) float32 centres of `units` in `crs` units."""
+        rows, cols = np.divmod(np.asarray(units, dtype=np.int64).ravel(), int(self.side))
+        west, _, _, north = self.bounds or (0.0, 0.0, 0.0, 0.0)
+        u = float(self.unit_m)
+        return np.stack([west + (cols + 0.5) * u, north - (rows + 0.5) * u], 1).astype(np.float32)
+
     @cached_property
-    def unit_xy(self) -> np.ndarray | None:
-        """(n_units, 2) float32 unit centres in `crs` units; None when not georeferenced."""
+    def unit_xy(self) -> Any:
+        """(n_units, 2) float32 unit centres in `crs` units; None when not georeferenced. On a
+        tiled dataset a lookup, `unit_xy[units]`: no array over every unit."""
         if self.unit_transform is None:
             return None
-        from rasterio.transform import xy
+        if self.tiled:
+            from dira.domain import ByUnit
 
-        rows, cols = np.divmod(np.arange(self.n_units), int(self.side))
-        x, y = xy(self.unit_transform, rows, cols)
-        return np.stack([x, y], axis=1).astype(np.float32)
+            return ByUnit(self.xy_of)
+        return self.xy_of(np.arange(self.n_units))
 
     def point(self, row: float, col: float) -> tuple[float, float]:
         """WGS84 (lon, lat) of a point of the grid in units, (0, 0) its top-left corner."""
@@ -347,7 +375,10 @@ class Dataset(ABC):
         """The valid units of `tiles`, sorted."""
         side = int(self.side)
         parts = [np.zeros(0, dtype=np.int64)]
+        arrived = set(self.tile_ids()) if self.tiled else None
         for t in tiles:
+            if arrived is not None and t not in arrived:
+                continue
             r0, c0, r1, c1 = self.tile_box(t)
             rows, cols = np.arange(r0, r1, dtype=np.int64), np.arange(c0, c1, dtype=np.int64)
             box = (rows[:, None] * side + cols[None, :]).ravel()

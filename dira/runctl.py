@@ -92,6 +92,17 @@ def read_pid(root: Path) -> int | None:
         return None
 
 
+def live(root: Path) -> bool:
+    """A worker holds the run's lock and has not marked it finished, stopped or failed: one
+    that wrote its end mark holds the lock a moment longer while it exits."""
+    if not locked(root):
+        return False
+    if not (root / "project.json").exists():
+        return True
+    prog = Project(root).read_progress()
+    return not (prog.get("finished") or prog.get("stopped") or prog.get("error"))
+
+
 def current(cfg: Config) -> tuple[str, Path]:
     """The run `status` and `stop` follow: the one started last, else the configured one."""
     runs = cfg.run_root.parent
@@ -105,20 +116,28 @@ def start(
     """Start or resume the run of `cfg` detached; `fresh` deletes an idle run of that name and
     its outputs first, as every trial does."""
     root = cfg.run_root
+    other, other_root = current(cfg)
+    if other_root != root and live(other_root):  # status and stop follow one run at a time
+        raise RuntimeError(f"run '{other}' is live: stop() it first")
+    if config.brief_pending(cfg):
+        raise RuntimeError(
+            "brief=research but dira/BRIEF.md is missing: write it, or setup(brief='infer')"
+        )
     if fresh and (root / "project.json").exists():
-        if locked(root):
+        from dira import pipelinefile
+
+        pipelinefile.load_pipeline(cfg)  # a pipeline that does not load keeps the last run
+        held = lock(root)
+        if held is None:
             raise RuntimeError(f"run '{cfg.name}' is running; call status or stop")
-        shutil.rmtree(root)
-        shutil.rmtree(cfg.out_dir, ignore_errors=True)
+        with held:
+            shutil.rmtree(root)
+            shutil.rmtree(cfg.out_dir, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True)
     held = lock(root)
     if held is None:
         raise RuntimeError(f"already running (pid {read_pid(root)}); call status or stop")
     with held:  # the child inherits the locked descriptor; closing ours leaves it held
-        if config.brief_pending(cfg):
-            raise RuntimeError(
-                "brief=research but dira/BRIEF.md is missing: write it, or setup(brief='infer')"
-            )
         resumed = (root / "project.json").exists()
         if not resumed:
             from dira import loop  # the loop's imports (sklearn, pandas) stay off the status path

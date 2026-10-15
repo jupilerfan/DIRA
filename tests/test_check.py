@@ -128,3 +128,9 @@ def test_subclasses_must_hang_off_a_class(tmp_path, world):
     cfg = make_project_dir(tmp_path / "b", world, subclasses={"field": ["hay", "water"]})
     out = check.check(cfg)
     assert not out["ok"] and "subclass 'water' is already a class" in out["errors"][0]
+
+
+def test_a_pipeline_from_before_the_move_names_the_fix(project_dir):
+    project_dir.pipeline_path.write_text("from dira import RasterDataset\n")
+    with pytest.raises(ImportError, match="examples/dira_examples"):
+        pipelinefile.load_pipeline(project_dir)

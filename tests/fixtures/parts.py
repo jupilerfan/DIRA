@@ -154,6 +154,9 @@ class TiledWorld(World):
     def version(self, row0, col0, rows, cols) -> str:
         return f"world|{self.epoch}"
 
+    def grid_spec(self) -> dict:
+        return {"side": int(self.side), "unit_m": float(self.unit_m)}
+
 
 class UnitMeans:
     """Each band's mean over a unit."""

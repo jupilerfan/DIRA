@@ -17,6 +17,11 @@ from dira.core import Pipeline
 # names a pipeline.py from before Oct 2026 may use, and what they are now
 OLD_WORDS = {k: v for k, v in OLD_KEYS.items() if "_" in k} | {"encode_block": "encode_box"}
 OLD_WORD = re.compile(r"\b(" + "|".join(OLD_WORDS) + r")\b")
+# what a pipeline.py written before Oct 2026 imports from `dira` that is now in examples/
+MOVED = re.compile(
+    r"Dataset|Tiles|Sentinel|Landsat|Encoder|Trainer|Sampler|dira\.(raster|tiles|datasets|"
+    r"encoders|trainers|samplers\.(judge|mistake|uncertainty|diversity))"
+)
 
 
 def require(path: Path) -> None:
@@ -36,7 +41,17 @@ def import_module(path: Path):
     mod = importlib.util.module_from_spec(spec)
     sys.modules["dira_pipeline"] = mod
     src = OLD_WORD.sub(lambda m: OLD_WORDS[m[0]], path.read_text())  # one from before tiles
-    exec(compile(src, str(path), "exec"), mod.__dict__)  # nosec B102
+    try:
+        exec(compile(src, str(path), "exec"), mod.__dict__)  # nosec B102
+    except ImportError as exc:
+        if MOVED.search(str(exc)):
+            raise ImportError(
+                f"{path} imports a part DIRA shipped before Oct 2026 ({exc}). The parts are in "
+                "the DIRA repository's examples/dira_examples now: copy the ones you use next to "
+                "the pipeline and import them from there. A saved run keeps its own copy of "
+                "pipeline.py in dira/runs/<name>/: change the imports there too."
+            ) from exc
+        raise
     return mod
 
 
@@ -47,7 +62,15 @@ def load_pipeline(cfg: Config, path: Path | None = None) -> Pipeline:
     build = getattr(mod, "build", None)
     if build is None:
         raise AttributeError(f"{path} defines no build(cfg)")
-    pipeline = build(cfg)
+    try:
+        pipeline = build(cfg)
+    except TypeError as exc:
+        if "'sampler'" not in str(exc):
+            raise
+        raise TypeError(
+            f"{path}: Pipeline(sampler=...) is gone since Oct 2026; pass the whole list, "
+            "samplers=[...]"
+        ) from exc
     if not isinstance(pipeline, Pipeline):
         raise TypeError(f"{path}: build(cfg) returned {type(pipeline).__name__}, not a Pipeline")
     return pipeline

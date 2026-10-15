@@ -53,8 +53,14 @@ All notable changes to DIRA are listed here. The format follows
 - The server instructions give the goal and pointers, not a script, and speak of imagery, not
   one GeoTIFF. The Dataset contract has the tile hooks the loop calls on a tiled dataset
   (`arrived_tiles`, `refresh`, `tile_boxes`, `valid_at`, `version`, `grid_spec`, `attach`), with
-  defaults for a grid whose every tile is there from the start. A model bundle pickles the
-  encoder with the pipeline's datasets.
+  defaults for a grid whose every tile is there from the start; on a tiled dataset `valid` and
+  `unit_xy` are lookups that read tile by tile, never arrays over the whole grid, and the
+  default `version` asks a tiled dataset to say what a box reads. A tiled run pins its grid
+  (`[project] grid`) when it is created. A model bundle pickles the encoder with the pipeline's
+  datasets, and names a missing source for the map's own imagery.
+- A run cannot start while another run of the project is live, a trial deletes the last trial
+  only once it can start, and a resumed worker clears the earlier end marks. A pipeline.py that
+  imports a part DIRA no longer ships says where it went.
 - A capped tiled run (`[project] max_tiles`) picks its tiles by the last map's class entropy:
   until the cap each iteration adds new tiles, then the 10% of mapped tiles whose map is least
   mixed (entropy over every class) give way to tiles never mapped, at least one. A tile that

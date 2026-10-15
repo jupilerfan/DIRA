@@ -141,13 +141,20 @@ class Pool:
 
 
 def fill(
-    samplers, ctx: SampleContext, pool: np.ndarray, n: int, queued=(), spare: int = 0
+    samplers,
+    ctx: SampleContext,
+    pool: np.ndarray,
+    n: int,
+    queued=(),
+    spare: int = 0,
+    returned: dict[str, int] | None = None,
 ) -> list[tuple[str, Pick]]:
     """The batch as (sampler name, pick): each sampler in turn is asked for the slots the ones
     before left, and DIRA keeps the first of its picks it can use. A unit pick needs a unit of
     `pool` that is not queued and not picked already, and unlabeled unless `meta["review"]`
     asks for a review of its label. An area pick needs a quadtree path and a `hint`. The last
-    sampler fills up to `spare` more after the batch: entries past `n` are not the batch."""
+    sampler fills up to `spare` more after the batch: entries past `n` are not the batch.
+    `returned`, if given, gets how many picks each sampler that was asked returned."""
     labeled = {int(u) for u in labeled_units(ctx)}
     taken = {int(u) for u in queued}
     new = Pool(pool)
@@ -159,7 +166,10 @@ def fill(
             continue
         require_signature(s)
         name = name_of(s)
-        for p in s.pick(ctx, limit - len(out)):
+        picks = list(s.pick(ctx, limit - len(out)))
+        if returned is not None:
+            returned[name] = len(picks)
+        for p in picks:
             if len(out) >= limit:
                 break
             if not isinstance(p, Pick):

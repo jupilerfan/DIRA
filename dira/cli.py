@@ -88,14 +88,16 @@ def setup(
         "colors": [c.strip() for c in colors.split(",")] if colors else None,
         "brief": "provided" if brief == "provided" else None,  # dira/BRIEF.md is written
     }
-    if any(v is not None for v in extra.values()):
-        config.save(h, project=extra)
-    out = mcp_server.setup(
+    if brief == "provided" and not (kw.get("brief_text") or (h / config.BRIEF).exists()):
+        raise click.ClickException("--brief provided needs --brief-text or dira/BRIEF.md")
+    out = mcp_server.setup(  # its checks first: nothing is saved for a refused setup
         imagery=list(imagery) or None,
         classes=[c.strip() for c in classes.split(",") if c.strip()] if classes else None,
         brief="research" if brief == "research" else "infer" if brief == "infer" else None,
         **kw,
     )
+    if any(v is not None for v in extra.values()):
+        config.save(h, project=extra)
     _echo(out)
 
 
@@ -133,11 +135,14 @@ def run(
         return
     from dira import loop
     from dira.agents import runner
+    from dira.core import write_atomic
     from dira.project import Project
 
     project = Project(Path(root))
-    if not holds_lock and not runctl.hold(project.root):
-        raise click.ClickException(f"already running (pid {runctl.read_pid(project.root)})")
+    if not holds_lock:
+        if not runctl.hold(project.root):
+            raise click.ClickException(f"already running (pid {runctl.read_pid(project.root)})")
+        write_atomic(project.root.parent / runctl.LAST, project.root.name)  # status follows it
 
     def on_term(signum, frame) -> None:
         runner.kill_live()

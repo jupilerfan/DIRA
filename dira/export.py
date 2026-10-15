@@ -87,6 +87,7 @@ def write_map(project: Project, t: int, out: Path) -> Path:
 def write_tiles(project: Project, t: int, out: Path) -> Path:
     """A tiled run's map as one COG per tile under `out/tiles/` (the tiles holding a mapped
     unit; the rest are gone), listed in `out/tiles.json`."""
+    from rasterio import CRS
     from rasterio.transform import Affine
 
     from dira.predict import write_codes
@@ -116,7 +117,7 @@ def write_tiles(project: Project, t: int, out: Path) -> Path:
             old.unlink()
     index = {
         "iteration": t,
-        "crs": ds.crs.to_string(),
+        "crs": CRS.from_user_input(ds.crs).to_string(),  # a dataset may declare a string
         "unit_m": ds.unit_m,
         "grid": ds.grid_spec(),
         "domain_units": len(mc),

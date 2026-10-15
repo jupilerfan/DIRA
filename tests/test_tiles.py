@@ -297,3 +297,45 @@ def test_tiled_loop_iteration_with_fake_agents(image, tmp_path, monkeypatch):
             assert np.isin(quadtree.unit_grid(ds, m["path"]), units).any()
     out = Path(p.meta["out_dir"])
     assert (out / "tiles.json").exists() and (out / "labels.geojson").exists()
+
+
+def test_a_tiled_dataset_never_builds_whole_grid_arrays_and_pins_its_grid(image, tmp_path):
+    every = World(image, 10.0).tile_ids()
+    arrive(image, every[:-1])
+    ds = TiledWorld(image, unit_m=10.0)
+    last = int(ds.n_units) - 1  # in the tile that has not arrived
+    assert not isinstance(ds.valid, np.ndarray) and not isinstance(ds.unit_xy, np.ndarray)
+    assert ds.valid[[0, last]].tolist() == [True, False] and ds.unit_xy[[0]].shape == (1, 2)
+    assert ds.tile_of([0, last]).tolist() == [every[0], None]
+    assert not len(ds.units_of_tiles([every[-1]]))
+    p = tiled_project(tmp_path, image)
+    assert (
+        config.load(p.project_dir).project["grid"] == ds.grid_spec() == p.snapshot.project["grid"]
+    )
+
+
+def test_a_tiled_dataset_must_say_what_a_box_reads(image, tmp_path):
+    from tests.fixtures.parts import PIPELINE
+
+    cfg = write_project(tmp_path / "dira", image, tiled=True)
+    cfg.pipeline_path.write_text(
+        PIPELINE.replace("from tests.fixtures.parts import build  # noqa: E402,F401\n", "")
+        + """
+import dira  # noqa: E402
+from tests.fixtures.parts import Forest, LeastSure, TiledWorld, UnitMeans  # noqa: E402
+
+
+class Unversioned(TiledWorld):
+    version = dira.Dataset.version
+
+
+def build(cfg):
+    data = Unversioned(cfg.image, unit_m=10.0)
+    return dira.Pipeline(
+        name=cfg.name, classes=["a", "b"], datasets=[data], encoder=UnitMeans(data),
+        trainer=Forest(), samplers=[LeastSure()],
+    )
+"""
+    )
+    out = check.check(config.load(cfg.project_dir))
+    assert out["failed"] == "encoder" and "implement version" in out["errors"][0]

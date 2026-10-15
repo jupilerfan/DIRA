@@ -87,9 +87,13 @@ def load_bundle(path: Path, sources: dict | None = None) -> Bundle:
         from dira.pipelinefile import import_module  # the module the encoder was pickled from
 
         import_module(path / "pipeline.py")
+    if not (path / "parts.pkl").exists():
+        raise FileNotFoundError(f"{path} is a bundle from before Oct 2026: save it again")
     encoder, datasets = pickle.loads((path / "parts.pkl").read_bytes())  # nosec B301
     model = pickle.loads((path / "model.pkl").read_bytes())  # nosec B301
     b = Bundle(encoder, model, meta, datasets)
+    if sources is not None and datasets[0].name not in sources:  # the map's own imagery
+        raise KeyError(f"no source for {datasets[0].name!r}; sources name {sorted(sources)}")
     for ds in b.datasets:
         if sources is not None and ds.name in sources:
             ds.attach(sources[ds.name])

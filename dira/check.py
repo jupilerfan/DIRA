@@ -148,6 +148,9 @@ def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray):
         from dira.domain import UnitMap
 
         box, units = _box(pipeline.dataset)
+        if not hasattr(pipeline.encoder, "version"):
+            raise TypeError("a tiled dataset's encoder needs version(row0, col0, rows, cols)")
+        pipeline.encoder.version(*box)  # ty: ignore[call-non-callable]  # the feature cache key
         F = pipeline.encoder.encode_box(*box)  # ty: ignore[unresolved-attribute]
         X = UnitMap(units, np.asarray(F, dtype=np.float32), np.nan)
         sample = np.asarray(X[pool], dtype=np.float32)
@@ -214,7 +217,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
 
     from dira.domain import UnitMap
     from dira.project import LABEL_COLUMNS
-    from dira.samplers import SampleContext, fill, name_of
+    from dira.samplers import SampleContext, fill, name_of, require_signature
 
     ds = pipeline.dataset
     rng = np.random.default_rng(0)
@@ -231,19 +234,19 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
-    filled = fill(pipeline.samplers, ctx, cand, n)
-    picked = len(filled)
+    returned: dict[str, int] = {}
+    picked = len(fill(pipeline.samplers, ctx, cand, n, returned=returned))
+    for s in pipeline.samplers:  # one the full batch left unasked is asked alone, once
+        if name_of(s) not in returned:
+            require_signature(s)
+            returned[name_of(s)] = len(s.pick(ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
     if n and not picked:
         raise ValueError("no sampler picked a unit")
     names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
-    # a sampler that needs the run (an agent, its files) picks nothing here; one the batch left
-    # unasked is asked alone
-    named = {name for name, _ in filled}
-    out["untested"] += [
-        name_of(s) for s in pipeline.samplers if name_of(s) not in named and not s.pick(ctx, n)
-    ]
+    # a sampler that needs the run (an agent, its files) picks nothing here
+    out["untested"] += [name for name in names if not returned[name]]
 
 
 def _subclasses(pipeline) -> None:

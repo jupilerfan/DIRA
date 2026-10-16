@@ -51,9 +51,13 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
         if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
             raise ValueError(f"{ds.name}.read at {ll}, {w} m is not a square: {arr.shape}")
     first = next(iter(ds.bands))
-    one = ds.read(*ll, widths[-1], [first], None)
-    if one.ndim != 4 or one.shape[1] != 1:
-        raise ValueError(f"{ds.name}.read(bands=[{first!r}]) -> {one.shape}, expected (T, 1, H, W)")
+    last = [len(ds.times) - 1] if ds.times else None  # a series also reads one date
+    one = ds.read(*ll, widths[-1], [first], last)
+    if one.ndim != 4 or one.shape[1] != 1 or (last and one.shape[0] != 1):
+        raise ValueError(
+            f"{ds.name}.read(bands=[{first!r}], times={last}) -> {one.shape}, "
+            f"expected ({'1' if last else 'T'}, 1, H, W)"
+        )
 
 
 CHECK_UNITS = 32  # the box a tiled check encodes: the contract, not the whole area

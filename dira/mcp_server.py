@@ -24,6 +24,8 @@ the labels, and Samplers pick where to label next.
 
 Help the user design a good loop for their mapping task, then write it and test it with them.
 Propose a simple design that works well, and add to it when a trial shows a need.
+A run trains on few labels (labelers x iterations, often tens to a few hundred) and maps every
+unit. A unit can be as small as one input pixel: labelers see it outlined inside a wider view.
 The imagery can come as one file or many: by band, by date, by tile, or any other split.
 Before you write pipeline.py, tell the user your design in plain words, a line or two for each
 part: how the Dataset reads the imagery, which features the Encoder computes and why, the
@@ -122,7 +124,9 @@ Implement one method:
   `bands` names the bands to return, in that order (`None`: every band). `times` holds 0-based
   indices into `times` (`None`: every step; static data returns `T = 1`). `px` is the pixels
   per side of the result (`None`: the native resolution); the judge's views and the explore
-  views ask for wide squares at `px` = 448, so serve them from overviews.
+  views ask for wide squares at `px` = 448, so serve them from overviews. A read at
+  `center(unit)`, `unit_m` wide, must cover exactly that unit: the place the encoder's row for
+  the unit describes.
 
 DIRA does the rest. It evaluates formulas such as NDVI, asking `read` only for the bands they
 use. It lays the map's grid of `unit_m` units over `bounds` (`grid_shape() -> (rows, cols)`),

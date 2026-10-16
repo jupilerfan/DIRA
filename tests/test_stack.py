@@ -4,11 +4,12 @@
 """A Dataset with a time axis gets the `read` tool's per-date tables, statistics over time and
 images of chosen dates."""
 
+import copy
 import inspect
 
 import pytest
 
-from dira import read
+from dira import check, read
 from tests.fixtures import at_site, rasters
 from tests.fixtures.parts import World
 
@@ -44,3 +45,15 @@ def test_read_tool_serves_the_series(stack):
     for bad in (["2025-01-01"], [2], ["June"]):  # no image then; no step numbers; not a date
         with pytest.raises(ValueError):
             read_(period=bad)
+
+
+def test_check_reads_one_date_of_a_series(stack):
+    ll = stack.center(_unit(stack))
+    check._declared(stack, ll, (stack.unit_m,))
+    every = copy.copy(stack)  # a read that ignores `times` returns every date
+    every.read = lambda lon, lat, w, bands=None, times=None, px=None: World.read(
+        stack, lon, lat, w, bands, None, px
+    )
+    t = len(stack.times)
+    with pytest.raises(ValueError, match=rf"times=\[{t - 1}\]\) -> \({t}, 1,"):
+        check._declared(every, ll, (stack.unit_m,))

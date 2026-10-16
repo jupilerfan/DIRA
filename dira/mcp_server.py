@@ -23,6 +23,7 @@ CLI) label the tasks, an Encoder turns imagery into features, a Trainer learns a
 the labels, and Samplers pick where to label next.
 
 Help the user design a good loop for their mapping task, then write it and test it with them.
+Propose a simple design that works well, and add to it when a trial shows a need.
 The imagery can come as one file or many: by band, by date, by tile, or any other split.
 Before you write pipeline.py, tell the user your design in plain words, a line or two for each
 part: how the Dataset reads the imagery, which features the Encoder computes and why, the
@@ -95,7 +96,7 @@ Every dataset declares these attributes:
 
 - `description`: the first sentence agents read about the imagery.
 - `bands: dict[str, str]`: band names and their descriptions, in the order `read` returns them.
-- `unit_m: float`: the width of the square a read averages and outlines, in meters. For the
+- `unit_m: float`: the side of the square a read at a unit covers, in meters. For the
   pipeline's own imagery it is also the map's pixel.
 
 The pipeline's own imagery (the first dataset) also says where the map lies:
@@ -174,10 +175,9 @@ Provide `encode_all()`, which returns a `float32` array of shape `(n_units, d)`:
 unit and one column per feature. NaN values are allowed; training replaces them with median
 values.
 
-For large rasters, return a `numpy.memmap` so the array can be read from disk without loading
-it all into memory. PyTorch must never load in the main DIRA process (its OpenMP clashes with
-scikit-learn's): run such an encoder as a `python -m ...` command that writes a `.npy` file, and
-memory-map that file.
+The array can be a `numpy.memmap`, read from disk. PyTorch must never load in the main DIRA
+process (its OpenMP clashes with scikit-learn's): run such an encoder as a `python -m ...`
+command that writes a `.npy` file, and memory-map that file.
 
 ## Trainer
 
@@ -242,8 +242,8 @@ the batch slots that remain. A sampler can also use:
 
 ## More
 
-dira://contracts/more covers tiled datasets (areas too large for one array, or tiles that
-arrive over time) and practice places for labelers.
+dira://contracts/more covers tiled datasets (a map built tile by tile, never as one array)
+and practice places for labelers.
 """
 MORE = """\
 # DIRA interface reference: more

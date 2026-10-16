@@ -64,7 +64,6 @@ def inspect(paths: tuple[str, ...]) -> None:
 @click.option("--judge-model")
 @click.option("--effort")
 @click.option("--budget-usd", type=float)
-@click.option("--brief", type=click.Choice(config.BRIEFS))
 @click.option("--brief-text", help="Brief text to save in dira/BRIEF.md.")
 @click.option("--home")
 def setup(
@@ -74,7 +73,6 @@ def setup(
     description: str | None,
     iters_per_epoch: int | None,
     colors: str | None,
-    brief: str | None,
     **kw,
 ) -> None:
     """Save the run settings. dira/pipeline.py is yours to write."""
@@ -86,14 +84,10 @@ def setup(
         "description": description.strip() if description else None,
         "iters_per_epoch": iters_per_epoch,
         "colors": [c.strip() for c in colors.split(",")] if colors else None,
-        "brief": "provided" if brief == "provided" else None,  # dira/BRIEF.md is written
     }
-    if brief == "provided" and not (kw.get("brief_text") or (h / config.BRIEF).exists()):
-        raise click.ClickException("--brief provided needs --brief-text or dira/BRIEF.md")
     out = mcp_server.setup(  # its checks first: nothing is saved for a refused setup
         imagery=list(imagery) or None,
         classes=[c.strip() for c in classes.split(",") if c.strip()] if classes else None,
-        brief="research" if brief == "research" else "infer" if brief == "infer" else None,
         **kw,
     )
     if any(v is not None for v in extra.values()):

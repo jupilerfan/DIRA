@@ -78,10 +78,11 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
 
     out = asyncio.run(go())
     assert out["tools"] == TOOLS and out["prompts"] == ["map"]
-    assert out["resources"] == ["dira://contracts"] and "## Sampler" in out["contracts"]
+    assert out["resources"] == ["dira://contracts", "dira://contracts/more"]
+    assert "## Sampler" in out["contracts"]
     files = out["inspect"]["files"]
     assert out["inspect"]["n_files"] == 1 and files[0]["width"] == 256
-    assert out["inspect"]["missing"] == ["imagery", "classes", "brief"]
+    assert out["inspect"]["missing"] == ["imagery", "classes"]
     assert out["inspect"]["saved"]["runner"]["name"] == "copilot"
     assert out["setup"]["next"].startswith("write dira/pipeline.py")
     assert (

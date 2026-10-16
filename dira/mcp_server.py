@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -123,12 +122,10 @@ Implement one method:
   views ask for wide squares at `px` = 448, so serve them from overviews.
 
 DIRA does the rest. It evaluates formulas such as NDVI, asking `read` only for the bands they
-use. It lays the map's grid over `bounds`: units of `unit_m`, `grid_shape() -> (rows, cols)`
-of them, padded to a square of whole tiles. It finds the units with imagery with one
-low-resolution read per tile, and it gives `n_units`, `n_tiles`, `tile_units`, `tile_ids()`,
-`tile_of(units)` (the id of each unit's tile, `r{row}c{col}`), `units_of_tiles(tiles)` (their
-valid units), `unit_xy` (unit centers) and `center(unit)` (its WGS84 point, where reads at the
-unit go). A dataset can add methods of its own; DIRA does not call them.
+use. It lays the map's grid of `unit_m` units over `bounds` (`grid_shape() -> (rows, cols)`),
+padded to a square of `side` units: a unit's id is `row * side + col` from the top-left,
+`n_units` is `side * side`, and `center(unit)` is its WGS84 point. A dataset can add methods of
+its own; DIRA does not call them.
 
 ```python
 import math
@@ -168,30 +165,6 @@ class Noise(Dataset):
 
 Hold `dira.IO_LOCK` during each read of a raster file. MCP tool calls run on threads, and GDAL
 handles are not thread-safe.
-
-### Tiled datasets
-
-For an area too large for one array, set `tiled = True`. No array over every unit exists then:
-each iteration maps whole tiles (every arrived tile, or with `[project] max_tiles = N` at most N
-of them), the samplers and the judge's views pick from them, and the export writes one COG per
-tile under `out/<name>/tiles/`. A tiled dataset whose tiles arrive over time overrides
-`tile_ids()` (the tiles that can be read now) with `tile_index(units)` (each unit's position in
-that list, -1 off it), `refresh(force=False)` (list them again; a change bumps `epoch`),
-`version(row0, col0, rows, cols)` (what a box of units reads, the key of the feature cache),
-`prefetch(tiles)`, and `grid_spec()` (what pins the grid between runs, saved as
-`[project] grid`). Imagery is found tile by tile (`tile_mask`), never over the whole grid. The
-defaults fit a grid whose every tile is there from the start.
-
-On a tiled dataset the encoder implements, besides or instead of `encode_all`:
-
-- `encode_box(row0, col0, rows, cols) -> (rows * cols, d) float32`: the features of a box of
-  units (row-major), computed from the box alone plus whatever margin it reads itself.
-- `version(row0, col0, rows, cols) -> str`: changes whenever those features would, e.g.
-  `f"my-encoder-v1|{dataset.version(row0 - 1, col0 - 1, rows + 2, cols + 2)}"`.
-
-Features are cached per tile under `cache/tiles/`, keyed by `version`. For large-scale
-inference the encoder and datasets are pickled into a bundle: keep open handles out of their
-state, and implement `attach(source)` on a dataset that must find its files again elsewhere.
 
 ## Encoder
 
@@ -246,24 +219,56 @@ from dira import Pick
 from dira.samplers import open_units
 
 
-class MostConfidentWater:
+class Spread:
     def pick(self, ctx, n):
         units = open_units(ctx)
-        p = ctx.predicted_probs[units][:, 0]  # class 0: water
-        return [Pick(int(u)) for u in units[(-p).argsort()][: 2 * n]]
+        return [Pick(int(u)) for u in ctx.rng.permutation(units)[: 2 * n]]
 ```
 
 `Pipeline.samplers` is a list. After each training step the loop asks each sampler in order for
-the batch slots that remain. A sampler that runs inside the loop's agents can use the run:
+the batch slots that remain. A sampler can also use:
 
-- A judging sampler sets `judge = True` and returns `dira.judge.picks(ctx.project, n)`. On the
-  iteration that closes an epoch (`[project] iters_per_epoch`, default `min(max_iters, 3)`; 0
-  never), a sub-agent using `[runner] judge_model` scores `n_panels` paired imagery-and-map
-  views from 1 to 10, writes judge.json, saves its findings to memory, and posts up to three
-  areas whose hint says what to look for.
-- `ctx.project.it_dir() / "oof.parquet"` holds the out-of-fold predictions of the labeled
-  units (`unit`, `label`, `predicted`, `confidence`): a sampler can post reviews of the labels
-  the model disputes.
+- `dira.judge.picks(ctx.project, n)`, from a sampler with `judge = True`: once per epoch
+  (`[project] iters_per_epoch`; 0 never) a judge agent scores views of the map and returns up
+  to three areas to recheck, each with a hint.
+- `ctx.project.it_dir() / "oof.parquet"`: the out-of-fold predictions of the labeled units
+  (`unit`, `label`, `predicted`, `confidence`).
+
+## Brief
+
+`dira/BRIEF.md`, if present, is what every labeler reads first. Keep it under a page.
+
+## More
+
+dira://contracts/more covers tiled datasets (areas too large for one array, or tiles that
+arrive over time) and practice places for labelers.
+"""
+MORE = """\
+# DIRA interface reference: more
+
+## Tiled datasets
+
+For an area too large for one array, set `tiled = True`. No array over every unit exists then:
+each iteration maps whole tiles (every arrived tile, or with `[project] max_tiles = N` at most N
+of them), the samplers and the judge's views pick from them, and the export writes one COG per
+tile under `out/<name>/tiles/`. A tiled dataset whose tiles arrive over time overrides
+`tile_ids()` (the tiles that can be read now) with `tile_index(units)` (each unit's position in
+that list, -1 off it), `refresh(force=False)` (list them again; a change bumps `epoch`),
+`version(row0, col0, rows, cols)` (what a box of units reads, the key of the feature cache),
+`prefetch(tiles)`, and `grid_spec()` (what pins the grid between runs, saved as
+`[project] grid`). Imagery is found tile by tile (`tile_mask`), never over the whole grid. The
+defaults fit a grid whose every tile is there from the start.
+
+On a tiled dataset the encoder implements, besides or instead of `encode_all`:
+
+- `encode_box(row0, col0, rows, cols) -> (rows * cols, d) float32`: the features of a box of
+  units (row-major), computed from the box alone plus whatever margin it reads itself.
+- `version(row0, col0, rows, cols) -> str`: changes whenever those features would, e.g.
+  `f"my-encoder-v1|{dataset.version(row0 - 1, col0 - 1, rows + 2, cols + 2)}"`.
+
+Features are cached per tile under `cache/tiles/`, keyed by `version`. For large-scale
+inference the encoder and datasets are pickled into a bundle: keep open handles out of their
+state, and implement `attach(source)` on a dataset that must find its files again elsewhere.
 
 ## Practice (optional)
 
@@ -279,20 +284,7 @@ with:
   `classes` (answer names, lower case), far enough from `avoid` (the labeler's site) not to
   share its field, and that class.
 
-Each try goes to `practice.jsonl` in the job's run directory. `[ablation] practice = false`
-withholds the tools.
-
-## Brief (dira/BRIEF.md)
-
-Keep the brief under one page and use these two sections. Every labeler reads it before
-labeling its first location.
-
-```
-# Area brief
-One paragraph about the region's landscape, season, and land use when the imagery was taken.
-# Labeling heuristics
-One line per class: how it looks in these bands at this resolution, and similar-looking classes.
-```
+Each try goes to `practice.jsonl` in the job's run directory.
 """
 server = MCPServer("dira", instructions=INSTRUCTIONS)
 
@@ -326,7 +318,6 @@ def setup(
     name: str | None = None,
     unit_m: float | None = None,
     tile_m: float | None = None,
-    brief: Literal["infer", "research"] | None = None,
     brief_text: str | None = None,
     labelers: int | None = None,
     runner: str | None = None,
@@ -341,9 +332,9 @@ def setup(
     `imagery` lists the files, folders or patterns that the Datasets in dira/pipeline.py read.
     `unit_m` (the map's pixel) and `tile_m` (the tile that cross-validation holds out whole)
     are in meters; pipeline.py reads them from cfg. `labelers` is the number of Labelers for
-    each iteration. `brief` is infer (from the imagery) or research (then write dira/BRIEF.md);
-    `brief_text` saves the user's own brief. Other keys of dira/config.toml (colors, a
-    description of the imagery, the judge every N iterations) can be edited in the file.
+    each iteration. `brief_text` saves dira/BRIEF.md, the labelers' brief. Other keys of
+    dira/config.toml (colors, a description of the imagery, the judge every N iterations) can
+    be edited in the file.
     Return the cost estimate of the big run and the next step.
     """
     if classes is not None and len(classes) < 2:
@@ -358,7 +349,6 @@ def setup(
         "name": name,
         "unit_m": unit_m,
         "tile_m": tile_m,
-        "brief": "provided" if brief_text else brief,
         "labelers": labelers,
         "max_iters": max_iters,
         "budget_usd": budget_usd,
@@ -387,9 +377,7 @@ def setup(
             f"run '{cfg.name}' exists and keeps the settings it was created with; run() "
             "resumes it, setup(name=...) starts a new run"
         )
-    if config.brief_pending(cfg):
-        todo = "write dira/BRIEF.md (an area brief, then labeling heuristics)"
-    elif not cfg.pipeline_path.exists():
+    if not cfg.pipeline_path.exists():
         todo = "write dira/pipeline.py (see dira://contracts), then check()"
     else:
         todo = "check()"
@@ -456,8 +444,14 @@ def stop() -> dict:
 
 @server.resource("dira://contracts", mime_type="text/markdown")
 def contracts() -> str:
-    """Read the component interfaces, a pipeline.py example, and the labeler brief format."""
+    """Read the component interfaces and a pipeline.py example."""
     return CONTRACTS
+
+
+@server.resource("dira://contracts/more", mime_type="text/markdown")
+def contracts_more() -> str:
+    """Read the interfaces of tiled datasets and practice places."""
+    return MORE
 
 
 @server.prompt(name="map", description="Map imagery with DIRA, starting without labels")

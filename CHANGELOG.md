@@ -47,11 +47,14 @@ All notable changes to DIRA are listed here. The format follows
   and `description`, `times`, `bands`, `iters_per_epoch` and `colors` live in config.toml (the
   CLI options still save them). `image` is `imagery`, a list of files, folders or patterns; an
   old `image` key still reads. `inspect(paths)` reports facts about the files and no suggestion.
+- `setup(brief=infer|research)` and the CLI's `--brief` are gone: `dira/BRIEF.md`, if present, is
+  what every labeler reads first, in any form; `brief_text` still saves it.
 
 ### Changed
 
 - The server instructions give the goal and pointers, not a script, and speak of imagery, not
-  one GeoTIFF. The Dataset contract has the tile hooks the loop calls on a tiled dataset
+  one GeoTIFF. The assistant tells the user its design for each part and waits for a yes before
+  it writes pipeline.py. Tiled datasets and practice places moved to `dira://contracts/more`. The Dataset contract has the tile hooks the loop calls on a tiled dataset
   (`arrived_tiles`, `refresh`, `tile_boxes`, `valid_at`, `version`, `grid_spec`, `attach`), with
   defaults for a grid whose every tile is there from the start; on a tiled dataset `valid` and
   `unit_xy` are lookups that read tile by tile, never arrays over the whole grid, and the

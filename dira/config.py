@@ -50,8 +50,7 @@ ABLATION: dict[str, Any] = {
     "at": True,
     "practice": True,
 }
-ASKED = ("imagery", "classes", "brief")  # the keys without a default: the agent asks for them
-BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed
+ASKED = ("imagery", "classes")  # the keys without a default: the agent asks for them
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 48
 EPOCH_ITERS = 3  # the judge reviews the map every this many iterations, at most max_iters
@@ -116,10 +115,6 @@ class Config:
     @property
     def pipeline_path(self) -> Path:
         return self.project_dir / "pipeline.py"
-
-    @property
-    def brief_path(self) -> Path:
-        return self.project_dir / BRIEF
 
 
 def upgraded(data: dict) -> dict:
@@ -263,11 +258,6 @@ def trial(
     run = {"labeler_model": labeler_model, "judge_model": judge_model, "effort": effort}
     run = {k: v for k, v in run.items() if v}
     return Config(cfg.project_dir, merge(cfg.data, {"project": project, "runner": run}), cfg.layers)
-
-
-def brief_pending(cfg: Config) -> bool:
-    """The agent promised to research a brief and has not written it yet."""
-    return cfg.project.get("brief") == "research" and not cfg.brief_path.exists()
 
 
 def ablation_for(cfg: Config) -> dict[str, Any]:

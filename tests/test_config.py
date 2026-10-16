@@ -36,7 +36,7 @@ def test_layers_merge_and_round_trip(tmp_path, monkeypatch):
     assert cfg.image == (tmp_path / "a.tif").resolve() and cfg.name == "a"  # the old key reads
     assert cfg.imagery == [cfg.image]
     assert cfg.run_root == home / "runs" / "a" and cfg.out_dir == home / "out" / "a"
-    assert config.missing(cfg) == ["brief"] and "brief" not in cfg.project
+    assert config.missing(cfg) == []
     text = (home / "config.toml").read_text()
     assert "[project]" in text and 'classes = ["x", "y"]' in text and "[advanced]" in text
     assert "name" not in cfg.layers["project"]["project"]

@@ -19,7 +19,6 @@ import sys
 import time
 from pathlib import Path
 
-from dira import config
 from dira.config import Config
 from dira.core import write_atomic
 from dira.project import Project
@@ -119,10 +118,6 @@ def start(
     other, other_root = current(cfg)
     if other_root != root and live(other_root):  # status and stop follow one run at a time
         raise RuntimeError(f"run '{other}' is live: stop() it first")
-    if config.brief_pending(cfg):
-        raise RuntimeError(
-            "brief=research but dira/BRIEF.md is missing: write it, or setup(brief='infer')"
-        )
     if fresh and (root / "project.json").exists():
         from dira import pipelinefile
 

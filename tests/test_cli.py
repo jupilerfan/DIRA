@@ -27,7 +27,7 @@ def test_setup_saves_the_settings_scripts_pass(tmp_path, world):
     r = CliRunner().invoke(
         main,
         ["setup", "--home", str(home), "--image", str(world), "--classes", "a,b",
-         "--unit-m", "8", "--tile-m", "64", "--brief", "infer", "--description", "a world",
+         "--unit-m", "8", "--tile-m", "64", "--description", "a world",
          "--colors", "#000000,#ffffff", "--iters-per-epoch", "2"],
     )  # fmt: skip
     assert r.exit_code == 0, r.output

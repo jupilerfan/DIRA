@@ -28,6 +28,8 @@ Before you write pipeline.py, tell the user your design in plain words, a line o
 part: how the Dataset reads the imagery, which features the Encoder computes and why, the
 Trainer, and what each Sampler picks. Wait for the user's yes or changes. Ask again before you
 change a part. dira://contracts says what each part must provide.
+Offer to write dira/BRIEF.md with the user: what the labelers should know about the area and
+how to tell the classes apart, researched on the web if they want.
 
 Pointers:
 - inspect(paths) gives facts about the files and the installed CLIs.

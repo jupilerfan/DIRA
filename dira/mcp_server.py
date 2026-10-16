@@ -25,8 +25,10 @@ the labels, and Samplers pick where to label next.
 
 Help the user design a good loop for their mapping task, then write it and test it with them.
 The imagery can come as one file or many: by band, by date, by tile, or any other split.
-Propose what fits the task and the files, and build what the user has in mind.
-dira://contracts says what each part must provide.
+Before you write pipeline.py, tell the user your design in plain words, a line or two for each
+part: how the Dataset reads the imagery, which features the Encoder computes and why, the
+Trainer, and what each Sampler picks. Wait for the user's yes or changes. Ask again before you
+change a part. dira://contracts says what each part must provide.
 
 Pointers:
 - inspect(paths) gives facts about the files and the installed CLIs.

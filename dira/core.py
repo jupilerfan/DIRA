@@ -10,9 +10,10 @@ from __future__ import annotations
 import json
 import os
 import threading
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any
 
 import numpy as np
 
@@ -21,36 +22,35 @@ from dira.dataset import Dataset
 from dira.samplers import Sampler
 
 
-class Encoder(Protocol):
-    def encode_all(self) -> np.ndarray:
-        """Features for every unit, shape (n_units, d), float32, NaN allowed."""
-        ...
+class Encoder(ABC):
+    """
+    Provide `encode_all()`, which returns a `float32` array of shape `(n_units, d)`: one row per
+    unit and one column per feature. NaN values are allowed; training replaces them with median
+    values.
+
+    The array can be a `numpy.memmap`, read from disk. PyTorch must never load in the main DIRA
+    process (its OpenMP clashes with scikit-learn's): run such an encoder as a `python -m ...`
+    command that writes a `.npy` file, and memory-map that file.
+    """
+
+    @abstractmethod
+    def encode_all(self) -> np.ndarray: ...
 
 
-class Model(Protocol):
-    def predict_proba(self, X: np.ndarray) -> np.ndarray: ...
+class Trainer(ABC):
+    """
+    Provide `fit(X, y, w) -> model`. The model must provide `predict_proba(X) -> (n, k)`, returning
+    one probability per sample and class.
 
+    The `y` array contains consecutive class codes from 0 to k-1 for the classes present in this
+    fit. The `w` array contains one weight per sample: the class-balance weight multiplied by the
+    labeler's confidence.
 
-class Trainer(Protocol):
-    def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> Model:
-        """y holds contiguous class codes 0..k-1 present in this fit."""
-        ...
+    To use a scikit-learn classifier, return `clf.fit(X, y, sample_weight=w)` from `fit`.
+    """
 
-
-class Practice(Protocol):
-    """Places of another period whose class is known, where an unsure labeler practices: it
-    reads one with `imagery`, answers, and sees the class (`dira.practice`)."""
-
-    imagery: Dataset  # what `read` serves at a practice place: the period the classes describe
-    period: str  # how the labeler hears that period, e.g. "2024"
-
-    def find_place(
-        self, classes: list[str], rng: np.random.Generator, avoid: tuple[float, float]
-    ) -> tuple[float, float, str]:
-        """A WGS84 (lon, lat) whose class is one of `classes` (answer names, lower case), far
-        enough from the point `avoid` (the labeler's site) not to share its field, and that
-        class."""
-        ...
+    @abstractmethod
+    def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> Any: ...
 
 
 @dataclass
@@ -64,8 +64,6 @@ class Pipeline:
     colors: list[str] = field(default_factory=list)
     # answers a labeler may give instead of a class, stored as that class: {"other": ["water"]}
     subclasses: dict[str, list[str]] = field(default_factory=dict)
-    # places of another period with known classes, for the `practice` tool; None: no practice
-    practice: Practice | None = None
 
     def codes(self) -> dict[str, int]:
         """Lower-cased class and subclass names to the class code an answer is stored as."""

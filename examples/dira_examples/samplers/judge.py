@@ -6,11 +6,11 @@ runs and its tasks become area picks, each a quadtree path with the task in `met
 
 from __future__ import annotations
 
-from dira import judge
+from dira import Sampler, judge
 from dira.samplers import Pick, SampleContext
 
 
-class JudgeSampler:
+class JudgeSampler(Sampler):
     judge = True  # the run reviews its map with this sampler once per epoch
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:

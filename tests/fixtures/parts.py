@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dira import IO_LOCK, Dataset, Pick, Pipeline
+from dira import IO_LOCK, Dataset, Encoder, Pick, Pipeline, Sampler, Trainer
 from dira.samplers import open_units, scores
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -158,7 +158,7 @@ class TiledWorld(World):
         return {"side": int(self.side), "unit_m": float(self.unit_m)}
 
 
-class UnitMeans:
+class UnitMeans(Encoder):
     """Each band's mean over a unit."""
 
     def __init__(self, ds: World):
@@ -197,7 +197,7 @@ class UnitMeans:
         return f"means|{self.ds.version(row0, col0, rows, cols)}"
 
 
-class Forest:
+class Forest(Trainer):
     """A small random forest."""
 
     def __init__(self, n_estimators: int = 30):
@@ -210,7 +210,7 @@ class Forest:
         return rf.fit(X, y, sample_weight=w)
 
 
-class Judge:
+class Judge(Sampler):
     """The judge reviews the map and posts areas to search."""
 
     judge = True
@@ -221,7 +221,7 @@ class Judge:
         return [] if ctx.project is None else judge.picks(ctx.project, n)
 
 
-class Disputed:
+class Disputed(Sampler):
     """Reviews of the labels the cross-validated model disputes."""
 
     def pick(self, ctx, n):
@@ -248,7 +248,7 @@ class Disputed:
         return out
 
 
-class LeastSure:
+class LeastSure(Sampler):
     """The least certain units."""
 
     def pick(self, ctx, n):

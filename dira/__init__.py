@@ -4,24 +4,22 @@
 """DIRA: Distributed Imagery Reasoning Agents. Turn satellite imagery into a map from zero labels.
 
 The contracts a `dira/pipeline.py` implements: `Pipeline`, `Dataset`, `Encoder`, `Trainer`,
-`Sampler` with `Pick` and `SampleContext`, and `Practice`. DIRA ships no implementation of
-them; the examples folder of the repository shows some.
+`Sampler` with `Pick` and `SampleContext`. DIRA ships no implementation of them; the examples
+folder of the repository shows some.
 """
 
 from __future__ import annotations
 
-from dira.core import Encoder, Model, Pipeline, Practice, Trainer
+from dira.core import Encoder, Pipeline, Trainer
 from dira.dataset import IO_LOCK, Dataset
 from dira.samplers import Pick, SampleContext, Sampler
 
 __version__ = "0.1.0"
 __all__ = [
     "Pipeline",
-    "Practice",
     "Dataset",
     "Encoder",
     "IO_LOCK",
-    "Model",
     "Trainer",
     "Pick",
     "SampleContext",

@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from dira import check, chips, read
-from dira.core import Pipeline
+from dira.core import Encoder, Pipeline
 from dira.dataset import Dataset
 from dira.mcp_server import CONTRACTS
 from tests.fixtures import at_site, is_red, png_array, rasters
@@ -208,7 +208,7 @@ def test_minimal_custom_dataset_passes_check():
     assert xy.shape == (4096, 2) and xy[0].tolist() == [400005.0, 4299995.0]
     assert -77 < ll[0] < -75 and 38 < ll[1] < 39
     encoder = type(
-        "Means", (), {"encode_all": lambda self: np.zeros((ds.n_units, 1), np.float32)}
+        "Means", (Encoder,), {"encode_all": lambda self: np.zeros((ds.n_units, 1), np.float32)}
     )()
     pipeline = Pipeline("t", CLASSES, [ds, base], encoder, Forest(), [LeastSure()], COLORS)
     out = {"timings": {}}

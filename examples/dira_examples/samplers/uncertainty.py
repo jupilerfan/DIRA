@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from dira import Sampler
 from dira.samplers import Pick, SampleContext, open_units, scores, spacing
 
 
@@ -101,7 +102,7 @@ def with_spares(
 
 
 @dataclass
-class UncertaintySampler:
+class UncertaintySampler(Sampler):
     """The least certain units, split evenly over the predicted classes, `min_sep_m` apart
     (None: the run's `[advanced] min_sep_m`, 14 units by default)."""
 

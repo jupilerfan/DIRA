@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from dira import Sampler
 from dira_examples.samplers.uncertainty import with_spares
 
 if TYPE_CHECKING:
@@ -40,7 +41,7 @@ def standardize(X: np.ndarray, mu: np.ndarray, sd: np.ndarray) -> np.ndarray:
 
 
 @dataclass
-class DiversitySampler:
+class DiversitySampler(Sampler):
     sample: int = 4096  # open units drawn at random and clustered
     k_max: int = 24  # largest k tried; the smallest is the batch size
     min_sep_m: float | None = None  # None: the run's [advanced] min_sep_m

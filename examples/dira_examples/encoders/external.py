@@ -12,8 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
+from dira import Encoder
 
-class SubprocessEncoder:
+
+class SubprocessEncoder(Encoder):
     def __init__(self, command: list[str], path: Path):
         self.command, self.path = [str(c) for c in command], Path(path)
         self._feats: np.ndarray | None = None

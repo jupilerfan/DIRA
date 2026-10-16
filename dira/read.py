@@ -7,11 +7,11 @@ One API for every pipeline: `lon` and `lat` name the place, `dataset` the datase
 pipeline's imagery first, then any extra such as a basemap), `bands` or an `expression` choose what
 to read, `buffer` turns the answer from numbers at the place into an image around it, `period` and
 `stat` select and collapse dates. Every call names its place, and the job's `Places` (its
-allow list) decides whether it may read there: its site, an open practice place, and with
-`[ablation] at` any other point for a dataset that is not `site_only`. Parameters no dataset of
-the pipeline can serve (one dataset, no time axis), or that the run's `[ablation]` withholds
-(`zoom`: one fixed image instead of `buffer`; `bands`: true color only; `timeseries`: the clearest
-step only), are left out of the tool's signature and its description.
+allow list) decides whether it may read there: its site, and with `[ablation] at` any other
+point for a dataset that is not `site_only`. Parameters no dataset of the pipeline can serve
+(one dataset, no time axis), or that the run's `[ablation]` withholds (`zoom`: one fixed image
+instead of `buffer`; `bands`: true color only; `timeseries`: the clearest step only), are left
+out of the tool's signature and its description.
 With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree view of the
 whole region beside the map, for the holder of an explore task. Datasets return arrays through
 `Dataset.read` at a WGS84 point (a unit's center for the site), only the bands a formula names;
@@ -53,31 +53,22 @@ def near(a: tuple[float, float], b: tuple[float, float], m: float) -> bool:
 
 class Places:
     """Where one job's `read` may go, its allow list. The site (the held task's unit, set by a
-    claim, a pin or a defend) takes every dataset but the practice imagery; an open practice
-    place (`dira.practice`) takes the practice imagery only; with `anywhere` (`[ablation] at`),
-    any other point takes every dataset that is not `site_only`. A point within one unit of the
-    site or the practice place reads that place."""
+    claim, a pin or a defend) takes every dataset; with `anywhere` (`[ablation] at`), any other
+    point takes every dataset that is not `site_only`. A point within one unit of the site reads
+    the site."""
 
-    def __init__(self, ds: Dataset, anywhere: bool = True, practice: Dataset | None = None):
-        self.ds, self.anywhere, self.practice = ds, anywhere, practice
+    def __init__(self, ds: Dataset, anywhere: bool = True):
+        self.ds, self.anywhere = ds, anywhere
         self.unit: int | None = None
         self.center: tuple[float, float] | None = None  # the site's WGS84 point
-        self.place: tuple[float, float] | None = None
 
     def site(self, unit: int) -> None:
         self.unit, self.center = int(unit), self.ds.center(int(unit))
 
     def resolve(self, d: Dataset, ll: tuple[float, float]) -> tuple[tuple[float, float], str]:
-        """The point to read and what it is: "site", "practice" or "away"; a ValueError naming
-        the places this job may read when the list refuses it."""
-        m, only = float(self.ds.unit_m), self.practice
-        if self.place is not None and only is not None and near(ll, self.place, m):
-            if d is not only:
-                raise ValueError(f"at the practice place, read dataset {only.name!r} only")
-            return self.place, "practice"
-        if d is only:
-            raise ValueError(f"{d.name} reads only at an open practice place")
-        if self.center is not None and near(ll, self.center, m):
+        """The point to read and what it is: "site" or "away"; a ValueError naming the places
+        this job may read when the list refuses it."""
+        if self.center is not None and near(ll, self.center, float(self.ds.unit_m)):
             return self.center, "site"
         if self.anywhere and not d.site_only:
             return ll, "away"
@@ -87,10 +78,7 @@ class Places:
         if self.center is None:
             return "no place to read yet: claim a task with `claim_task` first"
         lon, lat = self.center
-        out = f"read {d.name} at your site, lon {lon:.5f}, lat {lat:.5f}"
-        if self.place is not None:
-            out += f", or the practice imagery at lon {self.place[0]:.5f}, lat {self.place[1]:.5f}"
-        return out
+        return f"read {d.name} at your site, lon {lon:.5f}, lat {lat:.5f}"
 
 
 def describe(
@@ -103,14 +91,12 @@ def describe(
     timeseries: bool = True,
     at: bool = True,
     patch_m: float | None = None,
-    practice: str | None = None,
 ) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
     `view_doc` describes the `path` mode when the tool has one. With `zoom` off the only image
     is `patch_m` wide (`image: true`); with `bands` off there is no band choice; with
     `timeseries` off a stack reads at its clearest date only; with `at` off every call reads at
-    the site (or an open practice place). `practice` names the dataset served only at a
-    practice place."""
+    the site."""
     ds, *others = datasets
     names = list(ds.bands)
     rgb_names = list(ds.true_color or names[:3])
@@ -123,8 +109,6 @@ def describe(
     if others:
 
         def only(d: Dataset) -> str:
-            if d.name == practice:
-                return " Only at a practice place (`practice`)."
             return " Only at your site." if d.site_only else ""
 
         alt = "; ".join(
@@ -464,29 +448,26 @@ def tools(
     timeseries: bool = True,
     at: bool = True,
     patch_units: int = 8,
-    practice: Dataset | None = None,
 ) -> dict[str, Callable]:
     """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first). Every
     call names its place with `lon` and `lat`, and the job's `Places` (`unit` its site, `at` its
     `anywhere`) decides whether it may read there; `read.places` is that list, for the claim,
-    the pin, the defend and the practice tools to change. An
+    the pin and the defend to change. An
     `explorer` (`dira.spatial.Explorer`) adds the explore holder's extras: `beside(unit,
     width_m)` may return `(class grid, classes, palette)` so an image at the site shows the map
     beside the imagery (single-step images only), and `view(path, bands, expression, period)`
-    serves the `path` mode that `doc()` describes, instead of a place. `practice` is the
-    imagery of a `dira.core.Practice`, served only at an open practice place. The keyword flags
+    serves the `path` mode that `doc()` describes, instead of a place. The keyword flags
     are the `[ablation]` switches: a parameter they withhold leaves the signature, so the schema
     the model sees has no trace of it; `patch_units` is the half-width, in units, of the one
     image `zoom` off allows."""
     ds = datasets[0]
-    every = [*datasets, *([practice] if practice is not None else [])]
-    by_name = {d.name: d for d in every}
-    if len(by_name) < len(every):
-        raise ValueError(f"two datasets share a name: {[d.name for d in every]}")
+    by_name = {d.name: d for d in datasets}
+    if len(by_name) < len(datasets):
+        raise ValueError(f"two datasets share a name: {[d.name for d in datasets]}")
     use_zoom, use_bands, use_series = zoom, bands, timeseries
     patch_m = float(patch_units) * float(ds.unit_m)
     beside = explorer.beside if explorer is not None else None
-    places = Places(ds, at, practice)
+    places = Places(ds, at)
     if unit is not None:
         places.site(unit)
     site: dict = {}  # the site's readers, kept apart so other places never evict them
@@ -496,8 +477,8 @@ def tools(
     )
 
     @functools.lru_cache(maxsize=4)  # each reader keeps up to four arrays
-    def elsewhere(name: str, ll: tuple[float, float], kind: str) -> Callable:
-        return make(by_name[name], ll, site=kind == "practice")
+    def elsewhere(name: str, ll: tuple[float, float]) -> Callable:
+        return make(by_name[name], ll, site=False)
 
     def at_site(d: Dataset, ll: tuple[float, float]) -> Callable:
         if site.get("unit") != places.unit:
@@ -534,14 +515,14 @@ def tools(
         if lon is None or lat is None:
             raise ValueError("give lon and lat: " + places.where(d))
         ll, kind = places.resolve(d, point(lon, lat))
-        fn = at_site(d, ll) if kind == "site" else elsewhere(d.name, ll, kind)
+        fn = at_site(d, ll) if kind == "site" else elsewhere(d.name, ll)
         return fn(bands, buffer, period, expression, stat, image)
 
     view_doc = ""
     if explorer is not None:
         view_doc = explorer.doc(zoom=use_zoom, bands=use_bands, timeseries=use_series)
     read.__doc__ = describe(
-        every,
+        datasets,
         unit,
         view_doc,
         zoom=use_zoom,
@@ -549,11 +530,10 @@ def tools(
         timeseries=use_series,
         at=places.anywhere,
         patch_m=2 * patch_m,
-        practice=practice.name if practice is not None else None,
     )
     read.places = places  # type: ignore
     drop = {"image" if use_zoom else "buffer"}
-    if len(every) == 1:
+    if len(datasets) == 1:
         drop.add("dataset")
     if explorer is None:
         drop.add("path")

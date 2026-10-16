@@ -184,7 +184,6 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
         "notes": bool(a["notes"]),
         "history": bool(a["history"]),
         "web": project.web,
-        "practice": "practice" in project.labeler_tools(),
     }
     jobs = []
     for i, rec in enumerate(due, start):

@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 from rasterio.windows import Window
 
+from dira import Encoder
 from dira.core import part_path
 from dira.dataset import IO_LOCK
 from dira_examples.raster import PIXEL_STATS, RasterDataset, source_id
@@ -22,7 +23,7 @@ from dira_examples.raster import PIXEL_STATS, RasterDataset, source_id
 VERSION = "pixels-v1"
 
 
-class PixelStatsEncoder:
+class PixelStatsEncoder(Encoder):
     def __init__(
         self, dataset: RasterDataset, chunk_units: int = 64, cache_dir: Path | None = None
     ):

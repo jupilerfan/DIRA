@@ -7,6 +7,7 @@ live run tests."""
 import numpy as np
 import pytest
 
+import dira
 from dira import check, config, pipelinefile
 from tests.fixtures.parts import PIPELINE
 
@@ -72,7 +73,7 @@ from sklearn.neighbors import KNeighborsClassifier  # noqa: E402
 import dira.samplers  # noqa: E402
 
 
-class Ones:
+class Ones(dira.Encoder):
     """Three features of one."""
 
     def __init__(self, data):
@@ -82,12 +83,12 @@ class Ones:
         return np.ones((self.data.n_units, 3), np.float32)
 
 
-class Nearest:
+class Nearest(dira.Trainer):
     def fit(self, X, y, w):
         return KNeighborsClassifier(n_neighbors=1).fit(X, y)
 
 
-class Random:
+class Random(dira.Sampler):
     def pick(self, ctx, n):
         units = dira.samplers.open_units(ctx)
         return [dira.samplers.Pick(int(u)) for u in ctx.rng.permutation(units)]
@@ -134,3 +135,12 @@ def test_a_pipeline_from_before_the_move_names_the_fix(project_dir):
     project_dir.pipeline_path.write_text("from dira import RasterDataset\n")
     with pytest.raises(ImportError, match="examples/dira_examples"):
         pipelinefile.load_pipeline(project_dir)
+
+
+@pytest.mark.parametrize("parent", [dira.Encoder, dira.Trainer, dira.Sampler])
+def test_a_part_without_its_method_cannot_be_made(parent):
+    class Empty(parent):
+        pass
+
+    with pytest.raises(TypeError, match="abstract method"):
+        Empty()

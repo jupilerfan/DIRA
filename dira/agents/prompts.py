@@ -99,11 +99,6 @@ MEMORY_RULE_NO_NOTES = (
     "and task at that view, above it and inside it; plain, it refreshes the brief, findings "
     "and open tasks above and adds the labels each view holds.\n"
 )
-PRACTICE_RULE = (
-    "If you cannot decide between classes, `practice` with them: you get a place whose class is "
-    "known; read it, then `answer_practice` to see its class. Each call is one place; practice "
-    "as often as you need, then label your location.\n"
-)
 NOTE_RULE = (
     "At the end, if you learned a rule, test or view that helps agents labeling other "
     'locations, `write_memory` it with the `path` it applies to ("" for the whole region). '
@@ -131,11 +126,9 @@ def labeler(
     notes: bool = True,
     history: bool = True,
     web: bool = False,
-    practice: bool = False,
 ) -> str:
     """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
-    turned off (mistake reviews, judge explore tasks, notes, task history, the web) or the
-    pipeline lacks (practice)."""
+    turned off (mistake reviews, judge explore tasks, notes, task history, the web)."""
     target = " (a judge score of 10 out of 10)" if judge else ""
     rules = CLAIM_RULE
     if history:
@@ -145,8 +138,6 @@ def labeler(
     if judge:
         rules += EXPLORE_RULE
     rules += LABEL_RULE
-    if practice:
-        rules += PRACTICE_RULE
     if web:
         rules += WEB_RULE
     rules += MEMORY_RULE if notes else MEMORY_RULE_NO_NOTES

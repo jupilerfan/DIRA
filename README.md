@@ -135,7 +135,7 @@ def build(cfg) -> dira.Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. A pipeline `Practice` (places of another period with known classes) lets an unsure labeler practice on one before it labels its own site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
 
 For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` maps whole tiles with a saved model bundle, for example on a cluster.
 
@@ -204,14 +204,13 @@ shipped; a run freezes the section it was created with.
 | `zoom` | `true` | `read` serves one image size (`image = true`) instead of a `buffer`. |
 | `bands` | `true` | `read` serves true color only: no `bands`, no `expression`. |
 | `timeseries` | `true` | `read` serves the clearest date only: no `period`, no `stat`. |
-| `at` | `true` | `read` reads only at the labeler's site (and an open practice place). |
+| `at` | `true` | `read` reads only at the labeler's site. |
 | `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
 | `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
 | `mistakes` | `true` | No reviews of disputed labels; `review_mistake` is not offered. |
 | `holdout_tiles` | `[]` | Tile ids (`r{row}c{col}` on one image) the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 | `web` | `true` | No agent, labeler or judge, can search or fetch the web. |
-| `practice` | `true` | No `practice` tools, even with a pipeline `Practice`. |
 
 ## Security
 

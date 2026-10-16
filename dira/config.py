@@ -34,8 +34,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 # `timeseries` prune the `read` tool's options, and `at` false keeps every read at the site;
 # `notes` and `history` prune the shared memory; `mistakes` false posts no mistake reviews;
 # `holdout_tiles` (tile ids) are never sampled but still mapped; `patch_units` is the fixed image's
-# half-width in units; `web` false keeps every agent (labelers and judge) off the web;
-# `practice` false withholds the `practice` tools a pipeline with a `Practice` offers.
+# half-width in units; `web` false keeps every agent (labelers and judge) off the web.
 ABLATION: dict[str, Any] = {
     "tools": True,
     "zoom": True,
@@ -48,8 +47,10 @@ ABLATION: dict[str, Any] = {
     "patch_units": 8,
     "web": True,
     "at": True,
-    "practice": True,
 }
+# [ablation] keys an old config.toml may hold and DIRA ignores: `hints` (Sep 2026: task lines
+# never show the map's guess) and `practice` (Oct 2026, with the practice tools)
+REMOVED_ABLATION = ("hints", "practice")
 ASKED = ("imagery", "classes")  # the keys without a default: the agent asks for them
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 48
@@ -266,7 +267,8 @@ def ablation_for(cfg: Config) -> dict[str, Any]:
     from dira.read import BUFFER_UNITS
 
     given = dict(cfg["ablation"])
-    given.pop("hints", None)  # removed Sep 2026: task lines never show the map's guess
+    for key in REMOVED_ABLATION:
+        given.pop(key, None)
     unknown = sorted(set(given) - set(ABLATION))
     if unknown:
         raise ValueError(f"unknown [ablation] keys: {', '.join(unknown)}")

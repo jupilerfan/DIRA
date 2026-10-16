@@ -20,10 +20,6 @@ All notable changes to DIRA are listed here. The format follows
 - `setup(effort=...)`; `[advanced]` refuses a key DIRA does not know.
 - `dira.IO_LOCK` is reentrant, so a dataset's own `read` may hold it as the contracts say; DIRA
   holds it around every read, and a plain lock deadlocked `check` on the first such dataset.
-- `practice` and `answer_practice`: with a pipeline `Practice` (places of another period whose
-  class is known), a labeler who cannot decide between classes reads one such place, answers,
-  and sees its class, one place per call, before it labels its own site. Each try goes to the
-  job's `practice.jsonl`; `[ablation] practice = false` withholds the tools.
 - `Dataset.site_only`: a dataset labelers read only at their own site, such as last year's
   label map.
 - Labelers and the judge can search and fetch the web through their CLI (Claude Code, Codex,
@@ -47,6 +43,8 @@ All notable changes to DIRA are listed here. The format follows
   and `description`, `times`, `bands`, `iters_per_epoch` and `colors` live in config.toml (the
   CLI options still save them). `image` is `imagery`, a list of files, folders or patterns; an
   old `image` key still reads. `inspect(paths)` reports facts about the files and no suggestion.
+- `Pipeline.practice`, `dira.Practice` and the labelers' `practice` tools are gone; an old
+  `[ablation] practice` key is ignored.
 - `setup(brief=infer|research)` and the CLI's `--brief` are gone: `dira/BRIEF.md`, if present, is
   what every labeler reads first, in any form; `brief_text` still saves it.
 
@@ -54,7 +52,11 @@ All notable changes to DIRA are listed here. The format follows
 
 - The server instructions give the goal and pointers, not a script, and speak of imagery, not
   one GeoTIFF. The assistant tells the user its design for each part and waits for a yes before
-  it writes pipeline.py. Tiled datasets and practice places moved to `dira://contracts/more`. The Dataset contract has the tile hooks the loop calls on a tiled dataset
+  it writes pipeline.py. Tiled datasets moved to `dira://contracts/more`. `Encoder`, `Trainer`
+  and `Sampler` are abstract classes like `Dataset`, each with its one method abstract, and every
+  part inherits its class; the contract's section for each comes from its class's docstring.
+  `dira.Model` is gone, and no contract is a `typing.Protocol`. The Dataset contract has the tile hooks the loop
+  calls on a tiled dataset
   (`arrived_tiles`, `refresh`, `tile_boxes`, `valid_at`, `version`, `grid_spec`, `attach`), with
   defaults for a grid whose every tile is there from the start; on a tiled dataset `valid` and
   `unit_xy` are lookups that read tile by tile, never arrays over the whole grid, and the
@@ -89,8 +91,8 @@ All notable changes to DIRA are listed here. The format follows
   `"2025-06-01/2025-08-31"`), and tables, captions and `stat = "peak"` or `"trough"` report
   dates.
 - Every `read` call names its place with `lon` and `lat`; `read` no longer reads at a bound
-  site without them. A job's allow list (`read.Places`) takes its site, an open practice place
-  and, with `[ablation] at`, any other point. Claims, pins and defended reviews give the new
+  site without them. A job's allow list (`read.Places`) takes its site and, with
+  `[ablation] at`, any other point. Claims, pins and defended reviews give the new
   location's coordinates.
 - Mistake review never deletes a label. `review_mistake` takes `correct` or `defend` (was `drop`
   or `defend`): a correction's answer replaces the label, and an unknown or unchanged answer keeps

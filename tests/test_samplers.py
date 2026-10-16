@@ -12,7 +12,7 @@ import pytest
 from dira import sample
 from dira.memory import Memory
 from dira.project import LABEL_COLUMNS
-from dira.samplers import Pick, SampleContext, fill
+from dira.samplers import Pick, SampleContext, Sampler, fill
 from tests.fixtures.parts import Disputed
 from tests.fixtures.synthetic_project import fabricate
 
@@ -40,7 +40,7 @@ def _units(picks):
     return [p.location for p in picks]
 
 
-class Ranked:
+class Ranked(Sampler):
     def pick(self, ctx, n):
         return [Pick(int(u)) for u in range(len(ctx.features))]  # a full ranking
 
@@ -51,13 +51,13 @@ def test_fill_keeps_the_first_usable_places():
     out = fill([Ranked()], ctx, pool=np.arange(10), n=3, queued={1})
     assert [(name, p.location) for name, p in out] == [("Ranked", 2), ("Ranked", 3), ("Ranked", 4)]
 
-    class Twice:  # a repeat and a unit outside the pool are skipped, not fatal
+    class Twice(Sampler):  # a repeat and a unit outside the pool are skipped, not fatal
         def pick(self, ctx, n):
             return [Pick(2), Pick(2), Pick(50), Pick(3)]
 
     assert [p.location for _, p in fill([Twice()], ctx, np.arange(10), 5)] == [2, 3]
 
-    class Review:  # a labeled unit only with meta["review"]
+    class Review(Sampler):  # a labeled unit only with meta["review"]
         def pick(self, ctx, n):
             return [Pick(0), Pick(0, meta={"review": True})]
 
@@ -65,7 +65,7 @@ def test_fill_keeps_the_first_usable_places():
 
 
 def test_fill_checks_areas_and_the_signature():
-    class Areas:
+    class Areas(Sampler):
         def pick(self, ctx, n):
             return [Pick(path="2/4", meta={"hint": "find water"}), Pick(path="2")]
 
@@ -91,7 +91,7 @@ def test_a_custom_sampler_fills_the_batch(synthetic_project):
     assert list(res["tasks"]) == ["Ranked"]
 
 
-class Regions:
+class Regions(Sampler):
     def pick(self, ctx, n):
         return [Pick(path="2", meta={"hint": "find water"}) for _ in range(2)]
 

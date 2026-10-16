@@ -11,8 +11,9 @@ Every task names the sampler that posted it."""
 from __future__ import annotations
 
 import inspect
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -50,11 +51,55 @@ class SampleContext:
     project: Project | None = None  # the whole run: config, dataset, memory, agents; None in check
 
 
-class Sampler(Protocol):
-    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
-        """Places to label next, best first. Return `n` or more: DIRA keeps the first `n` it
-        can use."""
-        ...
+class Sampler(ABC):
+    """
+    Provide `pick(ctx, n) -> list[Pick]`: places to label next, best first. Return `n` or more;
+    DIRA keeps the first `n` it can use and skips the rest: a unit without imagery, in a held-out
+    tile, already queued or picked, or already labeled (unless the pick asks for a review).
+
+    A `dira.Pick` is one task:
+
+    - `location`: a unit id, the row of `ctx.predicted_probs` and `ctx.features`, to label there.
+    - `path`: with no location, an area to search, as quadrant digits from the whole region
+      (1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; `"2/4"`; `""` is the whole region).
+      The labeler zooms in and pins one unit with `claim_task`.
+    - `meta`: extra fields of the task line. An area needs `meta["hint"]`, the sentence the labeler
+      reads; `meta["review"] = True` asks the labeler to review the label at the location.
+
+    Every task names the sampler that posted it (its class name).
+
+    The `ctx` argument is a `dira.SampleContext` with `predicted_probs` (`(n_units, n_classes)`,
+    NaN where nothing is mapped: argmax is the class, 1 minus the max the uncertainty), `features`,
+    `rng` (seeded for each iteration), `labels` (every label so far, one row each: `unit`, `label`,
+    `confidence`, `reason`, `iteration`, ...), and `project`: the whole run, for anything else
+    (config `project.k`, the dataset `project.pipeline.dataset`, memory, files). `project` is `None`
+    inside `check`, where a sampler that needs it returns nothing. Put a sampler's own settings,
+    such as a minimum distance, in its constructor. `dira.samplers.open_units(ctx)` lists the mapped
+    units a new task can go to.
+
+    ```python
+    from dira import Pick, Sampler
+    from dira.samplers import open_units
+
+
+    class Spread(Sampler):
+        def pick(self, ctx, n):
+            units = open_units(ctx)
+            return [Pick(int(u)) for u in ctx.rng.permutation(units)[: 2 * n]]
+    ```
+
+    `Pipeline.samplers` is a list. After each training step the loop asks each sampler in order for
+    the batch slots that remain. A sampler can also use:
+
+    - `dira.judge.picks(ctx.project, n)`, from a sampler with `judge = True`: once per epoch
+      (`[project] iters_per_epoch`; 0 never) a judge agent scores views of the map and returns up
+      to three areas to recheck, each with a hint.
+    - `ctx.project.it_dir() / "oof.parquet"`: the out-of-fold predictions of the labeled units
+      (`unit`, `label`, `predicted`, `confidence`).
+    """
+
+    @abstractmethod
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]: ...
 
 
 def mapped_units(ctx: SampleContext) -> np.ndarray:

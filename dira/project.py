@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dira import config, memory, pipelinefile, practice, read, spatial
+from dira import config, memory, pipelinefile, read, spatial
 from dira.agents import runner
 from dira.core import Pipeline, part_path, read_json, write_atomic
 
@@ -32,12 +32,12 @@ if TYPE_CHECKING:
 
 # every tool a labeler's unit server may serve (`agents.unit_server`); a run's `[ablation]`
 # section can keep some back (`Project.labeler_tools`); the judge sees its panels only
-LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS, *practice.TOOLS)
+LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS)
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
 # ablation switches that runs created before them lack, at the value those runs had
-LEGACY_ABLATION = {"web": False, "at": False, "practice": False}
+LEGACY_ABLATION = {"web": False, "at": False}
 # constants that runs created before them lack
 LEGACY = {
     "iters_per_epoch": 1,
@@ -291,8 +291,8 @@ class Project:
 
     def labeler_tools(self) -> tuple[str, ...]:
         """What this run's labelers may call: nothing when `tools` is off (each gets one fixed
-        image of its site), else `read`, the memory tools, the review tool and the practice
-        tools (with a pipeline `Practice`) as the ablation keeps them, in `LABELER_TOOLS` order."""
+        image of its site), else `read`, the memory tools and the review tool as the ablation
+        keeps them, in `LABELER_TOOLS` order."""
         a = self.ablation
         if not a["tools"]:
             return ()
@@ -301,8 +301,6 @@ class Project:
             keep.add("write_memory")
         if a["mistakes"]:
             keep.add("review_mistake")
-        if a["practice"] and self.pipeline.practice is not None:
-            keep |= set(practice.TOOLS)
         return tuple(t for t in LABELER_TOOLS if t in keep)
 
     def memory(self) -> Memory:

@@ -36,3 +36,15 @@ def test_setup_saves_the_settings_scripts_pass(tmp_path, world):
     text = (home / "config.toml").read_text()
     assert "tile_m = 64.0" in text and 'description = "a world"' in text
     assert "iters_per_epoch = 2" in text and "imagery = [" in text
+
+
+def test_a_refused_setup_saves_nothing(tmp_path, world):
+    home = tmp_path / "home"
+    ok = ["setup", "--home", str(home), "--image", str(world), "--classes", "a,b"]
+    assert CliRunner().invoke(main, ok).exit_code == 0
+    before = (home / "config.toml").read_text()
+    for bad in (["--labelers", "0"], ["--effort", "banana"], ["--classes", "a,A"],
+                ["--tile-m", "0"]):  # fmt: skip
+        r = CliRunner().invoke(main, [*ok[:3], *bad, "--brief-text", "x"])
+        assert r.exit_code != 0 and "nothing saved" in str(r.exception), bad
+    assert (home / "config.toml").read_text() == before and not (home / "BRIEF.md").exists()

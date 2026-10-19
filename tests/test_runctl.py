@@ -10,6 +10,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from dira import runctl
 from dira.project import Project
 from tests.fixtures.fake_cli import install
@@ -53,17 +55,17 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
     t0 = time.time()
     out = runctl.stop(cfg)
     assert out["stopped"] and time.time() - t0 < 12 and not runctl.locked(cfg.run_root)
-    st = runctl.status(cfg)
-    assert st["state"] == "stopped" and st["next"] == "run() to resume"
+    assert out["state"] == "stopped" and out["next"] == "run() to resume"
     assert Project(cfg.run_root).read_progress()["stopped"] is True
     (cfg.run_root / runctl.PID).write_text("999999")  # a stale pid is not a live run
     assert runctl.status(cfg)["state"] == "stopped"
-    assert runctl.stop(cfg)["running"] is False
+    assert not runctl.stop(cfg)["stopped"]
     proc = real_popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:  # a reused pid without the lock is never signaled
         (cfg.run_root / runctl.PID).write_text(str(proc.pid))
         assert runctl.status(cfg)["state"] == "stopped"
-        assert runctl.stop(cfg) == {"stopped": False, "running": False, "note": "no live run"}
+        out = runctl.stop(cfg)
+        assert not out["stopped"] and out["note"] == "no live run" and out["state"] == "stopped"
         assert proc.poll() is None
         os.kill(proc.pid, 0)
     finally:
@@ -108,20 +110,14 @@ def test_a_start_waits_for_the_live_run_and_a_trial_keeps_its_last_run_on_a_bad_
     (project_dir.project_dir / "runs" / runctl.LAST).write_text(project_dir.name)
     held = runctl.lock(synthetic_project.root)  # the big run is live
     try:
-        try:
+        with pytest.raises(RuntimeError, match=f"run '{project_dir.name}' is live"):
             runctl.start(trial, fresh=True)
-        except RuntimeError as exc:
-            assert f"run '{project_dir.name}' is live" in str(exc)
-        else:
-            raise AssertionError("a trial started beside a live run")
     finally:
         held.close()
     old = trial.run_root / "project.json"
     old.parent.mkdir(parents=True)
     old.write_text("{}")
     project_dir.pipeline_path.write_text("raise RuntimeError('broken')\n")
-    try:
+    with pytest.raises(RuntimeError, match="broken"):
         runctl.start(trial, fresh=True)
-    except RuntimeError as exc:
-        assert "broken" in str(exc)
     assert old.exists()  # the last trial stays until a new one can start

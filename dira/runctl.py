@@ -205,7 +205,7 @@ def stop(cfg: Config, grace_s: float = 10.0) -> dict:
     root = current(cfg)[1]
     pid = read_pid(root)
     if pid is None or not locked(root):  # a pid without the lock is never signaled
-        return {"stopped": False, "running": False, "note": "no live run"}
+        return {"stopped": False, "note": "no live run"} | status(cfg)
     _signal(pid, signal.SIGTERM)
     if not _wait(root, grace_s):
         _signal(pid, signal.SIGKILL)
@@ -213,4 +213,4 @@ def stop(cfg: Config, grace_s: float = 10.0) -> dict:
     (root / PID).unlink(missing_ok=True)
     if (root / "project.json").exists():
         Project(root).progress(stopped=True, stage="stopped")
-    return {"stopped": True, "running": False, "pid": pid}
+    return {"stopped": True, "pid": pid} | status(cfg)

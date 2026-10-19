@@ -325,5 +325,5 @@ def test_detect_lists_installed_clis_in_order(tmp_path, monkeypatch):
 
 
 def test_get_rejects_unknown_runner():
-    with pytest.raises(KeyError, match="unknown runner"):
+    with pytest.raises(ValueError, match="unknown runner"):
         runners.get("gemini")

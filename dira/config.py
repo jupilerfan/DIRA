@@ -289,9 +289,18 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     """The loop constants from the few saved knobs; `[advanced]` overrides any of them.
     `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
     from dira.agents import runners
+    from dira.agents.runners.base import EFFORTS
 
     p, r = cfg.project, cfg["runner"]
     labelers, iters = int(p["labelers"]), int(p["max_iters"])
+    if labelers < 1 or iters < 1:
+        raise ValueError(f"labelers and max_iters must be 1 or more: {labelers}, {iters}")
+    for key in ("unit_m", "tile_m"):
+        if p.get(key) is not None and float(p[key]) <= 0:
+            raise ValueError(f"{key} must be more than 0: {p[key]}")
+    names = [str(c).strip().lower() for c in p.get("classes") or []]
+    if names and (len(names) < 2 or "" in names or len(set(names)) < len(names)):
+        raise ValueError(f"give two or more classes whose names differ, case aside: {names}")
     unit = p.get("unit_m") if unit_m is None else unit_m
     # the judge runs once per epoch; 0 turns it off
     epoch = epoch_for(iters) if p.get("iters_per_epoch") is None else int(p["iters_per_epoch"])
@@ -328,6 +337,8 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "cache_gb": float(p.get("cache_gb") or 0),
         "keep_maps": int(p.get("keep_maps") or 0),
     }
+    if k["effort"] not in EFFORTS:
+        raise ValueError(f"effort must be one of {', '.join(EFFORTS)}: {k['effort']}")
     if k["max_tiles"] < 0:
         raise ValueError(f"[project] max_tiles must be 0 (every tile) or more: {k['max_tiles']}")
     for key in ("cache_gb", "keep_maps"):

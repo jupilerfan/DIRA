@@ -244,7 +244,7 @@ class Project:
         from dira import domain, tilerank
 
         ds = self.pipeline.dataset
-        arrived = (self.iteration == 0 and ds.arrived_tiles(full=True)) or ds.arrived_tiles()
+        arrived = (self.iteration == 0 and ds.full_tiles()) or ds.tile_ids()
         cap = int(self.k["max_tiles"])
         if not cap:
             return arrived

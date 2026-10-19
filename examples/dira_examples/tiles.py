@@ -538,7 +538,14 @@ class TiledDataset(RasterDataset):
         return len(self._tiles)
 
     def tile_ids(self) -> list[str]:
-        return self.arrived_tiles()
+        """The arrived tiles."""
+        self.refresh()
+        return [t.id for t in self._tiles if t.version is not None]
+
+    def full_tiles(self) -> list[str]:
+        """The arrived tiles the area does not clip."""
+        self.refresh()
+        return [t.id for t in self._tiles if t.version is not None and t.full]
 
     def tile_box(self, tile: str) -> tuple[int, int, int, int]:
         """(row0, col0, row1, col1) in units of an arrived tile, from `tile_boxes`."""
@@ -593,16 +600,6 @@ class TiledDataset(RasterDataset):
         rows, cols = np.divmod(np.asarray(units, dtype=np.int64).ravel(), int(self.side))
         return self._tile_index()[2].first(rows, cols)
 
-    def tile_of(self, units) -> np.ndarray:  # type: ignore[override]
-        """Per unit, the first arrived tile whose `tile_boxes` hold it (None outside them)."""
-        ids = np.array([*self._tile_index()[0], None], dtype=object)
-        return ids[self.tile_index(units)]
-
-    def arrived_tiles(self, full: bool = False) -> list[str]:
-        """The arrived tiles; with `full`, only those the area does not clip."""
-        self.refresh()
-        return [t.id for t in self._tiles if t.version is not None and (t.full or not full)]
-
     def class_counts(self, units, map_class, tiles: Sequence[str], k: int) -> dict:
         """Each of `tiles`' units per class (k of them) in a map over sorted `units` (-1: none),
         summed row by row over its `tile_boxes`: a unit on two tiles' edges counts for both."""
@@ -637,8 +634,9 @@ class TiledDataset(RasterDataset):
     ) -> list[str]:
         """`k` arrived tiles (of `tiles`, if given) in a random order, none in `exclude`, each
         with a valid unit; fetched side by side, `k` at a time, before their pixels are read."""
-        skip, keep = set(exclude), set(self.arrived_tiles() if tiles is None else tiles)
-        ids = [t for t in self.arrived_tiles() if t in keep and t not in skip]
+        skip, arrived = set(exclude), self.tile_ids()
+        keep = set(arrived if tiles is None else tiles)
+        ids = [t for t in arrived if t in keep and t not in skip]
         order = [ids[i] for i in rng.permutation(len(ids))]
         out: list[str] = []
         for i in range(0, len(order), max(k, 1)):

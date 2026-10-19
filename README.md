@@ -111,17 +111,17 @@ class MyDataset(dira.Dataset):
     def read(self, lon, lat, width_m, bands=None, times=None, px=None): ...
 
 
-class MyEncoder:
+class MyEncoder(dira.Encoder):
     """What describes each unit."""
     def encode_all(self): ...           # (n_units, d) float32
 
 
-class MyTrainer:
+class MyTrainer(dira.Trainer):
     """What learns the map."""
     def fit(self, X, y, w): ...         # a model with predict_proba(X)
 
 
-class MySampler:
+class MySampler(dira.Sampler):
     """Where to label next."""
     def pick(self, ctx, n): ...         # dira.Pick items, best first
 
@@ -166,10 +166,11 @@ A `Trainer` provides `fit(X, y, w) -> model`. The returned model must provide `p
 For example, you can use XGBoost:
 
 ```python
+import dira
 import xgboost as xgb
 
 
-class XGBoostTrainer:
+class XGBoostTrainer(dira.Trainer):
     def fit(self, X, y, w):
         clf = xgb.XGBClassifier(n_estimators=200, max_depth=6, colsample_bytree=0.3, n_jobs=4)
         clf.fit(X, y, sample_weight=w)

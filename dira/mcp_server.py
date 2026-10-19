@@ -119,12 +119,13 @@ For an area too large for one array, set `tiled = True`. No array over every uni
 each iteration maps whole tiles (every arrived tile, or with `[project] max_tiles = N` at most N
 of them), the samplers and the judge's views pick from them, and the export writes one COG per
 tile under `out/<name>/tiles/`. A tiled dataset whose tiles arrive over time overrides
-`tile_ids()` (the tiles that can be read now) with `tile_index(units)` (each unit's position in
-that list, -1 off it), `refresh(force=False)` (list them again; a change bumps `epoch`),
-`version(row0, col0, rows, cols)` (what a box of units reads, the key of the feature cache),
-`prefetch(tiles)`, and `grid_spec()` (what pins the grid between runs, saved as
-`[project] grid`). Imagery is found tile by tile (`tile_mask`), never over the whole grid. The
-defaults fit a grid whose every tile is there from the start.
+`tile_ids()` (the tiles that can be read now; the other tile methods follow it),
+`full_tiles()` (those the area does not clip, which the first iteration maps),
+`refresh(force=False)` (list them again; a change bumps `epoch`), `version(row0, col0, rows,
+cols)` (what a box of units reads, the key of the feature cache), `prefetch(tiles)`, and
+`grid_spec()` (what pins the grid between runs, saved as `[project] grid`). Imagery is found
+tile by tile (`tile_mask`), never over the whole grid. The defaults fit a grid whose every tile
+is there from the start.
 
 On a tiled dataset the encoder also implements these (a tiled run never calls `encode_all`,
 which may raise `NotImplementedError` there):
@@ -189,12 +190,7 @@ def setup(
     be edited in the file.
     Return the cost estimate of the big run and the next step.
     """
-    if classes is not None and len(classes) < 2:
-        raise ToolError("give at least two classes")
     h = home()
-    if brief_text:
-        h.mkdir(parents=True, exist_ok=True)
-        (h / config.BRIEF).write_text(brief_text.strip() + "\n")
     project = {
         "imagery": imagery,
         "classes": [c.strip() for c in classes] if classes else None,
@@ -211,18 +207,22 @@ def setup(
         "judge_model": judge_model,
         "effort": effort,
     }
-    saved = {k: v for k, v in project.items() if v is not None}
-    will = config.Config(h, config.merge(config.load(h).data, {"project": saved}))
-    if not will.imagery or not will.project.get("classes"):
+    given = {
+        s: {k: v for k, v in d.items() if v is not None}
+        for s, d in (("project", project), ("runner", run))
+    }
+    cfg = config.Config(h, config.merge(config.load(h).data, given))
+    if not cfg.imagery or not cfg.project.get("classes"):
         raise ToolError("give imagery and classes on the first setup")
-    if runctl.locked(will.run_root):
-        raise ToolError(f"run '{will.name}' is live: stop() before changing its setup")
-    config.save(h, project=project, runner=run)
-    cfg = config.load(h)
     try:
         k = config.constants_for(cfg)
     except ValueError as exc:
-        raise ToolError(f"dira/config.toml: {exc}") from exc
+        raise ToolError(f"nothing saved: {exc}") from exc
+    if runctl.locked(cfg.run_root):
+        raise ToolError(f"run '{cfg.name}' is live: stop() before changing its setup")
+    config.save(h, **given)
+    if brief_text:
+        (h / config.BRIEF).write_text(brief_text.strip() + "\n")
     warnings = [f"{p} matches no file" for p in cfg.imagery if next(facts.files(p), None) is None]
     if (cfg.run_root / "project.json").exists():
         warnings.append(
@@ -290,7 +290,8 @@ def status(wait: bool = False, timeout_s: int = 110) -> dict:
 
 @server.tool()
 def stop() -> dict:
-    """Stop the run started last and keep finished jobs. Call run() to resume."""
+    """Stop the run started last and keep finished jobs. Return the next step: a stopped trial
+    starts over with run(trial=true); run() resumes the big run."""
     return runctl.stop(config.load(home()))
 
 

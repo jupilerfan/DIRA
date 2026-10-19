@@ -101,4 +101,4 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert st["next"].startswith("show the big run")
     assert not out["big"]["resumed"] and out["big"]["run_root"].endswith("runs/demo")
     assert out["big_status"]["run"] == "demo"  # status follows the run started last
-    assert out["stop"]["running"] is False
+    assert out["stop"]["state"] != "running"

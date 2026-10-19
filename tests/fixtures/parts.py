@@ -132,24 +132,8 @@ class TiledWorld(World):
         if now != self.arrived:
             self.arrived, self.epoch = now, self.epoch + 1
 
-    def tile_ids(self) -> list[str]:
+    def tile_ids(self) -> list[str]:  # the rest of the tile methods follow it
         return list(self.arrived)
-
-    def tile_index(self, units) -> np.ndarray:
-        every = Dataset.tile_ids(self)
-        lut = np.full(len(every), -1, dtype=np.int64)
-        lut[[every.index(t) for t in self.arrived]] = np.arange(len(self.arrived))
-        return lut[Dataset.tile_index(self, units)]
-
-    def tile_of(self, units) -> np.ndarray:
-        return np.array([*self.arrived, None], dtype=object)[self.tile_index(units)]
-
-    def units_of_tiles(self, tiles) -> np.ndarray:
-        arrived = set(self.arrived)
-        return super().units_of_tiles([t for t in tiles if t in arrived])
-
-    def valid_at(self, units) -> np.ndarray:
-        return super().valid_at(units) & (self.tile_index(units) >= 0)
 
     def version(self, row0, col0, rows, cols) -> str:
         return f"world|{self.epoch}"

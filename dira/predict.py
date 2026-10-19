@@ -182,7 +182,7 @@ def predict_tiles(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if tiles is None:
-        tiles = ds.arrived_tiles()
+        tiles = ds.tile_ids()
     out = []
     for tid in tiles:
         path = out_dir / f"{tid}.tif"

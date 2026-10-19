@@ -1,8 +1,9 @@
 # Examples
 
 Parts that earlier versions of DIRA shipped as built-ins. They show one way to write each part
-of the loop. They are not defaults, and nothing installs them: copy what you need into your
-own `dira/pipeline.py` or next to it, and change it for your task.
+of the loop. They are not defaults, and nothing installs them: paste what you need into your
+own `dira/pipeline.py` and change it for your task. A run keeps a copy of that one file, so
+keep your parts in it.
 
 | Part | Example | What it does |
 |---|---|---|
@@ -20,7 +21,8 @@ own `dira/pipeline.py` or next to it, and change it for your task.
 | World | `dira_examples/demo.py` | A synthetic GeoTIFF of four land-cover regions and a project for it. |
 
 `pipelines/` holds whole `pipeline.py` files that connect them: one GeoTIFF, a Sentinel-2
-image, and a folder of tiles. To run one, put `examples/` on `PYTHONPATH` in the environment
-that runs `dira serve`, or copy the files you use.
+image, and a folder of tiles. To run one as it is, clone this repository and register the
+server with `examples/` on its `PYTHONPATH`, for example
+`claude mcp add dira -e PYTHONPATH=/path/to/DIRA/examples -- dira serve`.
 
 These files have no tests of their own. The contracts they follow are in `dira://contracts`.

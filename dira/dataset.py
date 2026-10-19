@@ -300,19 +300,18 @@ class Dataset(ABC):
         return int(self.side) // int(self.tiles_side)
 
     def tile_ids(self) -> list[str]:
-        """Every tile of the grid, row by row."""
+        """The tiles that can be read now, row by row: by default every tile of the grid."""
         n = int(self.tiles_side)
         return [f"r{r}c{c}" for r in range(n) for c in range(n)]
 
     def tile_index(self, units) -> np.ndarray:
-        """(n,) the position in `tile_ids()` of each unit's tile."""
+        """(n,) the position in `tile_ids()` of each unit's tile; -1 off them."""
         rows, cols = np.divmod(np.asarray(units, dtype=np.int64).ravel(), int(self.side))
-        tu = int(self.tile_units)
-        return (rows // tu) * int(self.tiles_side) + cols // tu
+        return self._tile_table()[2][self._grid_tile(rows, cols)]
 
     def tile_of(self, units) -> np.ndarray:
         """(n,) the id of each unit's tile; None off the tiles (`tile_index` -1)."""
-        return np.array([*self.tile_ids(), None], dtype=object)[self.tile_index(units)]
+        return np.array([*self.tile_boxes()[0], None], dtype=object)[self.tile_index(units)]
 
     def random_tiles(
         self, k: int, rng: np.random.Generator, exclude=(), tiles: Sequence[str] | None = None
@@ -335,26 +334,38 @@ class Dataset(ABC):
     def prefetch(self, tiles) -> None:
         """Fetch `tiles` before their pixels are read; a local dataset has nothing to fetch."""
 
-    # ---- a tiled dataset (`tiled = True`) overrides these when its tiles arrive over time;
-    # the defaults fit a grid whose every tile is there from the start
+    # ---- a tiled dataset (`tiled = True`) whose tiles arrive over time overrides `tile_ids`
+    # and these; the defaults fit a grid whose every tile is there from the start
     epoch: int = 0  # changes whenever the set of arrived tiles does: it re-keys feature caches
 
     def refresh(self, force: bool = False) -> None:
         """List the tiles again; a change in what has arrived bumps `epoch`."""
 
-    def arrived_tiles(self, full: bool = False) -> list[str]:
-        """The tiles that can be read now; with `full`, only those the area does not clip."""
+    def full_tiles(self) -> list[str]:
+        """The tiles of `tile_ids()` the area does not clip, which the first iteration maps."""
         return self.tile_ids()
 
     def tile_boxes(self) -> tuple[list[str], np.ndarray]:
-        """The arrived tile ids and their (n, 4) unit boxes (row0, col0, row1, col1), in the
-        order `tile_index` counts; kept until `epoch` changes."""
-        cached = self.__dict__.get("_tile_boxes")
+        """`tile_ids()` and their (n, 4) unit boxes (row0, col0, row1, col1)."""
+        ids, boxes, _ = self._tile_table()
+        return ids, boxes
+
+    def _grid_tile(self, rows, cols) -> np.ndarray:
+        """The position, row by row on the grid, of the tile holding each unit."""
+        tu = int(self.tile_units)
+        return (rows // tu) * int(self.tiles_side) + cols // tu
+
+    def _tile_table(self) -> tuple[list[str], np.ndarray, np.ndarray]:
+        """`tile_boxes()` and, per grid tile, its position in them (-1: not there); kept until
+        `epoch` changes."""
+        cached = self.__dict__.get("_tile_table_at")
         if cached is None or cached[0] != self.epoch:
-            ids = self.arrived_tiles()
+            ids = self.tile_ids()
             boxes = np.array([self.tile_box(t) for t in ids], dtype=np.int64).reshape(-1, 4)
-            cached = self._tile_boxes = (self.epoch, ids, boxes)
-        return cached[1], cached[2]
+            pos = np.full(int(self.tiles_side) ** 2, -1, dtype=np.int64)
+            pos[self._grid_tile(boxes[:, 0], boxes[:, 1])] = np.arange(len(ids))
+            cached = self._tile_table_at = (self.epoch, ids, boxes, pos)
+        return cached[1], cached[2], cached[3]
 
     def own_box(self, tile_id: str) -> tuple[int, int, int, int]:
         """(row0, col0, row1, col1) of the units a tile's own map covers."""

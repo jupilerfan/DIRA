@@ -17,7 +17,9 @@ All notable changes to DIRA are listed here. The format follows
 - `status` follows the run started last and returns one `state` (not_started, running, done,
   stopped, failed, crashed) and the `latest` iteration with its own cost. A run whose worker
   died without an end mark is `crashed`.
-- `setup(effort=...)`; `[advanced]` refuses a key DIRA does not know.
+- `setup(effort=...)`; `[advanced]` refuses a key DIRA does not know. `setup` checks every
+  value (runner, effort, labelers, iterations, sizes, distinct class names) before it saves
+  anything, the brief included.
 - `dira.IO_LOCK` is reentrant, so a dataset's own `read` may hold it as the contracts say; DIRA
   holds it around every read, and a plain lock deadlocked `check` on the first such dataset.
 - `Dataset.site_only`: a dataset labelers read only at their own site, such as last year's
@@ -55,10 +57,11 @@ All notable changes to DIRA are listed here. The format follows
   it writes pipeline.py. Tiled datasets moved to `dira://contracts/more`. `Encoder`, `Trainer`
   and `Sampler` are abstract classes like `Dataset`, each with its one method abstract, and every
   part inherits its class; the contract's section for each comes from its class's docstring.
-  `dira.Model` is gone, and no contract is a `typing.Protocol`. The Dataset contract has the tile hooks the loop
-  calls on a tiled dataset
-  (`arrived_tiles`, `refresh`, `tile_boxes`, `valid_at`, `version`, `grid_spec`, `attach`), with
-  defaults for a grid whose every tile is there from the start; on a tiled dataset `valid` and
+  `dira.Model` is gone, and no contract is a `typing.Protocol`. The Dataset contract has the
+  tile hooks the loop calls on a tiled dataset (`tile_ids`, `full_tiles`, `refresh`, `version`,
+  `prefetch`, `grid_spec`, `attach`), with defaults for a grid whose every tile is there from the start;
+  `tile_ids()` lists the tiles that can be read now, and every other tile method follows it.
+  On a tiled dataset `valid` and
   `unit_xy` are lookups that read tile by tile, never arrays over the whole grid, and the
   default `version` asks a tiled dataset to say what a box reads. A tiled run pins its grid
   (`[project] grid`) when it is created. A model bundle pickles the encoder with the pipeline's

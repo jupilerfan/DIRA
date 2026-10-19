@@ -17,9 +17,11 @@ os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tes
 # nor ~/.cache/dira/cog, the fallback for a dataset built without a cache_dir
 os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
 # xdist workers each with BLAS and OpenMP threads for every core oversubscribe the box: two
-# threads per process is several times faster in wall time. Set before numpy loads.
+# threads per process, and a worker per two cores for `-n auto`, is several times faster in wall
+# time. Set before numpy loads.
+THREADS = 2
 for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ.setdefault(_var, "2")
+    os.environ.setdefault(_var, str(THREADS))
 
 # xdist's loadfile scheduler queues files by test count; the long single-test loop files would
 # queue last and chain onto one worker. Queue the heaviest first instead.
@@ -53,6 +55,12 @@ ADVANCED = {"timeout_s": 60, "iters_per_epoch": 1}  # judge each iteration
 def pytest_configure(config):
     if hasattr(config.option, "loadscopereorder"):
         config.option.loadscopereorder = False
+
+
+def pytest_xdist_auto_num_workers(config):
+    if "PYTEST_XDIST_AUTO_NUM_WORKERS" in os.environ:
+        return None  # xdist reads it
+    return max(1, (os.cpu_count() or THREADS) // THREADS)
 
 
 def pytest_collection_modifyitems(session, config, items):

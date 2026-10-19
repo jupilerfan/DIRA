@@ -181,7 +181,7 @@ def test_tiled_map_matches_the_dense_map_and_a_bundle_maps_tiles(image, tmp_path
             ids = rows[:, None] * side + cols[None, :]
             mapped = code != 255
             assert mapped.mean() > 0.9
-            assert (code[mapped] == np.asarray(mc[ids])[mapped]).mean() > 0.95
+            assert (code[mapped] == np.asarray(mc[ids])[mapped]).mean() > 0.99
 
 
 def mapped(it: Path) -> list[str]:
@@ -290,7 +290,7 @@ def test_tiled_loop_iteration_with_fake_agents(image, tmp_path, monkeypatch):
         nxt = json.loads((d / "next.json").read_text())
         fresh = np.array(nxt.get("uncertain", []), dtype=np.int64)  # the last one stops
         assert np.isin(fresh, units).all()
-        assert sorted(mapped(d)) == sorted(ds.arrived_tiles())  # max_tiles 0: all
+        assert sorted(mapped(d)) == sorted(ds.tile_ids())  # max_tiles 0: all
         assert len(units) == len(ds.units_of_tiles(ds.tile_ids()))
         judge = json.loads((d / "judge.json").read_text())
         for m in judge["panels_meta"]:  # every view the judge saw is on the map

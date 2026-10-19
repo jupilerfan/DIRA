@@ -18,10 +18,23 @@ from dira.core import Pipeline
 OLD_WORDS = {k: v for k, v in OLD_KEYS.items() if "_" in k} | {"encode_block": "encode_box"}
 OLD_WORD = re.compile(r"\b(" + "|".join(OLD_WORDS) + r")\b")
 # what a pipeline.py written before Oct 2026 imports from `dira` that is now in examples/
-MOVED = re.compile(
-    r"Dataset|Tiles|Sentinel|Landsat|Encoder|Trainer|Sampler|dira\.(raster|tiles|datasets|"
-    r"encoders|trainers|samplers\.(judge|mistake|uncertainty|diversity))"
+MOVED_NAMES = set(
+    "RasterDataset TiledDataset FolderTiles Sentinel1 Sentinel2 Landsat4 Landsat5 Landsat7 "
+    "Landsat8 Landsat9 PixelStatsEncoder StackEncoder SubprocessEncoder RandomForestTrainer "
+    "UncertaintySampler DiversitySampler JudgeSampler MistakeSampler".split()
 )
+MOVED_MODULES = re.compile(
+    r"dira\.(raster|tiles|demo|trainers|datasets|encoders|"
+    r"samplers\.(diversity|judge|mistake|uncertainty))(\.|$)"
+)
+
+
+def moved(exc: ImportError) -> bool:
+    """`exc` comes from importing a part `dira` shipped before Oct 2026."""
+    name = re.match(r"cannot import name '(\w+)'", str(exc))
+    if name and exc.name in ("dira", "dira.samplers"):
+        return name[1] in MOVED_NAMES
+    return bool(MOVED_MODULES.match(exc.name or ""))
 
 
 def require(path: Path) -> None:
@@ -44,12 +57,12 @@ def import_module(path: Path):
     try:
         exec(compile(src, str(path), "exec"), mod.__dict__)  # nosec B102
     except ImportError as exc:
-        if MOVED.search(str(exc)):
+        if moved(exc):
             raise ImportError(
-                f"{path} imports a part DIRA shipped before Oct 2026 ({exc}). The parts are in "
-                "the DIRA repository's examples/dira_examples now: copy the ones you use next to "
-                "the pipeline and import them from there. A saved run keeps its own copy of "
-                "pipeline.py in dira/runs/<name>/: change the imports there too."
+                f"{path} imports a part DIRA shipped before Oct 2026 ({exc}). Its code is in the "
+                "DIRA repository's examples/dira_examples now: paste the parts you use into "
+                "pipeline.py, or put examples/ on PYTHONPATH. A saved run keeps its own copy of "
+                "pipeline.py in dira/runs/<name>/: change it there too."
             ) from exc
         raise
     return mod

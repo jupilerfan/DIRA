@@ -45,6 +45,7 @@ def test_the_test_pipeline_passes(project_dir):
     assert 1 <= out["sampler"]["picked"] <= out["sampler"]["asked"] == 10
     assert out["untested"] == ["labelers", "Judge", "Disputed"]  # they need the live run
     assert {"read_s", "view_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
+    assert out["timings"]["read_s"] < 0.5
 
 
 def test_a_broken_part_is_named(project_dir):
@@ -106,6 +107,24 @@ def test_an_old_case_py_is_named(project_dir):
     cfg.pipeline_path.rename(cfg.pipeline_path.with_name("case.py"))
     with pytest.raises(FileNotFoundError, match="case.py is now pipeline.py"):
         pipelinefile.load_pipeline(cfg)
+
+
+@pytest.mark.parametrize(
+    "line, old",
+    [
+        ("from dira import RasterDataset", True),
+        ("from dira.samplers import UncertaintySampler", True),
+        ("from dira.encoders.pixels import PixelStatsEncoder", True),
+        ("from dira.samplers.uncertainty import UncertaintySampler", True),
+        ("from dira import Encodr", False),
+        ("from torchgeo.datasets import Sentinel2", False),
+    ],
+)
+def test_only_a_part_dira_used_to_ship_is_called_moved(project_dir, line, old):
+    project_dir.pipeline_path.write_text(line + "\n")
+    with pytest.raises(ImportError) as exc:
+        pipelinefile.load_pipeline(project_dir)
+    assert ("paste the parts you use into pipeline.py" in str(exc.value)) == old
 
 
 @pytest.mark.parametrize("old", ["cell", "block"])

@@ -581,9 +581,9 @@ class TiledDataset(RasterDataset):
     def valid_at(self, units) -> np.ndarray:
         u = np.asarray(units, dtype=np.int64).ravel()
         out = np.zeros(len(u), dtype=bool)
-        ids, boxes = self.tile_boxes()
+        ids, boxes, at_tile = self.tile_lookup(u)
         rows, cols = np.divmod(u, int(self.side))
-        for j, at in groups_of(self.tile_index(u)):
+        for j, at in groups_of(at_tile):
             if j >= 0:
                 r0, c0 = boxes[j][:2]
                 out[at] = self.tile_valid(ids[j])[rows[at] - r0, cols[at] - c0]

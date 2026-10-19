@@ -149,11 +149,10 @@ class FeatureStore:
     def __getitem__(self, units):
         u = np.asarray(units, dtype=np.int64)
         flat = u.ravel()
-        at_tile = self.ds.tile_index(flat)
+        ids, boxes, at_tile = self.ds.tile_lookup(flat)
         if (at_tile < 0).any():
             bad = flat[at_tile < 0][:5].tolist()
             raise ValueError(f"units outside the arrived tiles: {bad}")
-        ids, boxes = self.ds.tile_boxes()
         groups = list(groups_of(at_tile))
         if len(groups) > 1 and getattr(self.encoder, "concurrent", False):
             for j, _ in groups:  # keys first, here: they read the tile listing

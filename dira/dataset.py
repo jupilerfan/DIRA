@@ -309,9 +309,20 @@ class Dataset(ABC):
         rows, cols = np.divmod(np.asarray(units, dtype=np.int64).ravel(), int(self.side))
         return self._tile_table()[2][self._grid_tile(rows, cols)]
 
+    def tile_lookup(self, units) -> tuple[list[str], np.ndarray, np.ndarray]:
+        """`tile_boxes()` and `tile_index(units)` from one listing: a tile arriving between two
+        separate calls would shift every position after it."""
+        while True:
+            ids, boxes = self.tile_boxes()
+            epoch = self.epoch
+            at = self.tile_index(units)
+            if self.epoch == epoch:
+                return ids, boxes, at
+
     def tile_of(self, units) -> np.ndarray:
         """(n,) the id of each unit's tile; None off the tiles (`tile_index` -1)."""
-        return np.array([*self.tile_boxes()[0], None], dtype=object)[self.tile_index(units)]
+        ids, _, at = self.tile_lookup(units)
+        return np.array([*ids, None], dtype=object)[at]
 
     def random_tiles(
         self, k: int, rng: np.random.Generator, exclude=(), tiles: Sequence[str] | None = None
@@ -377,7 +388,7 @@ class Dataset(ABC):
         if not self.tiled:
             return np.ones(len(u), dtype=bool) if self.valid is None else self.valid[u]
         out = np.zeros(len(u), dtype=bool)
-        at, ids = self.tile_index(u), self.tile_boxes()[0]
+        ids, _, at = self.tile_lookup(u)
         rows, cols = np.divmod(u, int(self.side))
         for j in np.unique(at[at >= 0]):
             sel = at == j
@@ -402,8 +413,7 @@ class Dataset(ABC):
     def class_counts(self, units, map_class, tiles: Sequence[str], k: int) -> dict:
         """Each of `tiles`' units per class (k of them) in a map over `units` (-1: none)."""
         u, mc = np.asarray(units, dtype=np.int64), np.asarray(map_class, dtype=np.int64)
-        ids = self.tile_boxes()[0]
-        at = self.tile_index(u)
+        ids, _, at = self.tile_lookup(u)
         ok = (mc >= 0) & (at >= 0)
         counts = np.bincount(at[ok] * k + mc[ok], minlength=len(ids) * k).reshape(-1, k)
         want = set(tiles)

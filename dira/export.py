@@ -97,10 +97,10 @@ def write_tiles(project: Project, t: int, out: Path) -> Path:
     mc, unc = domain.load(project.it_dir(t))
     tdir = out / "tiles"
     tdir.mkdir(parents=True, exist_ok=True)
-    ids, boxes = ds.tile_boxes()
+    ids, boxes, at_tile = ds.tile_lookup(mc.units)
     meta = {"classes": pipeline.classes, "colors": pipeline.colors, "iteration": t}
     listed = {}
-    hit = np.unique(ds.tile_index(mc.units))
+    hit = np.unique(at_tile)
     touched = {ids[j] for j in hit[hit >= 0]}
     for tid, (r0, c0, r1, c1) in zip(ids, boxes):
         if tid not in touched:

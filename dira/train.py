@@ -246,8 +246,8 @@ def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarr
     ds = project.pipeline.dataset
     tiles = project.domain_tiles()
     units = project.domain_units(tiles)
-    groups = list(groups_of(ds.tile_index(units)))
-    ids = ds.tile_boxes()[0]
+    ids, _, at_tile = ds.tile_lookup(units)
+    groups = list(groups_of(at_tile))
     F.ensure([ids[j] for j, _ in groups])
     # tile by tile, so each tile's features load once; then in unit order
     units = np.concatenate([units[at] for _, at in groups] or [np.zeros(0, dtype=np.int64)])

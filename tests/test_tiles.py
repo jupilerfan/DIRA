@@ -51,6 +51,27 @@ def test_tiled_features_match_dense(image, tmp_path, encoder):
     assert store[int(units[7])].shape == (F.shape[1],)
 
 
+def test_a_tile_landing_mid_read_shifts_no_features(image, tmp_path, monkeypatch):
+    every = World(image, 10.0).tile_ids()
+    arrive(image, every[1:])  # r0c0 sorts first: its arrival shifts every position after it
+    ds = TiledWorld(image, unit_m=10.0)
+    units = ds.units_of_tiles(["r3c3"])
+    want = FeatureStore(ds, UnitMeans(ds), tmp_path / "a")[units]
+    index = ds.tile_index
+
+    def landing(u):  # the tile lands right after a read takes its positions
+        out = index(u)
+        if "r0c0" not in ds.arrived:
+            arrive(image, every)
+            ds.refresh(force=True)
+        return out
+
+    monkeypatch.setattr(ds, "tile_index", landing)
+    got = FeatureStore(ds, UnitMeans(ds), tmp_path / "b")[units]
+    assert "r0c0" in ds.arrived
+    np.testing.assert_array_equal(got, want)
+
+
 def test_concurrent_cold_reads_of_a_tile_encode_it_once(image, tmp_path):
     import threading
     import time

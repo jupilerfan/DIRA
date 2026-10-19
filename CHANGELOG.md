@@ -27,9 +27,27 @@ All notable changes to DIRA are listed here. The format follows
 - Labelers and the judge can search and fetch the web through their CLI (Claude Code, Codex,
   Copilot CLI), on by default; `[ablation] web = false` turns it off. Runs created before this
   stay off the web.
-- `read(at=[lat, lon])` reads any dataset at another place, the same way as at the site, e.g. to
+- `read(lon=, lat=)` reads any dataset at another place, the same way as at the site, e.g. to
   compare with a place whose class is known; `[ablation] at = false` turns it off. Runs created
   before this read only at their site.
+- Views for every labeler with tools, not only explore holders: `claim_task` gives the task's
+  site (lon, lat) and its view path, the smallest quadtree view around the site. `read(path=)`
+  alone moves the labeler to that view and shows it, of any dataset (`dataset`), the site outlined;
+  `read(path=, x=, y=)` reads the spot `x`, `y` percent into that view, converted to lon and lat.
+  `read` with no place fails. `dira.quadtree.lonlat_at` and `unit_at` turn a spot of a view into
+  lon and lat or a unit; `claim_task(x=, y=)` pins an explore task with the same step, in the
+  latest view or else the task's own.
+- `[ablation] abstain = false`: labelers cannot answer unknown; the prompt asks for a class and
+  the answer schema allows only the class (and subclass) names.
+- A sampler with `seeds = True` fills the first batch instead of the random seed sites, e.g. a
+  fixed list of sites.
+- `read` refuses the options the run's `[ablation]` withholds (`bands` or `expression` with
+  `bands = false`, `period` or `stat` with `timeseries = false`) with a message naming them,
+  instead of dropping them silently and answering in true color or at one date.
+- `check` tests the samplers on every unit with imagery, not the first four tiles, so a sampler
+  that picks fixed units anywhere on the grid passes.
+- Prices of Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.1 Sol and GPT-6 Luna; `PRICE_DATE`
+  2026-10-19.
 
 ### Removed
 
@@ -47,6 +65,9 @@ All notable changes to DIRA are listed here. The format follows
   old `image` key still reads. `inspect(paths)` reports facts about the files and no suggestion.
 - `Pipeline.practice`, `dira.Practice` and the labelers' `practice` tools are gone; an old
   `[ablation] practice` key is ignored.
+- No view and no `read` image shows the map any more, and a pinned explore task's line no longer
+  carries the map's class and uncertainty: labelers see imagery only. The judge still scores
+  views with the map beside them. `Explorer.beside` and `spatial.map_window` are gone.
 - `setup(brief=infer|research)` and the CLI's `--brief` are gone: `dira/BRIEF.md`, if present, is
   what every labeler reads first, in any form; `brief_text` still saves it.
 

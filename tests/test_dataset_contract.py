@@ -130,8 +130,10 @@ def test_at_reads_another_place_like_a_labeler_there(pipeline):
     assert f"at lon {lon:.5f}, lat {lat:.5f}" in cap and "to label" not in cap
     with pytest.raises(ValueError, match="no .* data at"):
         read_(lon=lon, lat=lat + 1)
-    with pytest.raises(ValueError, match="give lon and lat"):
+    with pytest.raises(ValueError, match="give both lon and lat"):
         read_(lon=lon)
+    with pytest.raises(ValueError, match="give a place, lon and lat"):
+        read_()
     assert read.tools(pipeline.datasets)["read"](lon=lon, lat=lat) == read_(lon=lon, lat=lat)
     off = read.tools(pipeline.datasets, u, at=False)["read"]
     with pytest.raises(ValueError, match="at your site"):

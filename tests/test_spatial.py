@@ -3,6 +3,7 @@
 
 """The labelers' quadtree: paths, center units, region reads, the rendered view, the pin."""
 
+import copy
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira import quadtree, spatial
 from dira.memory import Memory
 from dira.quadtree import box, center_unit, depth, join, parse
-from tests.fixtures import at_site, is_red, png_array
+from tests.fixtures import is_red, png_array
 
 
 def test_depth_and_path_math():
@@ -57,20 +58,20 @@ def _explorer(p, job="j0_00", text="find water"):
 def test_view_renders_grid_mark_and_caption(synthetic_project):
     p = synthetic_project
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
-    with pytest.raises(ToolError, match="claim an `explore` task"):
+    with pytest.raises(ToolError, match="claim a task first"):
         ex.view()
     gid, m, ex = _explorer(p)
     cap, img = ex.view()
-    assert cap.startswith('zoom 0 of 3, path "whole", 640 m across, true color, no map yet; ')
-    assert "labels inside this view: none" in cap and "`claim_task` with x and y" in cap
+    assert cap.startswith('zoom 0 of 3, path "whole", 640 m across, true color; ')
+    assert "your site is not in it" in cap and "labels inside this view: none" in cap
+    assert "with this path and x and y" in cap
     a = png_array(img.data)
     assert a.shape == (448, 448, 3)
     yellow = (a == np.array(spatial.GRID)).all(-1)
     assert yellow[:, 222:227].any(1).mean() > 0.8 and yellow[222:227, :].any(0).mean() > 0.8
-    assert is_red(a).sum() > 20
+    assert is_red(a).sum() == 0  # an explore task has no site yet: nothing outlined
     cap, img = ex.view("1/1/1")
     assert "zoom 3 of 3" in cap and ex.path == "1/1/1" and ex.views == 2
-    assert is_red(png_array(img.data)).sum() > 100  # the unit outline
     cap, _ = ex.view(bands=["r"])
     assert "grayscale = r" in cap
     with pytest.raises(ToolError, match="zoom 3 is the last"):
@@ -78,8 +79,20 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
     with pytest.raises(ToolError, match="quadrant digits"):
         ex.view("7")
     doc = ex.doc()
-    assert doc.startswith("path: a view of the mapped region") and "12 views" in doc
+    assert doc.startswith("path: a view of the region") and "12 views" in doc
+    assert "drop digits to zoom out" in doc and "x and y" in doc
     assert set(ex.tools(lambda u: None)) == set(spatial.TOOLS) == {"review_mistake"}
+    lid = m.add("label", "1/1/1", "system", 0, unit=260)
+    lab = spatial.Explorer(p, p.pipeline, m, "j0_01")
+    m.pick([lid], "j0_01")
+    cap, img = lab.view("1/1/1")
+    assert "your site outlined in red" in cap and is_red(png_array(img.data)).sum() > 100
+    cap, img = lab.view("4")
+    assert "your site is not in it" in cap and is_red(png_array(img.data)).sum() == 0
+    other = copy.copy(p.pipeline.dataset)
+    other.name = "lastyear"
+    cap, _ = lab.view("1/1/1", other)
+    assert cap.startswith('zoom 3 of 3, path "1/1/1", lastyear, 80 m across')
 
 
 def test_view_with_a_map_and_the_pin(synthetic_project):
@@ -92,8 +105,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
     p.meta["iteration"] = 1
     gid, m, ex = _explorer(p, "j1_00", "water")
     cap, img = ex.view()
-    a = png_array(img.data)
-    assert a.shape[0] > 448 and a.shape[1] > 900 and "no map yet" not in cap  # imagery + map
+    assert png_array(img.data).shape == (448, 448, 3)  # imagery only: no view shows the map
     rec = m.state()[gid]
     sid = m.add("seed", "1/1/1", "system", 1, unit=5, meta={"tile": "r0c0"})
     seed = m.state()[sid]
@@ -109,7 +121,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
     assert (
         located.unit == spot and located.meta["x"] == 75.0 and located.meta["found_by"] == "j1_00"
     )
-    assert located.meta["predicted"] in pipeline.classes and 0 <= located.meta["uncertainty"] <= 1
+    assert "predicted" not in located.meta and "uncertainty" not in located.meta
     assert located.path == quadtree.path_of_unit(pipeline.dataset, spot, 3)
     gid2, _, ex2 = _explorer(p, "j1_01")
     ex2.view()  # the whole region again: that spot is taken now
@@ -123,7 +135,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
     assert m.state()[gid2].unit == inner.unit
 
 
-def test_pin_without_a_view_uses_the_whole_region(synthetic_project):
+def test_pin_without_a_view_uses_the_tasks_view(synthetic_project):
     p = synthetic_project
     gid, m, ex = _explorer(p)
     rec = ex.locate(m.state()[gid], 0.0, 0.0)
@@ -131,34 +143,22 @@ def test_pin_without_a_view_uses_the_whole_region(synthetic_project):
     gid2, _, ex2 = _explorer(p, "j0_01")
     with pytest.raises(ToolError, match="already has task"):
         ex2.locate(m.state()[gid2], 0.0, 0.0)
+    m2 = Memory(p.root)
+    g3 = m2.add("explore", "4", "judge", p.iteration, "find roofs", meta={"view": "4"})
+    m2.pick([g3], "j0_02")
+    ex3 = spatial.Explorer(p, p.pipeline, m2, "j0_02")
+    assert ex3.locate(m2.state()[g3], 0.0, 0.0).unit == 32 * 64 + 32  # quadrant 4's top-left
 
 
-def test_map_window_aligns_with_the_unit_and_read_shows_it(synthetic_project):
-    from dira import read
-
-    p = synthetic_project
-    ds = p.pipeline.dataset
-    side = ds.side
-    m = (np.arange(side * side) % 4).astype(np.int16)  # class = column mod 4
-    unit = 10 * side + 20
-    cls = spatial.map_window(ds, m, unit, 7 * ds.unit_m, 448)
-    assert cls.shape == (448, 448) and cls[224, 224] == m[unit]
-    assert cls[224, 0] == m[unit - 3] and cls[224, 447] == m[unit + 3]  # 3 units either side
-    edge = spatial.map_window(ds, m, 0, 7 * ds.unit_m, 448)
-    assert (edge[:190, :] == -1).all() and edge[224, 224] == m[0]  # beyond the grid
-    pal = np.zeros((4, 3), np.uint8)
-    pal[:, 0] = 255
-    ex = SimpleNamespace(
-        beside=lambda u, w: (cls, list("abcd"), pal), view=None, doc=lambda **_: ""
-    )
-    tool = at_site(read.tools(p.pipeline.datasets, unit, ex)["read"], ds, unit)
-    cap, img = tool(buffer=3 * ds.unit_m)
-    a = png_array(img.data)
-    assert a.shape[1] > 900 and "map of the same window" in cap  # imagery beside the map
-    plain = at_site(read.tools(p.pipeline.datasets, unit)["read"], ds, unit)(buffer=3 * ds.unit_m)[
-        1
-    ]
-    assert png_array(plain.data).shape[1] == 448
+def test_spot_lonlat_and_unit_agree(synthetic_project):
+    ds = synthetic_project.pipeline.dataset
+    assert quadtree.spot("2/4", 0, 100) == (0.75, 0.5)
+    assert quadtree.unit_at(ds, "", 0, 0) == 0 and quadtree.unit_at(ds, "", 100, 100) == 64 * 64 - 1
+    assert quadtree.unit_at(ds, "1/1/1", 50.0, 50.0) == 4 * 64 + 4 == 260
+    lon, lat = quadtree.lonlat_at(ds, "1/1/1", 56.25, 56.25)  # the centre of unit 260
+    assert np.allclose((lon, lat), ds.center(260))
+    with pytest.raises(ValueError, match="percent"):
+        quadtree.spot("", 101, 5)
 
 
 def test_read_has_no_path_without_a_view(synthetic_project):
@@ -167,12 +167,30 @@ def test_read_has_no_path_without_a_view(synthetic_project):
     from dira import read
 
     p = synthetic_project
+    ds = p.pipeline.dataset
     plain = read.tools(p.pipeline.datasets, 2000)["read"]
-    assert "path" not in inspect.signature(plain).parameters and "path:" not in str(plain.__doc__)
+    assert not {"path", "x", "y"} & set(inspect.signature(plain).parameters)
+    assert "path:" not in str(plain.__doc__)
     seen = []
     ex = SimpleNamespace(
-        beside=None, view=lambda *a: seen.append(a) or ["cap"], doc=lambda **_: "path: x"
+        view=lambda *a: seen.append(a) or ["cap"],
+        doc=lambda **_: "path: x",
+        lonlat=lambda path, x, y: quadtree.lonlat_at(ds, path, x, y),
     )
     with_view = read.tools(p.pipeline.datasets, 2000, ex)["read"]
-    assert "path" in inspect.signature(with_view).parameters and "path: x" in str(with_view.__doc__)
-    assert with_view(path="2", bands=["r"]) == ["cap"] and seen == [("2", ["r"], None, None)]
+    params = inspect.signature(with_view).parameters
+    assert {"path", "x", "y"} <= set(params) and "path: x" in str(with_view.__doc__)
+    assert with_view(path="2", bands=["r"]) == ["cap"] and seen == [("2", ds, ["r"], None, None)]
+    lon, lat = ds.center(2000)
+    x, y = (2000 % 64 + 0.5) / 64 * 100, (2000 // 64 + 0.5) / 64 * 100
+    spot = with_view(path="", x=x, y=y)  # the site's own centre, read by percent
+    assert spot.startswith(f'x {x:g}, y {y:g} of view "" is lon ')
+    assert spot.split("\n", 1)[1] == with_view(lon=lon, lat=lat)
+    for bad, msg in (
+        ({}, "give a place, lon and lat, or a path"),
+        ({"x": 5.0, "y": 5.0}, "give its path"),
+        ({"path": "2", "x": 5.0}, "both x and y"),
+        ({"path": "2", "lon": lon, "lat": lat}, "give one place"),
+    ):
+        with pytest.raises(ValueError, match=msg):
+            with_view(**bad)

@@ -220,16 +220,18 @@ def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_proj
         out["pin"] = await s.call_tool("claim_task", {"tasks": [g1], "x": 50.0, "y": 50.0})
         out["chip"] = await s.call_tool("read", {"lon": lon, "lat": lat})
         out["again"] = await s.call_tool("claim_task", {"tasks": [g1], "x": 10.0, "y": 10.0})
+        out["spot"] = await s.call_tool("read", {"path": "1/1/1", "x": 50.0, "y": 50.0})
+        out["no_place"] = await s.call_tool("read", {})
         for _ in range(9):
             out["more"] = await s.call_tool("read", {"path": ""})
         out["over"] = await s.call_tool("read", {"path": ""})
         return out
 
     a = _call(env_a, fa)
-    assert a["locked"].is_error and "claim an `explore` task" in _text(a["locked"])
+    assert a["locked"].is_error and "claim a task first" in _text(a["locked"])
     view = a["view"]
     assert not view.is_error and [c.type for c in view.content] == ["text", "image"]
-    assert _text(view).startswith("zoom 0 of 3") and "`claim_task` with x and y" in _text(view)
+    assert _text(view).startswith("zoom 0 of 3") and "with this path and x and y" in _text(view)
     assert a["half"].is_error and "both x and y" in _text(a["half"])
     assert not a["note"].is_error and _text(a["note"]) == 'noted at "2/2/2"'
     memo = _text(a["memo"])
@@ -244,8 +246,13 @@ def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_proj
     pin = _text(a["pin"])
     assert not a["pin"].is_error and pin.startswith(f"granted {g1}; you already hold")
     assert "unit: 260" in pin and "path 1/1/1" in pin and "found by: j0_00" in pin
-    assert pin.endswith("Your location is now unit 260: `read` it at its lon and lat.")
+    assert pin.endswith(
+        f'Your site: unit 260, lon {lon:.5f}, lat {lat:.5f}. Your view: path "1/1/1".'
+    )
     assert not a["chip"].is_error
+    spot = _text(a["spot"])  # the centre of the leaf 1/1/1 is unit 260's corner: its site
+    assert spot.startswith('x 50, y 50 of view "1/1/1" is lon ') and not a["spot"].is_error
+    assert a["no_place"].is_error and "give a place, lon and lat, or a path" in _text(a["no_place"])
     assert a["again"].is_error and "already sits" in _text(a["again"])
     assert not a["more"].is_error and a["over"].is_error and "12 views" in _text(a["over"])
 

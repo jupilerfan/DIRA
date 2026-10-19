@@ -3,10 +3,11 @@
 
 """Views of the region and the tools that need imagery, the map or the features.
 
-`Explorer` is one job's spatial context. Its `view` renders any quadtree view (imagery beside
-the current map with the labels inside it) for the holder of an `explore` task; `read` serves it as
-its `path` mode. Its `locate` turns a spot in the latest view, as `x` and `y` percent, into that
-job's location; `claim_task` calls it. Its `review_mistake` tool records the verdict on a
+`Explorer` is one job's spatial context. Its `view` renders any quadtree view of any dataset
+(imagery only, the job's site marked) for a job holding a task; `read` serves it as its `path`
+mode, and the latest view is where the job stands. Its `locate` turns a spot of the latest view
+(the task's own view before any), as `x` and `y` percent, into an explore task's location;
+`claim_task` calls it. Its `review_mistake` tool records the verdict on a
 `review` task: `defend` keeps the label and moves the job to the fill sampler's next unlabeled
 site, `correct` leaves the job's answer to replace the label. The geometry is in
 `dira.quadtree`, the store and the `read_memory`, `claim_task` and `write_memory` tools in
@@ -26,19 +27,20 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
 
-from dira import chips, domain, read, render
+from dira import chips, read, render
 from dira.core import Pipeline, read_json
 from dira.dataset import IO_LOCK, Dataset
 from dira.memory import REVIEW_DECISIONS, Memory, Record, path_of
 from dira.quadtree import (
     QUADRANTS,
     box,
-    center_unit,
     depth,
     imaged_share,
     join,
+    lonlat_at,
     parse,
     path_of_unit,
+    unit_at,
     unit_box,
     unit_grid,
 )
@@ -53,9 +55,8 @@ GRID = (255, 230, 0)  # quadrant lines and digits; never confused with the red u
 MARK = (255, 0, 0)
 
 
-# both caches serve every job's tool threads of the in-process unit server at once
+# the cache serves every job's tool threads of the in-process unit server at once
 _LABELS: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
-_MAPS: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
 _CACHE_LOCK = threading.Lock()
 
 
@@ -79,43 +80,12 @@ def label_arrays(project) -> tuple[np.ndarray, np.ndarray]:
         return _LABELS[key]
 
 
-def latest_map(project) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """The most recent iteration's map and uncertainty, cached by the map file's mtime: the map
-    is frozen for the whole iteration, so concurrent in-process jobs read it once."""
-    for t in range(project.iteration - 1, -1, -1):
-        mc = project.it_dir(t) / "map_class.npy"
-        if mc.exists():
-            key = (str(mc), mc.stat().st_mtime_ns)
-            with _CACHE_LOCK:
-                if key not in _MAPS:
-                    _MAPS.clear()
-                    _MAPS[key] = domain.load(mc.parent)
-                return _MAPS[key]
-    return None, None
-
-
 def square_of(ds: Dataset, path) -> tuple[float, float, float]:
     """(lon, lat, width_m): the quadtree view at `path` as a WGS84 center and a width."""
     fx0, fy0, fx1, fy1 = box(path)
     side = int(ds.side)
     lon, lat = ds.point((fy0 + fy1) / 2 * side, (fx0 + fx1) / 2 * side)
     return lon, lat, (fx1 - fx0) * side * float(ds.unit_m)
-
-
-def map_window(ds: Dataset, map_class: np.ndarray, unit: int, width_m: float, out_px: int):
-    side = int(ds.side)
-    row, col = divmod(int(unit), side)
-    m_per_px = width_m / out_px
-    top = (row + 0.5) * ds.unit_m - width_m / 2
-    left = (col + 0.5) * ds.unit_m - width_m / 2
-    px = np.arange(out_px) + 0.5
-    rows = np.floor((top + px * m_per_px) / ds.unit_m).astype(int)
-    cols = np.floor((left + px * m_per_px) / ds.unit_m).astype(int)
-    out = np.full((out_px, out_px), -1, dtype=int)
-    ok_r, ok_c = (rows >= 0) & (rows < side), (cols >= 0) & (cols < side)
-    grid = np.asarray(map_class[rows[ok_r][:, None] * side + cols[ok_c][None, :]])
-    out[np.ix_(ok_r, ok_c)] = grid
-    return out
 
 
 # ---- rendering
@@ -146,16 +116,20 @@ def view_image(
     map_class: np.ndarray | None,
     mark: int | None,
     title: str = "",
+    data: Dataset | None = None,
 ) -> PILImage.Image:
+    """The view at `path` of `data` (the pipeline's imagery by default) on the imagery's grid,
+    `mark` outlined; with `map_class` (the judge's panels) the map of the view beside it."""
     ds = pipeline.dataset
+    data = ds if data is None else data
     lon, lat, width_m = square_of(ds, path)
-    names = read.names_in(ds, exprs)
+    names = read.names_in(data, exprs)
     with IO_LOCK:
-        arr = ds.read(lon, lat, width_m, list(names), list(rows), OUT_PX)
+        arr = data.read(lon, lat, width_m, list(names), list(rows), OUT_PX)
     arr = np.asarray(arr, dtype=np.float32)
     ub = unit_box(ds, mark, path, OUT_PX) if mark is not None else None
     tiles = []
-    for lab, rgb in read.tiles_of(ds, arr, rows, exprs, names):
+    for lab, rgb in read.tiles_of(data, arr, rows, exprs, names):
         img = PILImage.fromarray(rgb)
         draw_grid(img, ub)
         tiles.append((lab if len(rows) > 1 else "", np.asarray(img)))
@@ -175,10 +149,10 @@ def view_image(
 
 
 class Explorer:
-    """One job's spatial context: the map it works against (read once, since train runs after
-    the iteration), the region views an `explore` holder reads through `read(path=...)`, the pin
-    (`claim_task` with `x` and `y`) that turns a spot in the latest view into the job's location,
-    the map beside an explore holder's `read` images, and the `review_mistake` tool."""
+    """One job's spatial context: the region views a labeler reads through `read(path=...)`, the
+    latest of them the place it stands, the pin (`claim_task` with `x` and `y`) that turns a spot
+    of that view into an explore task's location, and the `review_mistake` tool. No view shows
+    the map; the map read once (train runs after the iteration) feeds the pin's task line."""
 
     def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
         self.project, self.pipeline, self.mem, self.job = project, pipeline, mem, job
@@ -186,8 +160,6 @@ class Explorer:
         self.n = depth(int(self.ds.side))
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
-        self._map: tuple | None = None
-        self._is_explore: bool | None = None  # settled by the first bound read: one task per job
 
     def doc(self, *, zoom: bool = True, bands: bool = True, timeseries: bool = True) -> str:
         """What `read` says about its `path` mode; the flags are the run's `[ablation]`
@@ -211,99 +183,87 @@ class Explorer:
         if ds.tiled:
             wide = (
                 f"The region is too large to view whole: a path needs at least {ds.min_zoom} "
-                "digits; start from your task's path. The map exists only around labels; black "
-                "on the map side is ground not mapped yet. "
+                "digits. "
             )
         lines = [
-            f"path: a view of the mapped region ({km:.1f} km across) instead of your location, "
-            "for the holder of an explore task: imagery on the left, the current map on the right "
-            f"with its legend, both cut into four quadrants, {QUADRANTS}, numbered on the image. "
-            f'Quadrant digits from the whole region joined by "/": "" (whole), "2", "2/4/1"; at '
-            f"most {self.n} digits, zoom {self.n} is a leaf about {leaf_m:.0f} m wide. {apply}"
-            f"{ignored} is ignored. {wide}At most {SEARCH_VIEWS} views per job. The "
-            "caption gives the zoom, the width in metres, the labels already inside the view by "
-            f"class{notes}. `claim_task` with x and y, percent "
-            "from the left and top of the latest view, pins your location there.",
+            f"path: a view of the region ({km:.1f} km across), cut into four quadrants, "
+            f"{QUADRANTS}, numbered on the image. Quadrant digits from the whole region joined "
+            f'by "/": "" (whole), "2", "2/4/1"; at most {self.n} digits, zoom {self.n} is a leaf '
+            f"about {leaf_m:.0f} m wide. Your task's view is the path `claim_task` gives: drop "
+            "digits to zoom out, add one to zoom in. A path alone moves you to that view and "
+            f"shows it, of `dataset` if given, your site outlined in red; {apply}{ignored} is "
+            "ignored. With x and y, percent from the left and top of that view, the path names a "
+            f"spot instead, read like lon and lat. {wide}At most {SEARCH_VIEWS} views per job. "
+            "The caption gives the zoom, the width in metres, the labels already inside the view "
+            f"by class{notes}.",
         ]
         if ds.valid is not None:
             lines.append(
-                "Black on both panels of a view is ground without imagery: it holds no map and "
-                "cannot be pinned; the caption gives the imaged share of the view."
+                "Black in a view is ground without imagery: it cannot be labeled; the caption "
+                "gives the imaged share of the view."
             )
         return "\n".join(lines)
 
-    def current_map(self) -> tuple[np.ndarray | None, np.ndarray | None]:
-        if self._map is None:
-            self._map = latest_map(self.project)
-        return self._map
-
     def held(self, st: dict[str, Record] | None = None) -> Record:
         rec = self.mem.held(self.job, st)
-        if rec is None or rec.kind != "explore":
-            raise ToolError("claim an `explore` task first; views are for its holder")
+        if rec is None:
+            raise ToolError("claim a task first with `claim_task`; its reply gives your view")
         return rec
-
-    def beside(self, unit: int, width_m: float):
-        """The map window an explore holder's `read` image shows next to the imagery, else None."""
-        if self._is_explore is None:
-            rec = self.mem.held(self.job)
-            if rec is None:
-                return None
-            self._is_explore = rec.kind == "explore"
-        map_class, _ = self.current_map() if self._is_explore else (None, None)
-        if map_class is None:
-            return None
-        cls = map_window(self.ds, map_class, unit, width_m, read.OUT_PX)
-        p = self.pipeline
-        return cls, p.classes, render.palette(p.classes, p.colors)
 
     def view(
         self,
         path: str = "",
+        data: Dataset | None = None,
         bands: list[str] | None = None,
         expression: str | None = None,
         period: list[str] | None = None,
     ) -> list:
+        """Move to the view at `path` and show it: `data` (the imagery by default) over the
+        view's square, the job's site outlined when it lies inside."""
         ds = self.ds
+        data = ds if data is None else data
         st = self.mem.state()
-        self.held(st)
+        rec = self.held(st)
         q = path_of(path, self.n)
         if self.views >= SEARCH_VIEWS:
             raise ToolError(
-                f"{SEARCH_VIEWS} views used: pin a spot in your latest view with `claim_task`, "
-                "or answer unknown"
+                f"{SEARCH_VIEWS} views used: read places with lon and lat, or a path with x and y"
             )
         if len(q) < ds.min_zoom:
             raise ToolError(f"views start at zoom {ds.min_zoom}: start from your task's path")
-        unit = center_unit(ds, q)
-        exprs, rows = read.image_args(ds, bands, expression, period)
-        map_class, _ = self.current_map()
-        img = view_image(self.pipeline, q, rows, exprs, map_class, unit)
+        grid = unit_grid(ds, q)
+        mark = rec.unit if rec.unit is not None and np.isin(rec.unit, grid) else None
+        exprs, rows = read.image_args(data, bands, expression, period)
+        img = view_image(self.pipeline, q, rows, exprs, None, mark, data=data)
         self.path, self.views = join(q), self.views + 1
         fx0, fy0, fx1, fy1 = box(q)
         width = (fx1 - fx0) * int(ds.side) * ds.unit_m
-        how = read.how(ds, exprs, stretch=False)
+        how = read.how(data, exprs, stretch=False)
         units, codes = label_arrays(self.project)
-        inside = np.isin(units, unit_grid(ds, q).ravel())
+        inside = np.isin(units, grid.ravel())
         held = Counter(self.pipeline.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
         kinds = ("note", "judge") if self.mem.notes_on else ("judge",)
         above = [x for x in self.mem.at(q, st) if x.kind in kinds]
         notes = [x for x in above if len(parse(x.path)) <= len(q)]
-        no_map = "" if map_class is not None else ", no map yet"
         imaged = "" if ds.valid is None else f", {imaged_share(ds, q):.0%} imaged"
+        site = "your site outlined in red" if mark is not None else "your site is not in it"
+        what = "" if data is ds else f"{data.name}, "
         cap = (
-            f'zoom {len(q)} of {self.n}, path "{join(q) or "whole"}", {width:g} m across, '
-            f"{how}{no_map}{imaged}; "
-            f"labels inside this view: {have or 'none'}; {len(notes)} notes at this path or above. "
-            f"Quadrants: {QUADRANTS}. `claim_task` with x and y percent of this view pins your "
-            "location."
+            f'zoom {len(q)} of {self.n}, path "{join(q) or "whole"}", {what}{width:g} m across, '
+            f"{how}{imaged}; {site}; labels inside this view: {have or 'none'}; {len(notes)} notes "
+            f"at this path or above. Quadrants: {QUADRANTS}. `read` with this path and x and y "
+            "reads a spot of it."
         )
         return [cap, Image(data=chips.png(img), format="png")]
 
+    def lonlat(self, path, x, y) -> tuple[float, float]:
+        """The WGS84 point `x`, `y` percent into the view at `path`, which must be a valid one."""
+        return lonlat_at(self.ds, path_of(path, self.n), x, y)
+
     def locate(self, rec: Record, x: float | None, y: float | None) -> Record:
-        """Pin the held explore task `rec` at `x`, `y` percent of the latest view (the whole region
-        before any view was read); the located record, `read` still to be bound by the caller."""
+        """Pin the held explore task `rec` at `x`, `y` percent of the latest view (the task's own
+        view before any was read); the located record, `read` still to be bound by the caller."""
         ds = self.ds
         if rec.kind != "explore":
             raise ToolError(
@@ -313,11 +273,10 @@ class Explorer:
             raise ToolError(f"{rec.id} already sits at unit {rec.unit}; label it with `read`")
         if x is None or y is None or not (0 <= x <= 100 and 0 <= y <= 100):
             raise ToolError("give both x and y as percentages 0..100 of the latest view")
-        if self.path is None and ds.tiled:
+        path = self.path if self.path is not None else rec.path
+        if not path and ds.tiled:
             raise ToolError("read a view first (`read` with your task's path), then pin in it")
-        units = unit_grid(ds, self.path or "")
-        h, w = units.shape
-        unit = int(units[min(int(y / 100 * h), h - 1), min(int(x / 100 * w), w - 1)])
+        unit = unit_at(ds, path_of(path or "", self.n), x, y)
         labeled, _ = label_arrays(self.project)
         if (labeled == unit).any():
             raise ToolError(f"unit {unit} at that spot is labeled; pick another spot")
@@ -325,8 +284,7 @@ class Explorer:
             raise ToolError(f"unit {unit} has no imagery (black); pick another spot")
         if str(ds.tile_of([unit])[0]) in self.project.holdout:
             raise ToolError(f"unit {unit} is in a tile held out for evaluation; pick another spot")
-        map_class, unc = self.current_map()
-        meta = self.pipeline.site(unit, map_class, unc) | {"found_by": self.job, "x": x, "y": y}
+        meta = self.pipeline.site(unit) | {"found_by": self.job, "x": x, "y": y}
         return self.mem.locate(rec.id, self.job, unit, path_of_unit(ds, unit, self.n), meta)
 
     # ---- tools

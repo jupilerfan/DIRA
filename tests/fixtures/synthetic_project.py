@@ -31,15 +31,19 @@ def project(
     return Project(cfg.run_root)
 
 
-def fabricate(p: Project, n_mistakes: int) -> pd.DataFrame:
-    """Iteration 0 as if labeled and trained: 20 labels in three tiles, an oof table with
-    `n_mistakes` confident disagreements, a map and an uncertainty field."""
+def fabricate(p: Project, n_mistakes: int, units=None) -> pd.DataFrame:
+    """Iteration 0 as if labeled and trained: 20 labels in three tiles (or one at each of
+    `units`), an oof table with `n_mistakes` confident disagreements, a map and an uncertainty
+    field."""
     rng = np.random.default_rng(0)
     pipeline = p.pipeline
     k = len(pipeline.classes)
     tiles = [str(t) for t in p.rng(salt=0).permutation(p.train_tiles)[:3]]
-    units = rng.choice(pipeline.dataset.units_of_tiles(tiles), 20, replace=False)
-    labels = rng.integers(0, k, 20)
+    if units is None:
+        units = rng.choice(pipeline.dataset.units_of_tiles(tiles), 20, replace=False)
+    units = np.asarray(units)
+    n = len(units)
+    labels = rng.integers(0, k, n)
     df = pd.DataFrame(
         {
             "unit": units,
@@ -48,7 +52,7 @@ def fabricate(p: Project, n_mistakes: int) -> pd.DataFrame:
             "reason": "",
             "iteration": 0,
             "dropped": False,
-            "job": [f"j0_{i:02d}" for i in range(20)],
+            "job": [f"j0_{i:02d}" for i in range(n)],
         }
     )
     p.write_labels(df)
@@ -57,7 +61,7 @@ def fabricate(p: Project, n_mistakes: int) -> pd.DataFrame:
     predicted = labels.copy()
     predicted[:n_mistakes] = (labels[:n_mistakes] + 1) % k
     oof = {"unit": units, "label": labels, "predicted": predicted}
-    pd.DataFrame(oof | {"confidence": np.linspace(0.9, 0.5, 20)}).to_parquet(it / "oof.parquet")
+    pd.DataFrame(oof | {"confidence": np.linspace(0.9, 0.5, n)}).to_parquet(it / "oof.parquet")
     np.save(it / "map_class.npy", rng.integers(0, k, pipeline.n_units).astype(np.int16))
     np.save(it / "uncertainty.npy", rng.random(pipeline.n_units).astype(np.float32))
     (it / "cv.json").write_text(json.dumps({"per_class_f1": {c: 0.5 for c in pipeline.classes}}))

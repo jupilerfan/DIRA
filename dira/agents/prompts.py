@@ -5,10 +5,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from dira import quadtree
 from dira.core import Pipeline
 
-LABEL_SCHEMA = {
+LABEL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "label": {"type": "string"},
@@ -54,8 +56,11 @@ JUDGE_SCHEMA = {
 }
 CLAIM_RULE = (
     "Claim one task with `claim_task`, listing up to five task ids in order of preference, the "
-    "most valuable to the map first. You get the first still open; `read` its location at the "
-    "lon and lat its line gives.\n"
+    "most valuable to the map first. You get the first still open; the reply gives your site's "
+    "lon and lat and your view's path.\n"
+    "`read` names a place on every call: lon and lat, or a path. A path alone moves you to that "
+    "view and shows it (drop digits to zoom out, add one to zoom in); a path with x and y, "
+    "percent from the left and top of that view, reads that spot. Any dataset reads either way.\n"
 )
 REOPEN_RULE = (
     "A reopened task is a location that came back because it is hard: read its earlier label "
@@ -71,18 +76,19 @@ MISTAKE_RULE = (
     "label that one from the imagery.\n"
 )
 EXPLORE_RULE = (
-    "An `explore` task names no location: if you claim it, explore the area and pick one "
-    "yourself.\n"
-    "`read` with a `path` shows a view: imagery beside the current map, cut into quadrants 1 "
-    'top-left, 2 top-right, 3 bottom-left, 4 bottom-right; zoom by path ("2", then "2/4"), '
-    "starting at the judge's view if any.\n"
-    "Pin your location with `claim_task` again, giving `x` and `y` as percent from the left and "
-    "top of the latest view.\n"
-    "`read` it at the lon and lat of the reply: an image shows it beside the map.\n"
+    "An `explore` task names an area, not a site: if you claim it, its view is the judge's. Move "
+    "through views to find a place that fits the task, then pin your site with `claim_task` "
+    "again, giving `x` and `y` as percent from the left and top of the latest view; label the "
+    "site at the lon and lat of the reply.\n"
 )
 LABEL_RULE = (
     "Label the square outlined in red at the center only, not its surroundings.\n"
     "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
+    "Give a reason naming what you saw.\n"
+)
+LABEL_RULE_NO_ABSTAIN = (
+    "Label the square outlined in red at the center only, not its surroundings.\n"
+    "Pick the best class; every site takes one class, so commit to the likeliest.\n"
     "Give a reason naming what you saw.\n"
 )
 WEB_RULE = (
@@ -107,14 +113,30 @@ NOTE_RULE = (
 )
 
 
-def class_line(pipeline: Pipeline) -> str:
-    """The answers a labeler may give: the classes, with any class that has subclasses replaced
-    by them (a subclass is stored as its class)."""
+def answers(pipeline: Pipeline) -> list[str]:
+    """The class names a labeler may answer: the classes, with any class that has subclasses
+    replaced by them (a subclass is stored as its class)."""
+    main = [c for c in pipeline.classes if c not in pipeline.subclasses]
+    return main + [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
+
+
+def class_line(pipeline: Pipeline, abstain: bool = True) -> str:
+    """The answers a labeler may give, as the prompt states them; with `abstain`, also unknown."""
+    tail = ", or unknown." if abstain else "."
     subs = [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
     if not subs:
-        return f"Classes: {', '.join(pipeline.classes)}, or unknown."
+        return f"Classes: {', '.join(pipeline.classes)}{tail}"
     main = ", ".join(c for c in pipeline.classes if c not in pipeline.subclasses)
-    return f"Classes: {main}; for anything else answer one of: {', '.join(subs)}, or unknown."
+    return f"Classes: {main}; for anything else answer one of: {', '.join(subs)}{tail}"
+
+
+def label_schema(pipeline: Pipeline, abstain: bool = True) -> dict:
+    """The labeler's answer schema: any label string with `abstain` (an answer that names no
+    class is stored as an abstention), else one of `answers` and nothing else."""
+    if abstain:
+        return LABEL_SCHEMA
+    label = {"type": "string", "enum": answers(pipeline)}
+    return LABEL_SCHEMA | {"properties": LABEL_SCHEMA["properties"] | {"label": label}}
 
 
 def labeler(
@@ -126,9 +148,10 @@ def labeler(
     notes: bool = True,
     history: bool = True,
     web: bool = False,
+    abstain: bool = True,
 ) -> str:
     """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
-    turned off (mistake reviews, judge explore tasks, notes, task history, the web)."""
+    turned off (mistake reviews, judge explore tasks, notes, task history, the web, unknown)."""
     target = " (a judge score of 10 out of 10)" if judge else ""
     rules = CLAIM_RULE
     if history:
@@ -137,7 +160,7 @@ def labeler(
         rules += MISTAKE_RULE
     if judge:
         rules += EXPLORE_RULE
-    rules += LABEL_RULE
+    rules += LABEL_RULE if abstain else LABEL_RULE_NO_ABSTAIN
     if web:
         rules += WEB_RULE
     rules += MEMORY_RULE if notes else MEMORY_RULE_NO_NOTES
@@ -146,14 +169,19 @@ def labeler(
     return (
         f"Correctly label one location so that we build an excellent map of "
         f"{pipeline.name}{target}.\n\n"
-        f"{class_line(pipeline)}\n\n"
+        f"{class_line(pipeline, abstain)}\n\n"
         f"{briefing}\n\n"
         "# Task\n" + rules
     )
 
 
 def labeler_patch(
-    pipeline: Pipeline, brief: str, caption: str, site: dict, web: bool = False
+    pipeline: Pipeline,
+    brief: str,
+    caption: str,
+    site: dict,
+    web: bool = False,
+    abstain: bool = True,
 ) -> str:
     """The prompt of a labeler without tools: the brief, the site and its one attached image."""
     where = f"unit {site.get('unit')}"
@@ -162,11 +190,11 @@ def labeler_patch(
     return (
         f"Correctly label one location so that we build an excellent map of "
         f"{pipeline.name}.\n\n"
-        f"{class_line(pipeline)}\n\n"
+        f"{class_line(pipeline, abstain)}\n\n"
         f"# Brief\n{brief.strip()}\n\n"
         f"# Location\n{where}.\n"
         f"Attached is one image: {caption}\n\n"
-        "# Task\n" + LABEL_RULE + (WEB_RULE if web else "")
+        "# Task\n" + (LABEL_RULE if abstain else LABEL_RULE_NO_ABSTAIN) + (WEB_RULE if web else "")
     )
 
 

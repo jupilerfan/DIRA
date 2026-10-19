@@ -637,19 +637,28 @@ def tools(
         tasks: list[str] | None = None, x: float | None = None, y: float | None = None
     ) -> str:
         """Claim one task: up to five open task ids in order of preference. The first still open
-        is yours; if all are taken, the first open task is. The reply names the granted task;
-        `read` its location at the lon and lat its line gives. An explore task has no location:
-        `read` views with a `path`, then call again with `x` and `y`, percent from the left and
-        top of the latest view, to pin it there; the reply gives that unit's lon and lat."""
+        is yours; if all are taken, the first open task is. The reply names the granted task, the
+        lon and lat of its site and its view path: `read` the site at that lon and lat, or the
+        view with that path. An explore task has no site: move through views with `read` and a
+        `path`, then call again with `x` and `y`, percent from the left and top of the latest
+        view (the task's view before any), to pin your site there; the reply gives its lon and
+        lat."""
         rec, note = mem.pick(tasks, job)
-        pinned = ""
         if x is not None or y is not None:
             rec = locate(rec, x, y)
-            pinned = f"\nYour location is now unit {rec.unit}: `read` it at its lon and lat."
         if rec.unit is not None:
             bind(int(rec.unit))
         head = f"granted {rec.id}" + (f"; {note}" if note else "")
-        return head + "\n" + mem.render(rec) + pinned
+        return head + "\n" + mem.render(rec) + "\n" + where(rec)
+
+    def where(rec: Record) -> str:
+        view = f'path "{rec.path}"' if rec.path else 'path "" (the whole region)'
+        ll = ds.lonlat(int(rec.unit)) if rec.unit is not None else None
+        if rec.unit is None:
+            return f"No site yet. Your view: {view}; `read` it, then pin a spot with x and y."
+        if ll is None:
+            return f"Your site: unit {rec.unit}. Your view: {view}."
+        return f"Your site: unit {rec.unit}, lon {ll[0]:.5f}, lat {ll[1]:.5f}. Your view: {view}."
 
     def write_memory(text: str, path: str) -> str:
         """Leave a note for the agents after you: a rule, a test or a view that helps them label

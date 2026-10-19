@@ -12,11 +12,12 @@ point for a dataset that is not `site_only`. Parameters no dataset of the pipeli
 (one dataset, no time axis), or that the run's `[ablation]` withholds (`zoom`: one fixed image
 instead of `buffer`; `bands`: true color only; `timeseries`: the clearest step only), are left
 out of the tool's signature and its description.
-With a `view` (`dira.spatial.Explorer.view`), `path` adds a second mode: a quadtree view of the
-whole region beside the map, for the holder of an explore task. Datasets return arrays through
-`Dataset.read` at a WGS84 point (a unit's center for the site), only the bands a formula names;
-this module evaluates formulas, validates, renders,
-formats and writes the description. Building the tool does no I/O. `patch` renders the one image
+With an explorer (`dira.spatial.Explorer`), a place can also be a quadtree view: `path` alone
+moves the job to that view and shows it, and `path` with `x` and `y` (percent of that view) names
+a spot, converted to lon and lat and read like them. A call with no place fails. Datasets return
+arrays through `Dataset.read` at a WGS84 point (a unit's center for the site), only the bands a
+formula names; this module evaluates formulas, validates, renders, formats and writes the
+description. Building the tool does no I/O. `patch` renders the one image
 a labeler without tools receives.
 """
 
@@ -29,7 +30,7 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 
-from dira import chips, render
+from dira import chips
 from dira import expr as ex
 from dira.dataset import IO_LOCK, Dataset, span
 
@@ -120,9 +121,10 @@ def describe(
     site = (
         f"your site, lon {ll[0]:.5f}, lat {ll[1]:.5f}"
         if ll is not None
-        else "your site, the lon and lat on the line of the task you claim with `claim_task`"
+        else "your site, the lon and lat `claim_task` gives"
     )
-    where = f"lon, lat: the WGS84 place to read, on every call: {site}"
+    every = " (or a `path`, below)" if view_doc else ""
+    where = f"lon, lat: the WGS84 place to read, on every call{every}: {site}"
     if at:
         where += (
             ", or any other point, read the same way, e.g. to compare with a place whose class "
@@ -185,7 +187,6 @@ def describe(
 def reader(
     ds: Dataset,
     ll: tuple[float, float],
-    side_map: Callable | None = None,
     *,
     site: bool = True,
     zoom: bool = True,
@@ -194,8 +195,8 @@ def reader(
     patch_m: float | None = None,
 ) -> Callable:
     """The read of one dataset at one WGS84 point `ll` (lon, lat): the labeler's site, or with
-    `site` off a point named by `at`, which must have data. `side_map(width_m)` may return the
-    map beside a single-step image. The keyword flags are the `[ablation]` switches: with `zoom`
+    `site` off a point named by `at`, which must have data. The keyword flags are the
+    `[ablation]` switches: with `zoom`
     off `image=True` reads the one `patch_m`-wide image and `buffer` is ignored; with `bands` off
     every read is true color; with `timeseries` off every read is the clearest step."""
     box_m = float(ds.unit_m)
@@ -259,14 +260,6 @@ def reader(
         elif ds.times:
             cap = f"{tiles[0][0]}, {cap}"
             tiles = [("", tiles[0][1])]
-        beside = side_map(w) if side_map is not None and len(tiles) == 1 else None
-        if beside is not None:
-            cls, classes, pal = beside
-            left = chips.chip(tiles[0][1], OUT_PX, box_m / w)
-            right = chips.chip(render.colorize(cls, pal), OUT_PX, box_m / w)
-            img = render.panel(np.asarray(left), np.asarray(right), classes, pal)
-            cap = f"{cap} The current map of the same window is on the right, with its legend."
-            return [cap, Image(data=chips.png(img), format="png")]
         return [cap, Image(data=chips.sheet(tiles, OUT_PX, box_m / w), format="png")]
 
     def read(bands, buffer, period, expression, stat, image=None) -> str | list:
@@ -450,23 +443,20 @@ def tools(
     patch_units: int = 8,
 ) -> dict[str, Callable]:
     """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first). Every
-    call names its place with `lon` and `lat`, and the job's `Places` (`unit` its site, `at` its
+    call names its place, with `lon` and `lat`, and the job's `Places` (`unit` its site, `at` its
     `anywhere`) decides whether it may read there; `read.places` is that list, for the claim,
-    the pin and the defend to change. An
-    `explorer` (`dira.spatial.Explorer`) adds the explore holder's extras: `beside(unit,
-    width_m)` may return `(class grid, classes, palette)` so an image at the site shows the map
-    beside the imagery (single-step images only), and `view(path, bands, expression, period)`
-    serves the `path` mode that `doc()` describes, instead of a place. The keyword flags
-    are the `[ablation]` switches: a parameter they withhold leaves the signature, so the schema
-    the model sees has no trace of it; `patch_units` is the half-width, in units, of the one
-    image `zoom` off allows."""
+    the pin and the defend to change. An `explorer` (`dira.spatial.Explorer`) adds views: `path`
+    alone calls `view(path, dataset, bands, expression, period)`, which moves the job to that
+    view and shows it, and `path` with `x` and `y` reads the spot `lonlat(path, x, y)` names, as
+    `doc()` describes. The keyword flags are the `[ablation]` switches: a parameter they
+    withhold leaves the signature, so the schema the model sees has no trace of it;
+    `patch_units` is the half-width, in units, of the one image `zoom` off allows."""
     ds = datasets[0]
     by_name = {d.name: d for d in datasets}
     if len(by_name) < len(datasets):
         raise ValueError(f"two datasets share a name: {[d.name for d in datasets]}")
     use_zoom, use_bands, use_series = zoom, bands, timeseries
     patch_m = float(patch_units) * float(ds.unit_m)
-    beside = explorer.beside if explorer is not None else None
     places = Places(ds, at)
     if unit is not None:
         places.site(unit)
@@ -485,8 +475,7 @@ def tools(
             site.clear()
             site["unit"] = places.unit
         if d.name not in site:
-            side = functools.partial(beside, places.unit) if d is ds and beside else None
-            site[d.name] = make(d, ll, side)
+            site[d.name] = make(d, ll)
         return site[d.name]
 
     def read(
@@ -494,6 +483,8 @@ def tools(
         lat: float | None = None,
         dataset: str | None = None,
         path: str | None = None,
+        x: float | None = None,
+        y: float | None = None,
         bands: list[str] | None = None,
         buffer: float | None = None,
         image: bool | None = None,
@@ -501,22 +492,36 @@ def tools(
         expression: str | None = None,
         stat: str | None = None,
     ) -> str | list:
-        if not use_bands:
-            bands, expression = None, None
-        if not use_series:
-            period = None
-        if path is not None and explorer is not None:
-            if lon is not None or lat is not None:
-                raise ValueError("give path or lon and lat, not both")
-            return explorer.view(path, bands, expression, period)
+        if not use_bands and (bands or expression):  # withheld: say so rather than ignore it
+            raise ValueError("this run's read serves true color only: no bands, no expression")
+        if not use_series and (period or stat):
+            raise ValueError("this run's read serves one date: no period, no stat")
         d = by_name.get(dataset or ds.name)
         if d is None:
             raise ValueError(f"dataset must be one of {list(by_name)}")
+        spot = None
+        if path is not None and explorer is not None:
+            if lon is not None or lat is not None:
+                raise ValueError("give one place: lon and lat, or a path")
+            if x is None and y is None:
+                return explorer.view(path, d, bands, expression, period)
+            if x is None or y is None:
+                raise ValueError("give both x and y, percent of the view, with the path")
+            lon, lat = explorer.lonlat(path, x, y)
+            spot = f'x {x:g}, y {y:g} of view "{path}" is lon {lon:.5f}, lat {lat:.5f}.'
+        elif x is not None or y is not None:
+            raise ValueError("x and y are percent of a view: give its path with them")
+        if (lon is None) != (lat is None):
+            raise ValueError("give both lon and lat: " + places.where(d))
         if lon is None or lat is None:
-            raise ValueError("give lon and lat: " + places.where(d))
+            how = "lon and lat, or a path" if explorer is not None else "lon and lat"
+            raise ValueError(f"give a place, {how}: " + places.where(d))
         ll, kind = places.resolve(d, point(lon, lat))
         fn = at_site(d, ll) if kind == "site" else elsewhere(d.name, ll)
-        return fn(bands, buffer, period, expression, stat, image)
+        out = fn(bands, buffer, period, expression, stat, image)
+        if spot is None:
+            return out
+        return [f"{spot} {out[0]}", *out[1:]] if isinstance(out, list) else f"{spot}\n{out}"
 
     view_doc = ""
     if explorer is not None:
@@ -536,14 +541,14 @@ def tools(
     if len(datasets) == 1:
         drop.add("dataset")
     if explorer is None:
-        drop.add("path")
+        drop |= {"path", "x", "y"}
     if not ds.times or not use_series:
         drop |= {"period", "stat"}
     if not use_bands:
         drop |= {"bands", "expression"}
     sig = inspect.signature(read)  # the MCP schema is built from __signature__
     params = [p for n, p in sig.parameters.items() if n not in drop]
-    if explorer is None:  # without a `path` mode the place is required
+    if explorer is None:  # without a `path` the place is required
         req = {"lon", "lat"}
         params = [p.replace(default=p.empty) if p.name in req else p for p in params]
     read.__signature__ = sig.replace(parameters=params)  # type: ignore

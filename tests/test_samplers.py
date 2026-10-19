@@ -115,3 +115,33 @@ def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project)
     assert {r.kind for r in reviews} == {"review"} and {r.creator for r in reviews} == {"Disputed"}
     assert all(r.meta["label"] in p.pipeline.classes and "review" not in r.meta for r in reviews)
     assert {st[i].kind for i in tasks["Ranked"]} == {"label"}
+
+
+class Listed(Sampler):
+    """A fixed site list: the first batch and every later one, until each site has a label."""
+
+    seeds = True
+
+    def __init__(self, units):
+        self.units = units
+
+    def pick(self, ctx, n):
+        done = set(ctx.labels["unit"].tolist()) if len(ctx.labels) else set()
+        return [Pick(u) for u in self.units if u not in done]
+
+
+def test_a_seeding_sampler_fills_the_first_batch_then_the_rest(synthetic_project):
+    from dira import label
+
+    p = synthetic_project
+    batch = int(p.k["batch_size"])
+    sites = [int(u) for u in p.pipeline.dataset.valid_units[::7][: batch + 3]]
+    p.pipeline.samplers = [Listed(sites)]
+    out = label.seed(p)
+    st = Memory(p.root).state()
+    first = [st[i] for i in out["tasks"]]
+    assert out["sites"] == sites[:batch] and out["tiles"] == []
+    assert [x.unit for x in first] == sites[:batch] and {x.creator for x in first} == {"Listed"}
+    fabricate(p, n_mistakes=0, units=sites[:batch])
+    res = sample.sample(p)
+    assert res["new_sites"] == sites[batch:] and list(res["tasks"]) == ["Listed"]

@@ -47,6 +47,34 @@ def box(path) -> tuple[float, float, float, float]:
     return fx0, fy0, fx1, fy1
 
 
+def spot(path, x: float, y: float) -> tuple[float, float]:
+    """The point `x`, `y` percent from the left and top of the view at `path`, as fractions of
+    the region (x right, y down); a ValueError outside 0..100."""
+    try:
+        x, y = float(x), float(y)
+    except (TypeError, ValueError):
+        raise ValueError("x and y must be numbers, percent 0..100 of the view") from None
+    if not (0 <= x <= 100 and 0 <= y <= 100):
+        raise ValueError("x and y are percent from the left and top of the view, 0..100")
+    fx0, fy0, fx1, fy1 = box(path)
+    return fx0 + (fx1 - fx0) * x / 100, fy0 + (fy1 - fy0) * y / 100
+
+
+def lonlat_at(ds: Dataset, path, x: float, y: float) -> tuple[float, float]:
+    """The WGS84 point (lon, lat) `x`, `y` percent into the view at `path`."""
+    fx, fy = spot(path, x, y)
+    side = int(ds.side)
+    lon, lat = ds.point(fy * side, fx * side)
+    return float(lon), float(lat)
+
+
+def unit_at(ds: Dataset, path, x: float, y: float) -> int:
+    """The unit under `x`, `y` percent of the view at `path`."""
+    fx, fy = spot(path, x, y)
+    side = int(ds.side)
+    return min(int(fy * side), side - 1) * side + min(int(fx * side), side - 1)
+
+
 def grid_of_box(ds: Dataset, b: tuple[float, float, float, float]) -> np.ndarray:
     fx0, fy0, fx1, fy1 = b
     side = int(ds.side)

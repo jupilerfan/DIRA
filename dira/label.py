@@ -20,17 +20,32 @@ from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.memory import Memory, Record
 from dira.project import LABEL_COLUMNS, Project, tile_ids, timed
-from dira.samplers import Pick
+from dira.samplers import Pick, SampleContext, fill
 from dira.samplers import seed as seed_sampler
 
 USER_JOB = "user"  # the `job` of labels a person set by hand (a web client's edits)
 
 
 def _seed(project: Project) -> dict:
-    """Post `batch_size` seed sites, one per tile, for this iteration."""
+    """Post this iteration's first batch: `batch_size` seed sites, one per tile, or the picks of
+    the pipeline's first sampler that says it seeds (`seeds = True`, e.g. a fixed site list)."""
+    seeder = next((s for s in project.pipeline.samplers if getattr(s, "seeds", False)), None)
+    if seeder is not None:
+        ctx = SampleContext(
+            predicted_probs=None,
+            features=None,
+            rng=project.rng(salt=0),
+            labels=project.labels(),
+            project=project,
+        )
+        n = int(project.k["batch_size"])
+        picks = fill([seeder], ctx, project.candidates(), n)
+        tasks = meta.post(project, project.memory(), picks, project.iteration)
+        units = [int(p.location) for _, p in picks if p.location is not None]
+        return {"iteration": project.iteration, "tiles": [], "sites": units, "tasks": tasks}
     tiles, units = seed_sampler.pick(project)
-    picks = [("seed", Pick(u)) for u in units]
-    tasks = meta.post(project, project.memory(), picks, project.iteration)
+    seed_picks = [("seed", Pick(u)) for u in units]
+    tasks = meta.post(project, project.memory(), seed_picks, project.iteration)
     return {"iteration": project.iteration, "tiles": tiles, "sites": units, "tasks": tasks}
 
 
@@ -154,8 +169,10 @@ def patch_job(project: Project, mem: Memory, rec: Record, job: str, run_dir: Pat
     brief = mem.brief()
     text = brief.text if brief else "No brief: work from the imagery."
     site = pipeline.site(int(rec.unit)) | {"unit": int(rec.unit)}
-    prompt = prompts.labeler_patch(pipeline, text, caption, site, web=project.web)
-    return project.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA, "patch", image=image)
+    abstain = bool(project.ablation["abstain"])
+    prompt = prompts.labeler_patch(pipeline, text, caption, site, web=project.web, abstain=abstain)
+    schema = prompts.label_schema(pipeline, abstain)
+    return project.unit_job(prompt, run_dir, schema, "patch", image=image)
 
 
 def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Result]:
@@ -184,7 +201,9 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
         "notes": bool(a["notes"]),
         "history": bool(a["history"]),
         "web": project.web,
+        "abstain": bool(a["abstain"]),
     }
+    schema = prompts.label_schema(pipeline, rules["abstain"])
     jobs = []
     for i, rec in enumerate(due, start):
         job = f"j{t}_{i:02d}"
@@ -192,7 +211,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
             jobs.append(patch_job(project, mem, rec, job, run_root / job))
             continue
         prompt = prompts.labeler(pipeline, "\n".join(memory.briefing(mem, job, st)), **rules)
-        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, "labeler"))
+        jobs.append(project.unit_job(prompt, run_root / job, schema, "labeler"))
     if jobs:
         results |= fan_out(
             jobs,

@@ -83,6 +83,8 @@ def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
     assert not params & {"bands", "expression"}
     assert "true color only" in (mono.__doc__ or "") and "expression:" not in (mono.__doc__ or "")
     assert len(mono().splitlines()[0].split()) >= 3  # the true-color columns
+    with pytest.raises(ValueError, match="true color only"):  # named, not silently dropped
+        mono(expression="(nir - r) / (nir + r)")
     st = World(rasters.stack(tmp_path / "st.tif"))
     u = 2 * st.side + 2  # in the top-left sixteenth: only step 1 (d1) has data around it
     series = read.tools([st], u)["read"]
@@ -93,6 +95,8 @@ def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
     assert "Dates," not in (step.__doc__ or "") and "clearest date" in (step.__doc__ or "")
     assert len(step().splitlines()) == 2  # header and the clearest step only
     assert step(buffer=4 * st.unit_m)[0].startswith("2024-06-15, ")
+    with pytest.raises(ValueError, match="one date"):
+        step(period=["2024-06-15"])
 
 
 def test_memory_without_notes_or_history(tmp_path):
@@ -225,7 +229,8 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
     job = p.unit_job("x", p.root / "j", {}, "labeler")
     assert job.tools == p.labeler_tools() and not job.web and not p.web
     assert set(job_tools(p, None, None)) == set(p.labeler_tools())
-    assert "path" not in inspect.signature(job_tools(p, None, None)["read"]).parameters  # no judge
+    params = inspect.signature(job_tools(p, None, None)["read"]).parameters
+    assert {"path", "x", "y"} <= set(params)  # every labeler with tools has views, judge or not
     text = prompts.labeler(p.pipeline, "B", mistakes=False, judge=False, notes=False, history=False)
     full = prompts.labeler(p.pipeline, "B", web=True)
     for rule in (
@@ -237,6 +242,12 @@ def test_labeler_tools_and_prompts_follow_the_ablation(tmp_path, world):
         "10 out of 10",
     ):
         assert rule not in text and rule in full, rule
+    assert "unknown" in full and "or unknown." in full
+    sure = prompts.labeler(p.pipeline, "B", abstain=False)
+    assert "unknown" not in sure and "commit to the likeliest" in sure
+    assert prompts.label_schema(p.pipeline) is prompts.LABEL_SCHEMA
+    enum = prompts.label_schema(p.pipeline, abstain=False)["properties"]["label"]["enum"]
+    assert enum == prompts.answers(p.pipeline) and "unknown" not in enum
     patch = prompts.labeler_patch(p.pipeline, "brief", "cap", {"unit": 5, "lat": 1.0, "lon": 2.0})
     assert "label one location" in patch and "Attached is one image: cap" in patch
     assert (

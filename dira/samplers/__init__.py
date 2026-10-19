@@ -91,6 +91,9 @@ class Sampler(ABC):
     `Pipeline.samplers` is a list. After each training step the loop asks each sampler in order for
     the batch slots that remain. A sampler can also use:
 
+    - `seeds = True` on the sampler: the first iteration's batch is its picks instead of DIRA's
+      random seed sites (one per tile), e.g. a fixed list of sites to label. Its `ctx` then has
+      no map yet: `predicted_probs` and `features` are None.
     - `dira.judge.picks(ctx.project, n)`, from a sampler with `judge = True`: once per epoch
       (`[project] iters_per_epoch`; 0 never) a judge agent scores views of the map and returns up
       to three areas to recheck, each with a hint.

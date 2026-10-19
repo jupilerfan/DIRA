@@ -17,7 +17,7 @@ from dira import memory
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 
-DS = SimpleNamespace(side=64, valid=None)  # depth 3
+DS = SimpleNamespace(side=64, valid=None, lonlat=lambda u: (-76.0 - u / 1000, 38.5))  # depth 3
 CLASSES = ["water", "forest", "field", "built"]
 
 
@@ -291,6 +291,10 @@ def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path)
     assert one.startswith(f"# {ids[0]} · label · path 1/1/1 · by system · open")
     granted = tools["claim_task"]([ids[1], ids[0]])
     assert granted.startswith(f"granted {ids[1]}\n# {ids[1]} · label") and bound == [101]
+    path = m.state()[ids[1]].path
+    assert granted.endswith(
+        f'Your site: unit 101, lon -76.10100, lat 38.50000. Your view: path "{path}".'
+    )
     assert "[j0_00 claim" in granted
     assert f"# You hold {ids[1]} (label); `read` serves unit 101" in tools["read_memory"]()
     m.done(ids[1], "j0_00", "label: forest (high).")

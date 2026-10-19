@@ -229,10 +229,9 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     if ds.tiled:
         cand = np.asarray(pool, dtype=np.int64)
         probs = UnitMap(cand, rng.dirichlet(np.ones(k), size=len(cand)), np.nan)
-    else:
-        cand = ds.units_of_tiles(ds.tile_ids()[:4])  # a few tiles: enough for the contract
-        probs = np.full((pipeline.n_units, k), np.nan, dtype=np.float32)
-        probs[cand] = rng.dirichlet(np.ones(k), size=len(cand))
+    else:  # every unit with imagery: a sampler may pick anywhere, e.g. a fixed list of sites
+        cand = np.asarray(ds.valid_units, dtype=np.int64)
+        probs = rng.dirichlet(np.ones(k), size=pipeline.n_units).astype(np.float32)
     ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out
         predicted_probs=probs, features=X, rng=rng, labels=pd.DataFrame(columns=LABEL_COLUMNS)
     )

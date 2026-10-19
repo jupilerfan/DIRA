@@ -97,7 +97,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     assert len(ex) == 2 and ex[0].status == "done" and ex[0].creator == "Judge"
     assert ex[0].meta["found_by"] == ex[0].jobs[0] == ex[0].by == explorers[0]
     assert ex[0].unit is not None and {"x", "y"} <= set(ex[0].meta)
-    assert ex[0].meta["predicted"] in p.pipeline.classes and "uncertainty" in ex[0].meta
+    assert "predicted" not in ex[0].meta and "uncertainty" not in ex[0].meta  # no map's guess
     assert ex[0].events[-1]["text"].startswith("label: ") and ex[0].path.count("/") == 2
     assert ex[1].status == "open" and ex[1].iteration == 2  # posted by judge 1
     assert jd["tasks"] == [{"task": "fake: find water the map misses", "path": ""}]

@@ -35,12 +35,18 @@ MCP_NAME = "unit"
 # USD per million tokens: (input, output, cache read, cache write); reasoning is part of output.
 # Public list prices read on PRICE_DATE (OpenAI: developers.openai.com/api/docs/pricing;
 # Anthropic: platform.claude.com/docs/en/about-claude/pricing, 5-minute cache writes). A model
-# missing here runs with cost None.
-PRICE_DATE = "2026-09-21"
+# missing here runs with cost None. Prompts past a long-context threshold (Claude Haiku 5.5: 100K
+# tokens; GPT: 272K) pay more; these are the short-prompt prices.
+PRICE_DATE = "2026-10-19"
 PRICES_PER_M: dict[str, tuple[float, float, float, float]] = {
     "gpt-6-astra": (10.0, 50.0, 1.0, 12.5),
+    "gpt-6.1-sol": (2.0, 10.0, 0.1, 2.5),
+    "gpt-6-luna": (0.1, 0.5, 0.01, 0.125),
     "gpt-5.6-sol": (4.0, 20.0, 0.4, 5.0),
     "gpt-5.6-luna": (0.2, 1.2, 0.02, 0.25),
+    "claude-opus-5.5": (4.0, 20.0, 0.2, 5.0),
+    "claude-sonnet-5.5": (2.0, 10.0, 0.1, 2.5),
+    "claude-haiku-5.5": (0.1, 0.5, 0.01, 0.125),
     "claude-opus-5": (5.0, 25.0, 0.5, 6.25),
     "claude-sonnet-5": (2.0, 10.0, 0.2, 2.5),
 }

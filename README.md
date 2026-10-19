@@ -135,7 +135,7 @@ def build(cfg) -> dira.Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place with `lon` and `lat`: the labeler's site, or with `[ablation] at` any other place. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or with `[ablation] at` any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. A claimed task gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; no view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
 
 For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` maps whole tiles with a saved model bundle, for example on a cluster.
 
@@ -155,7 +155,8 @@ area, `meta["review"]` to review a label). DIRA keeps the first `n` it can use, 
 names the sampler that posted it. The `ctx` object holds the model's `predicted_probs`, the
 `features`, the `labels`, a seeded `rng`, and the whole `project`.
 
-`Pipeline.samplers` runs in order after each training step. A sampler with `judge = True`
+`Pipeline.samplers` runs in order after each training step. A sampler with `seeds = True` also
+fills the first batch, before any map exists, e.g. from a fixed list of sites. A sampler with `judge = True`
 can have a VLM judge review the map once per epoch and turn its findings into search tasks
 (`dira.judge`), and the out-of-fold predictions of each iteration let a sampler post reviews of
 the labels the model disputes.
@@ -184,7 +185,7 @@ once at the end of each epoch; the other samplers run after every iteration. Set
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
 `timeout_s`, `effort`, `min_sep_m`, `similarity_uncertainty_split`, and `early_stop` (`false`
 runs to the iteration cap instead of stopping on a plateau). An unknown key stops the run. The first batch puts one site in
-each of `batch_size` random tiles.
+each of `batch_size` random tiles, unless a sampler seeds it.
 
 For controlled comparisons, `[project] seed_from = "<run directory>"` starts a run from another
 finished run's first batch: the donor must map the same imagery with the same seed, and its
@@ -212,6 +213,7 @@ shipped; a run freezes the section it was created with.
 | `holdout_tiles` | `[]` | Tile ids (`r{row}c{col}` on one image) the loop never samples; the map still covers them. |
 | `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
 | `web` | `true` | No agent, labeler or judge, can search or fetch the web. |
+| `abstain` | `true` | Labelers cannot answer `unknown`: the prompt asks for a class and the answer schema allows only the class names. |
 
 ## Security
 

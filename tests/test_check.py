@@ -102,6 +102,26 @@ class Random(dira.Sampler):
     assert np.isfinite(out["timings"]["fit_s"])
 
 
+def test_a_fixed_site_list_anywhere_on_the_grid_passes(project_dir):
+    cfg = project_dir
+    src = PARTS.replace("samplers=[Judge(), Disputed(), LeastSure()]", "samplers=[Listed()]")
+    src += """
+
+import dira.samplers  # noqa: E402
+
+
+class Listed(dira.Sampler):
+    seeds = True
+
+    def pick(self, ctx, n):
+        return [dira.samplers.Pick(u) for u in (64 * 64 - 1, 64 * 64 - 70)]  # the last tile
+"""
+    cfg.pipeline_path.write_text(src)
+    out = check.check(config.load(cfg.project_dir))
+    assert out["ok"], out["errors"]
+    assert out["sampler"]["picked"] == 2
+
+
 def test_an_old_case_py_is_named(project_dir):
     cfg = project_dir
     cfg.pipeline_path.rename(cfg.pipeline_path.with_name("case.py"))

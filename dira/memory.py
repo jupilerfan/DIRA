@@ -653,9 +653,9 @@ def tools(
 
     def where(rec: Record) -> str:
         view = f'path "{rec.path}"' if rec.path else 'path "" (the whole region)'
-        ll = ds.lonlat(int(rec.unit)) if rec.unit is not None else None
         if rec.unit is None:
             return f"No site yet. Your view: {view}; `read` it, then pin a spot with x and y."
+        ll = ds.lonlat(int(rec.unit))
         if ll is None:
             return f"Your site: unit {rec.unit}. Your view: {view}."
         return f"Your site: unit {rec.unit}, lon {ll[0]:.5f}, lat {ll[1]:.5f}. Your view: {view}."

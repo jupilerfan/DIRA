@@ -152,7 +152,7 @@ class Explorer:
     """One job's spatial context: the region views a labeler reads through `read(path=...)`, the
     latest of them the place it stands, the pin (`claim_task` with `x` and `y`) that turns a spot
     of that view into an explore task's location, and the `review_mistake` tool. No view shows
-    the map; the map read once (train runs after the iteration) feeds the pin's task line."""
+    the map."""
 
     def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
         self.project, self.pipeline, self.mem, self.job = project, pipeline, mem, job

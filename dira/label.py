@@ -38,14 +38,12 @@ def _seed(project: Project) -> dict:
             labels=project.labels(),
             project=project,
         )
-        n = int(project.k["batch_size"])
-        picks = fill([seeder], ctx, project.candidates(), n)
-        tasks = meta.post(project, project.memory(), picks, project.iteration)
-        units = [int(p.location) for _, p in picks if p.location is not None]
-        return {"iteration": project.iteration, "tiles": [], "sites": units, "tasks": tasks}
-    tiles, units = seed_sampler.pick(project)
-    seed_picks = [("seed", Pick(u)) for u in units]
-    tasks = meta.post(project, project.memory(), seed_picks, project.iteration)
+        picks = fill([seeder], ctx, project.candidates(), int(project.k["batch_size"]))
+        tiles, units = [], [int(p.location) for _, p in picks if p.location is not None]
+    else:
+        tiles, units = seed_sampler.pick(project)
+        picks = [("seed", Pick(u)) for u in units]
+    tasks = meta.post(project, project.memory(), picks, project.iteration)
     return {"iteration": project.iteration, "tiles": tiles, "sites": units, "tasks": tasks}
 
 

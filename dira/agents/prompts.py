@@ -83,14 +83,13 @@ EXPLORE_RULE = (
 )
 LABEL_RULE = (
     "Label the square outlined in red at the center only, not its surroundings.\n"
-    "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
+    "{pick}\n"
     "Give a reason naming what you saw.\n"
 )
-LABEL_RULE_NO_ABSTAIN = (
-    "Label the square outlined in red at the center only, not its surroundings.\n"
-    "Pick the best class; every site takes one class, so commit to the likeliest.\n"
-    "Give a reason naming what you saw.\n"
-)
+PICK = {
+    True: "Pick the best class. Answer unknown when the imagery does not let you decide.",
+    False: "Pick the best class; every site takes one class, so commit to the likeliest.",
+}
 WEB_RULE = (
     "You may search and fetch the web for context: the region, the season, crop calendars, and "
     "how each class looks here. The imagery decides the label; never label from the web alone.\n"
@@ -113,21 +112,30 @@ NOTE_RULE = (
 )
 
 
+def label_rule(abstain: bool) -> str:
+    return LABEL_RULE.format(pick=PICK[abstain])
+
+
+def split_answers(pipeline: Pipeline) -> tuple[list[str], list[str]]:
+    """The classes without subclasses, and the subclasses that stand in for the rest."""
+    main = [c for c in pipeline.classes if c not in pipeline.subclasses]
+    return main, [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
+
+
 def answers(pipeline: Pipeline) -> list[str]:
     """The class names a labeler may answer: the classes, with any class that has subclasses
     replaced by them (a subclass is stored as its class)."""
-    main = [c for c in pipeline.classes if c not in pipeline.subclasses]
-    return main + [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
+    main, subs = split_answers(pipeline)
+    return main + subs
 
 
 def class_line(pipeline: Pipeline, abstain: bool = True) -> str:
     """The answers a labeler may give, as the prompt states them; with `abstain`, also unknown."""
     tail = ", or unknown." if abstain else "."
-    subs = [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
+    main, subs = split_answers(pipeline)
     if not subs:
         return f"Classes: {', '.join(pipeline.classes)}{tail}"
-    main = ", ".join(c for c in pipeline.classes if c not in pipeline.subclasses)
-    return f"Classes: {main}; for anything else answer one of: {', '.join(subs)}{tail}"
+    return f"Classes: {', '.join(main)}; for anything else answer one of: {', '.join(subs)}{tail}"
 
 
 def label_schema(pipeline: Pipeline, abstain: bool = True) -> dict:
@@ -160,7 +168,7 @@ def labeler(
         rules += MISTAKE_RULE
     if judge:
         rules += EXPLORE_RULE
-    rules += LABEL_RULE if abstain else LABEL_RULE_NO_ABSTAIN
+    rules += label_rule(abstain)
     if web:
         rules += WEB_RULE
     rules += MEMORY_RULE if notes else MEMORY_RULE_NO_NOTES
@@ -194,7 +202,7 @@ def labeler_patch(
         f"# Brief\n{brief.strip()}\n\n"
         f"# Location\n{where}.\n"
         f"Attached is one image: {caption}\n\n"
-        "# Task\n" + (LABEL_RULE if abstain else LABEL_RULE_NO_ABSTAIN) + (WEB_RULE if web else "")
+        "# Task\n" + label_rule(abstain) + (WEB_RULE if web else "")
     )
 
 

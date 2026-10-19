@@ -89,7 +89,7 @@ def planned_bounds(grid: Path, crs) -> dict[str, tuple[float, float, float, floa
     return out
 
 
-def full_tiles(grid: Path) -> set[str]:
+def unclipped(grid: Path) -> set[str]:
     """The ids of the plan's tiles the area of interest does not clip: those as large as the
     largest tile (all of them when every tile is clipped)."""
 
@@ -157,7 +157,7 @@ class FolderTiles:
     def tiles(self) -> list[Tile]:
         out, crs = {}, None
         if self.plan is not None and self._full is None:
-            self._full = full_tiles(self.plan)
+            self._full = unclipped(self.plan)
         full = self._full
         for name in sorted(glob.glob(glob.escape(self.head) + "*" + glob.escape(self.tail))):
             path, tid = Path(name), name[len(self.head) : len(name) - len(self.tail)]
@@ -544,8 +544,7 @@ class TiledDataset(RasterDataset):
 
     def full_tiles(self) -> list[str]:
         """The arrived tiles the area does not clip."""
-        self.refresh()
-        return [t.id for t in self._tiles if t.version is not None and t.full]
+        return [t for t in self.tile_ids() if self._tiles[self._pos[t]].full]
 
     def tile_box(self, tile: str) -> tuple[int, int, int, int]:
         """(row0, col0, row1, col1) in units of an arrived tile, from `tile_boxes`."""
@@ -634,9 +633,8 @@ class TiledDataset(RasterDataset):
     ) -> list[str]:
         """`k` arrived tiles (of `tiles`, if given) in a random order, none in `exclude`, each
         with a valid unit; fetched side by side, `k` at a time, before their pixels are read."""
-        skip, arrived = set(exclude), self.tile_ids()
-        keep = set(arrived if tiles is None else tiles)
-        ids = [t for t in arrived if t in keep and t not in skip]
+        skip, want = set(exclude), None if tiles is None else set(tiles)
+        ids = [t for t in self.tile_ids() if t not in skip and (want is None or t in want)]
         order = [ids[i] for i in rng.permutation(len(ids))]
         out: list[str] = []
         for i in range(0, len(order), max(k, 1)):

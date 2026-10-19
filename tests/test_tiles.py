@@ -211,6 +211,18 @@ def test_max_tiles_domain_fills_the_cap_and_counts_classes_per_tile(image, tmp_p
     assert index["domain_units"] == len(units) and set(index["tiles"]) >= set(got)
 
 
+def test_the_seed_maps_whole_tiles_then_every_arrived_tile(image, tmp_path, monkeypatch):
+    p = tiled_project(tmp_path, image)
+    ds = p.pipeline.dataset
+    monkeypatch.setattr(ds, "full_tiles", lambda: ["r0c1", "r1c0"])  # the area clips the rest
+    assert p.domain_tiles() == ["r0c1", "r1c0"]
+    p.meta["iteration"] = 1
+    assert p.domain_tiles() == ds.tile_ids()
+    p.meta["iteration"] = 0
+    monkeypatch.setattr(ds, "full_tiles", lambda: [])  # no whole tile yet: every arrived one
+    assert p.domain_tiles() == ds.tile_ids()
+
+
 def test_at_the_cap_the_least_diverse_tile_leaves_for_good(image, tmp_path):
     arrive(image, ["r0c0", "r0c1", "r1c0", "r1c1"])
     truth = np.load(image.with_name("truth.npy")).reshape(-1).astype(int)

@@ -40,9 +40,8 @@ def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monk
     held = runctl.lock(p.root)
     try:
         with pytest.raises(Exception, match="is live"):
-            mcp_server.setup(image=str(cfg.image), classes=["a", "b"])
+            mcp_server.setup(imagery=[str(cfg.image)], classes=["a", "b"])
     finally:
         held.close()
-    assert (
-        "keeps the settings" in mcp_server.setup(image=str(cfg.image), classes=["a", "b"])["note"]
-    )
+    out = mcp_server.setup(imagery=[str(cfg.image)], classes=["a", "b"])
+    assert any("keeps the settings" in w for w in out["warnings"])

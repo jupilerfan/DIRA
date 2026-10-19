@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Every `RasterDataset` satisfies the contract the `read` tool and the panels rely on, whatever
-the input raster looks like: the demo world, an awkward multiband image, or a time stack."""
+"""A Dataset that keeps the contract gets the `read` tool and the panels, whatever the input
+raster looks like: the synthetic world, an awkward multiband image, or a time stack."""
 
 import inspect
 import re
@@ -14,26 +14,23 @@ import numpy as np
 import pytest
 
 from dira import check, chips, read
-from dira.core import Pipeline
+from dira.core import Encoder, Pipeline
 from dira.dataset import Dataset
-from dira.demo import CLASSES, COLORS
-from dira.encoders.pixels import PixelStatsEncoder
 from dira.mcp_server import CONTRACTS
-from dira.raster import RasterDataset
-from dira.trainers import RandomForestTrainer
 from tests.fixtures import at_site, is_red, png_array, rasters
+from tests.fixtures.parts import CLASSES, COLORS, Forest, LeastSure, UnitMeans, World
 
 
 @pytest.fixture(scope="module", params=["demo", "multiband", "stack"])
 def pipeline(request, world, tmp_path_factory):
     root = tmp_path_factory.mktemp(request.param)
     if request.param == "demo":
-        ds = RasterDataset(world, 10.0, stretch=(0, 255))
+        ds = World(world, 10.0, stretch=(0, 255))
     elif request.param == "stack":
-        ds = RasterDataset(rasters.stack(root / "st.tif"), cache_dir=root / "cache")
+        ds = World(rasters.stack(root / "st.tif"))
     else:
-        ds = RasterDataset(rasters.multiband(root / "mb.tif"), 10.0, cache_dir=root / "cache")
-    return Pipeline("t", CLASSES, [ds], PixelStatsEncoder(ds), RandomForestTrainer(), COLORS)
+        ds = World(rasters.multiband(root / "mb.tif"), 10.0)
+    return Pipeline("t", CLASSES, [ds], UnitMeans(ds), Forest(), [LeastSure()], COLORS)
 
 
 def _unit(ds: Dataset) -> int:
@@ -184,11 +181,11 @@ def test_sheet_grid_is_near_square():
 def documented_example() -> type[Dataset]:
     """The `Noise` class from the dira://contracts resource, so the doc stays runnable."""
     fence = "`" * 3
-    pattern = rf"{fence}python\n(import .*?class Noise\(Dataset\).*?){fence}"
-    block = re.search(pattern, CONTRACTS, re.S)
+    blocks = re.findall(rf"{fence}python\n(.*?){fence}", CONTRACTS, re.S)
+    block = next((b for b in blocks if "class Noise(Dataset)" in b), None)
     assert block, "the contracts resource lost its Dataset example"
     ns: dict = {}
-    exec(block.group(1), ns)  # noqa: S102 - the project's own documentation
+    exec(block, ns)  # noqa: S102 - the project's own documentation
     return ns["Noise"]
 
 
@@ -211,9 +208,9 @@ def test_minimal_custom_dataset_passes_check():
     assert xy.shape == (4096, 2) and xy[0].tolist() == [400005.0, 4299995.0]
     assert -77 < ll[0] < -75 and 38 < ll[1] < 39
     encoder = type(
-        "Means", (), {"encode_all": lambda self: np.zeros((ds.n_units, 1), np.float32)}
+        "Means", (Encoder,), {"encode_all": lambda self: np.zeros((ds.n_units, 1), np.float32)}
     )()
-    pipeline = Pipeline("t", CLASSES, [ds, base], encoder, RandomForestTrainer(), COLORS)
+    pipeline = Pipeline("t", CLASSES, [ds, base], encoder, Forest(), [LeastSure()], COLORS)
     out = {"timings": {}}
     u = check._dataset(pipeline, out)
     assert out["dataset"]["n_tiles"] == 16 and out["dataset"]["crs"] == "EPSG:32618"
@@ -221,3 +218,18 @@ def test_minimal_custom_dataset_passes_check():
     img = read_(dataset="basemap", buffer=4 * ds.unit_m)
     assert len(img) == 2 and "true color" in img[0]
     assert len(read_().splitlines()) == 2
+
+
+def test_a_read_that_takes_the_io_lock_itself_does_not_deadlock():
+    from dira import IO_LOCK
+
+    def read(self, *a, **kw):
+        assert IO_LOCK.acquire(timeout=2), "IO_LOCK is not reentrant: DIRA holds it here"
+        try:
+            return Noise.read(self, *a, **kw)
+        finally:
+            IO_LOCK.release()
+
+    Locked = type("Locked", (Noise,), {"read": read})
+    ds = Locked()
+    assert ds.valid is None and len(ds.units_of_tiles(["r0c0"])) == 256

@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """`check`: does dira/pipeline.py satisfy the contract, and how fast are its reads, its encoder and
-its trainer? Runs before a paid run and after every edit of pipeline.py."""
+its trainer? Runs after every edit of pipeline.py and before a trial run."""
 
 from __future__ import annotations
 
@@ -51,9 +51,13 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
         if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
             raise ValueError(f"{ds.name}.read at {ll}, {w} m is not a square: {arr.shape}")
     first = next(iter(ds.bands))
-    one = ds.read(*ll, widths[-1], [first], None)
-    if one.ndim != 4 or one.shape[1] != 1:
-        raise ValueError(f"{ds.name}.read(bands=[{first!r}]) -> {one.shape}, expected (T, 1, H, W)")
+    last = [len(ds.times) - 1] if ds.times else None  # a series also reads one date
+    one = ds.read(*ll, widths[-1], [first], last)
+    if one.ndim != 4 or one.shape[1] != 1 or (last and one.shape[0] != 1):
+        raise ValueError(
+            f"{ds.name}.read(bands=[{first!r}], times={last}) -> {one.shape}, "
+            f"expected ({'1' if last else 'T'}, 1, H, W)"
+        )
 
 
 CHECK_UNITS = 32  # the box a tiled check encodes: the contract, not the whole area
@@ -79,7 +83,7 @@ def _pool(pipeline: Pipeline) -> np.ndarray:
     if not ds.tiled:
         return ds.valid_units
     units = _box(ds)[1]
-    return units[ds.valid[units]]  # ty: ignore[not-subscriptable]
+    return units[ds.valid_at(units)]
 
 
 def _view(ds: Dataset, u: int) -> tuple[tuple[float, float], float]:
@@ -148,6 +152,9 @@ def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray):
         from dira.domain import UnitMap
 
         box, units = _box(pipeline.dataset)
+        if not hasattr(pipeline.encoder, "version"):
+            raise TypeError("a tiled dataset's encoder needs version(row0, col0, rows, cols)")
+        pipeline.encoder.version(*box)  # ty: ignore[call-non-callable]  # the feature cache key
         F = pipeline.encoder.encode_box(*box)  # ty: ignore[unresolved-attribute]
         X = UnitMap(units, np.asarray(F, dtype=np.float32), np.nan)
         sample = np.asarray(X[pool], dtype=np.float32)
@@ -209,12 +216,12 @@ def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) ->
     }
 
 
-def _sampler(pipeline: Pipeline, X, out: dict, cfg: Config, pool: np.ndarray) -> None:
+def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     import pandas as pd
 
     from dira.domain import UnitMap
     from dira.project import LABEL_COLUMNS
-    from dira.samplers import SampleContext, fill, name_of
+    from dira.samplers import SampleContext, fill, name_of, require_signature
 
     ds = pipeline.dataset
     rng = np.random.default_rng(0)
@@ -231,12 +238,19 @@ def _sampler(pipeline: Pipeline, X, out: dict, cfg: Config, pool: np.ndarray) ->
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
-    picked = len(fill(pipeline.samplers, ctx, cand, n))
+    returned: dict[str, int] = {}
+    picked = len(fill(pipeline.samplers, ctx, cand, n, returned=returned))
+    for s in pipeline.samplers:  # one the full batch left unasked is asked alone, once
+        if name_of(s) not in returned:
+            require_signature(s)
+            returned[name_of(s)] = len(s.pick(ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
     if n and not picked:
         raise ValueError("no sampler picked a unit")
     names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
+    # a sampler that needs the run (an agent, its files) picks nothing here
+    out["untested"] += [name for name in names if not returned[name]]
 
 
 def _subclasses(pipeline) -> None:
@@ -252,7 +266,15 @@ def _subclasses(pipeline) -> None:
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:
-    out: dict = {"ok": False, "errors": [], "warnings": [], "timings": {}}
+    """Test the parts of pipeline.py in order and stop at the first that fails."""
+    out: dict = {
+        "ok": False,
+        "failed": None,
+        "untested": ["labelers"],
+        "errors": [],
+        "warnings": [],
+        "timings": {},
+    }
     step = "pipeline"
     try:
         pipeline = pipelinefile.load_pipeline(cfg)
@@ -276,11 +298,12 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         X = _encoder(pipeline, out, pool)
         step = "trainer"
         _trainer(pipeline, X, out, n_fake, pool)
-        step = "sampler"
-        _sampler(pipeline, X, out, cfg, pool)
+        step = "samplers"
+        _sampler(pipeline, X, out, pool)
     except Exception as exc:  # the report is the point; every failure is named
         tb = traceback.format_exc(limit=-3)
         out["errors"].append(f"{step}: {type(exc).__name__}: {exc}\n{tb}")
+        out["failed"] = step
     for key, limit in BUDGET.items():
         v = out["timings"].get(key)
         if v is not None and v > limit:

@@ -135,7 +135,7 @@ def model_for(project: Project, t: int | None = None) -> Fitted:
 
 
 def empty_map(project: Project) -> dict:
-    """An iteration whose labelers all abstained or failed: no student, no map (-1 everywhere),
+    """An iteration whose labelers all abstained or failed: no model, no map (-1 everywhere),
     so the judge scores an empty map and the sampler draws from an unmapped box."""
     pipeline = project.pipeline
     it = project.it_dir()
@@ -241,9 +241,9 @@ def train(project: Project) -> dict:
 def map_domain(project: Project, model: Fitted, F) -> tuple[np.ndarray, np.ndarray, dict]:
     """A tiled run's map: the model over the domain's units, chunk by chunk, despeckled as the
     dense map is; saved beside domain.npy, with each tile's units per class."""
-    from dira.tiles import as_tiled, groups_of
+    from dira.tilestore import groups_of
 
-    ds = as_tiled(project.pipeline.dataset)
+    ds = project.pipeline.dataset
     tiles = project.domain_tiles()
     units = project.domain_units(tiles)
     groups = list(groups_of(ds.tile_index(units)))

@@ -1,82 +1,99 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""`check` accepts the demo pipeline, names a broken encoder, and accepts a custom trainer."""
+"""`check` tests each part of pipeline.py in order, and names the one that fails and the ones only a
+live run tests."""
 
 import numpy as np
 import pytest
 
+import dira
 from dira import check, config, pipelinefile
+from tests.fixtures.parts import PIPELINE
+
+# the test pipeline written out, so a test can swap one part
+PARTS = (
+    PIPELINE
+    + """
+from dira import Pipeline  # noqa: E402
+from tests.fixtures.parts import Disputed, Forest, Judge, LeastSure, UnitMeans, World  # noqa: E402
 
 
-def test_demo_pipeline_passes_with_timings(project_dir):
+def build(cfg):
+    p = cfg["project"]
+    data = World(cfg.image, unit_m=p.get("unit_m"), tile_m=p.get("tile_m"))
+    return Pipeline(
+        name=cfg.name,
+        classes=list(p["classes"]),
+        subclasses=dict(p.get("subclasses", {})),
+        datasets=[data],
+        encoder=UnitMeans(data),
+        trainer=Forest(),
+        samplers=[Judge(), Disputed(), LeastSure()],
+    )
+"""
+)
+
+
+def test_the_test_pipeline_passes(project_dir):
     out = check.check(project_dir)
-    assert out["ok"], out["errors"]
+    assert out["ok"] and out["failed"] is None, out["errors"]
     assert out["dataset"]["side"] == 64 and out["dataset"]["n_tiles"] == 16
-    assert out["encoder"]["shape"] == [64 * 64, 9] and out["encoder"]["nan_share"] == 0.0
+    assert out["encoder"]["shape"] == [64 * 64, 3] and out["encoder"]["nan_share"] == 0.0
     assert out["trainer"]["proba_shape"] == [40, 4]
-    o = out["sampler"]  # the loop's spacing rule keeps picks 140 m apart inside four tiles
-    assert o["names"] == ["JudgeSampler", "MistakeSampler", "UncertaintySampler"]
-    assert 1 <= o["picked"] <= o["asked"] == 10
+    assert out["sampler"]["names"] == ["Judge", "Disputed", "LeastSure"]
+    assert 1 <= out["sampler"]["picked"] <= out["sampler"]["asked"] == 10
+    assert out["untested"] == ["labelers", "Judge", "Disputed"]  # they need the live run
     assert {"read_s", "view_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
     assert out["timings"]["read_s"] < 0.5
 
 
-def test_wrong_encoder_shape_is_named(project_dir):
+def test_a_broken_part_is_named(project_dir):
     cfg = project_dir
-    src = cfg.pipeline_path.read_text().replace(
-        "encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir)", "encoder=Bad()"
-    )
+    src = PARTS.replace("encoder=UnitMeans(data)", "encoder=Bad()")
     src += (
         "\n\nclass Bad:\n    def encode_all(self):\n        import numpy as np\n\n"
         "        return np.zeros((10, 3), np.float32)\n"
     )
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
-    assert (
-        not out["ok"]
-        and out["errors"][0].startswith("encoder:")
-        and "encode_all" in out["errors"][0]
-    )
+    assert not out["ok"] and out["failed"] == "encoder" and "encode_all" in out["errors"][0]
 
 
-def test_custom_trainer_and_encoder_pass(project_dir):
+def test_parts_written_from_scratch_pass(project_dir):
     cfg = project_dir
-    src = cfg.pipeline_path.read_text()
-    src = src.replace("trainer=RandomForestTrainer(n_estimators=50)", "trainer=Nearest()")
-    src = src.replace("UncertaintySampler()]", "Random()]")
-    src = src.replace(
-        "encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir)", "encoder=Means(data)"
+    src = PARTS.replace("trainer=Forest()", "trainer=Nearest()")
+    src = src.replace("LeastSure()]", "Random()]").replace(
+        "encoder=UnitMeans(data)", "encoder=Ones(data)"
     )
-    src += """
+    src += '''
 
-import numpy as np
-import pytest
-from sklearn.neighbors import KNeighborsClassifier
+import numpy as np  # noqa: E402
+from sklearn.neighbors import KNeighborsClassifier  # noqa: E402
 
-import dira.samplers
+import dira.samplers  # noqa: E402
 
 
-class Means:
+class Ones(dira.Encoder):
+    """Three features of one."""
+
     def __init__(self, data):
         self.data = data
 
     def encode_all(self):
-        from dira.encoders.pixels import PixelStatsEncoder
-
-        return PixelStatsEncoder(self.data).encode_all()[:, :3]
+        return np.ones((self.data.n_units, 3), np.float32)
 
 
-class Nearest:
+class Nearest(dira.Trainer):
     def fit(self, X, y, w):
         return KNeighborsClassifier(n_neighbors=1).fit(X, y)
 
 
-class Random:
+class Random(dira.Sampler):
     def pick(self, ctx, n):
         units = dira.samplers.open_units(ctx)
         return [dira.samplers.Pick(int(u)) for u in ctx.rng.permutation(units)]
-"""
+'''
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
     assert out["ok"], out["errors"]
@@ -85,19 +102,34 @@ class Random:
     assert np.isfinite(out["timings"]["fit_s"])
 
 
-def test_an_old_case_py_is_named_not_overwritten(project_dir):
+def test_an_old_case_py_is_named(project_dir):
     cfg = project_dir
     cfg.pipeline_path.rename(cfg.pipeline_path.with_name("case.py"))
     with pytest.raises(FileNotFoundError, match="case.py is now pipeline.py"):
         pipelinefile.load_pipeline(cfg)
-    with pytest.raises(FileNotFoundError, match="case.py is now pipeline.py"):
-        pipelinefile.write_template(cfg)
-    assert not cfg.pipeline_path.exists()
-    assert pipelinefile.write_template(cfg, force=True) and cfg.pipeline_path.exists()
+
+
+@pytest.mark.parametrize(
+    "line, old",
+    [
+        ("from dira import RasterDataset", True),
+        ("from dira.samplers import UncertaintySampler", True),
+        ("from dira.encoders.pixels import PixelStatsEncoder", True),
+        ("from dira.samplers.uncertainty import UncertaintySampler", True),
+        ("from dira import Encodr", False),
+        ("from torchgeo.datasets import Sentinel2", False),
+    ],
+)
+def test_only_a_part_dira_used_to_ship_is_called_moved(project_dir, line, old):
+    project_dir.pipeline_path.write_text(line + "\n")
+    with pytest.raises(ImportError) as exc:
+        pipelinefile.load_pipeline(project_dir)
+    assert ("paste the parts you use into pipeline.py" in str(exc.value)) == old
 
 
 @pytest.mark.parametrize("old", ["cell", "block"])
 def test_a_pipeline_py_from_before_tiles_still_loads(project_dir, old):
+    project_dir.pipeline_path.write_text(PARTS)
     ds = pipelinefile.load_pipeline(project_dir).dataset
     want = 16 if ds.tile_units == 8 else 8
     config.save(project_dir.project_dir, project={"tile_m": want * ds.unit_m})
@@ -116,3 +148,18 @@ def test_subclasses_must_hang_off_a_class(tmp_path, world):
     cfg = make_project_dir(tmp_path / "b", world, subclasses={"field": ["hay", "water"]})
     out = check.check(cfg)
     assert not out["ok"] and "subclass 'water' is already a class" in out["errors"][0]
+
+
+def test_a_pipeline_from_before_the_move_names_the_fix(project_dir):
+    project_dir.pipeline_path.write_text("from dira import RasterDataset\n")
+    with pytest.raises(ImportError, match="examples/dira_examples"):
+        pipelinefile.load_pipeline(project_dir)
+
+
+@pytest.mark.parametrize("parent", [dira.Encoder, dira.Trainer, dira.Sampler])
+def test_a_part_without_its_method_cannot_be_made(parent):
+    class Empty(parent):
+        pass
+
+    with pytest.raises(TypeError, match="abstract method"):
+        Empty()

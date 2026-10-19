@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import pandas as pd
 
+from dira import Sampler
 from dira.samplers import Pick, SampleContext
 from dira.train import mistakes
 
 
-class MistakeSampler:
+class MistakeSampler(Sampler):
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         p = ctx.project
         if p is None or not len(ctx.labels):

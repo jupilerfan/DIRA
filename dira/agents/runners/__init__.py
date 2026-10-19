@@ -23,7 +23,7 @@ ORDER = tuple(REGISTRY)
 
 def get(name: str) -> Runner:
     if name not in REGISTRY:
-        raise KeyError(f"unknown runner {name!r}; one of {', '.join(ORDER)}")
+        raise ValueError(f"unknown runner {name!r}; one of {', '.join(ORDER)}")
     return REGISTRY[name]()
 
 

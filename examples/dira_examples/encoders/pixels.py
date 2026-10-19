@@ -15,14 +15,15 @@ from pathlib import Path
 import numpy as np
 from rasterio.windows import Window
 
+from dira import Encoder
 from dira.core import part_path
 from dira.dataset import IO_LOCK
-from dira.raster import PIXEL_STATS, RasterDataset, source_id
+from dira_examples.raster import PIXEL_STATS, RasterDataset, source_id
 
 VERSION = "pixels-v1"
 
 
-class PixelStatsEncoder:
+class PixelStatsEncoder(Encoder):
     def __init__(
         self, dataset: RasterDataset, chunk_units: int = 64, cache_dir: Path | None = None
     ):
@@ -36,7 +37,7 @@ class PixelStatsEncoder:
 
     def version(self, row0: int, col0: int, rows: int, cols: int) -> str:
         """What `encode_box` of this box reads: a unit of halo around it."""
-        v = self.ds.version(row0 - 1, col0 - 1, rows + 2, cols + 2)  # ty: ignore[unresolved-attribute]
+        v = self.ds.version(row0 - 1, col0 - 1, rows + 2, cols + 2)
         return f"{VERSION}|{self.ds.name}|{v}"
 
     def encode_box(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:

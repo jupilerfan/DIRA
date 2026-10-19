@@ -69,7 +69,7 @@ def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, mon
     assert not r["sample"]["stop"], r["sample"]["reason"]
 
 
-def test_a_user_label_made_during_a_wave_outranks_the_labeler(
+def test_a_user_label_made_during_an_iteration_outranks_the_labeler(
     synthetic_project, tmp_path, monkeypatch
 ):
     install(tmp_path, monkeypatch.setenv)

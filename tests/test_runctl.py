@@ -10,6 +10,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from dira import runctl
 from dira.project import Project
 from tests.fixtures.fake_cli import install
@@ -25,7 +27,7 @@ def _start(cfg):
 def test_start_status_stop(project_dir, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, FAKE_MODE="sleep", FAKE_SLEEP="30")
     cfg = project_dir
-    assert runctl.status(cfg) == {"exists": False, "running": False, "next": "run"}
+    assert runctl.status(cfg) == {"run": "demo", "state": "not_started", "next": "run(trial=true)"}
     spawned = []
     real_popen = subprocess.Popen
 
@@ -45,26 +47,77 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
     deadline = time.time() + 20
     while time.time() < deadline:
         st = runctl.status(cfg)
-        if st["progress"].get("stage") == "label":
+        if st.get("stage") == "label":
             break
         time.sleep(0.5)
-    assert st["running"] and st["pid"] == started["pid"] and st["next"] == "status(wait=true)"
+    assert st["state"] == "running" and st["next"] == "status(wait=true)"
+    assert (st["iteration"], st["of"], st["latest"]) == (0, 3, None)
     t0 = time.time()
     out = runctl.stop(cfg)
     assert out["stopped"] and time.time() - t0 < 12 and not runctl.locked(cfg.run_root)
-    st = runctl.status(cfg)
-    assert not st["running"] and st["stopped"] and st["next"] == "run() to resume"
+    assert out["state"] == "stopped" and out["next"] == "run() to resume"
     assert Project(cfg.run_root).read_progress()["stopped"] is True
     (cfg.run_root / runctl.PID).write_text("999999")  # a stale pid is not a live run
-    assert runctl.status(cfg)["running"] is False
-    assert runctl.stop(cfg)["running"] is False
+    assert runctl.status(cfg)["state"] == "stopped"
+    assert not runctl.stop(cfg)["stopped"]
     proc = real_popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:  # a reused pid without the lock is never signaled
         (cfg.run_root / runctl.PID).write_text(str(proc.pid))
-        assert runctl.status(cfg)["running"] is False
-        assert runctl.stop(cfg) == {"stopped": False, "running": False, "note": "no live run"}
+        assert runctl.status(cfg)["state"] == "stopped"
+        out = runctl.stop(cfg)
+        assert not out["stopped"] and out["note"] == "no live run" and out["state"] == "stopped"
         assert proc.poll() is None
         os.kill(proc.pid, 0)
     finally:
         proc.kill()
         proc.wait()
+
+
+def test_a_run_without_an_end_mark_crashed_and_status_follows_the_last_start(
+    synthetic_project, project_dir
+):
+    from dira import config
+
+    p = synthetic_project
+    p.progress(stage="train", started=time.time())  # the worker died here: no end mark
+    st = runctl.status(project_dir)
+    assert st["state"] == "crashed" and st["stage"] == "train" and "log" in st
+    assert st["next"] == "run() to resume"
+    trial = config.trial(project_dir)
+    (project_dir.project_dir / "runs" / runctl.LAST).write_text(trial.name)
+    assert runctl.status(project_dir) == {
+        "run": "demo-trial",
+        "state": "not_started",
+        "next": "run(trial=true)",
+    }
+
+
+def test_an_end_mark_wins_over_a_lock_still_held():
+    from dira.summary import run_state
+
+    assert run_state(True, True, {"finished": True}) == "done"  # the worker is exiting
+    assert run_state(True, True, {"error": "boom"}) == "failed"
+    assert run_state(True, True, {}) == "running" and run_state(True, False, {}) == "crashed"
+    assert run_state(False, False, {}) == "not_started"
+
+
+def test_a_start_waits_for_the_live_run_and_a_trial_keeps_its_last_run_on_a_bad_pipeline(
+    synthetic_project, project_dir
+):
+    from dira import config
+
+    trial = config.trial(project_dir)
+    (project_dir.project_dir / "runs" / runctl.LAST).write_text(project_dir.name)
+    held = runctl.lock(synthetic_project.root)  # the big run is live
+    try:
+        with pytest.raises(RuntimeError, match=f"run '{project_dir.name}' is live"):
+            runctl.start(trial, fresh=True)
+    finally:
+        held.close()
+    old = trial.run_root / "project.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    project_dir.pipeline_path.write_text("raise RuntimeError('broken')\n")
+    with pytest.raises(RuntimeError, match="broken"):
+        runctl.start(trial, fresh=True)
+    assert old.exists()  # the last trial stays until a new one can start

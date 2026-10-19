@@ -41,8 +41,8 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     nx0 = json.loads((it / "next.json").read_text())
     assert nx0["n_explore"] == 1  # the judge's explore task counts against the batch
     posted = sum(len(v) for v in nx0["tasks"].values())
-    assert posted == k["batch_size"] and len(nx0["tasks"]["JudgeSampler"]) == 1
-    assert nx0["n_reviews"] == len(nx0["tasks"]["MistakeSampler"]) == len(reviewers) >= 1
+    assert posted == k["batch_size"] and len(nx0["tasks"]["Judge"]) == 1
+    assert nx0["n_reviews"] == len(nx0["tasks"]["Disputed"]) == len(reviewers) >= 1
     assert log[1]["label"]["n"] == k["batch_size"]  # one job per task, one iteration
     s1 = log[1]["label"]
     assert s1["reviewed"] == len(reviewers) and s1["corrected"] <= s1["reviewed"] - s1["defended"]
@@ -94,20 +94,18 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     assert sorted(x.path for x in at_views) == sorted(m_["path"] for m_ in jd["panels_meta"])
     assert all(x.creator == "judge" and x.text.startswith("fake: speckle") for x in at_views)
     ex = [x for x in m.tasks(st=st) if x.kind == "explore"]
-    assert len(ex) == 2 and ex[0].status == "done" and ex[0].creator == "JudgeSampler"
+    assert len(ex) == 2 and ex[0].status == "done" and ex[0].creator == "Judge"
     assert ex[0].meta["found_by"] == ex[0].jobs[0] == ex[0].by == explorers[0]
     assert ex[0].unit is not None and {"x", "y"} <= set(ex[0].meta)
     assert ex[0].meta["predicted"] in p.pipeline.classes and "uncertainty" in ex[0].meta
     assert ex[0].events[-1]["text"].startswith("label: ") and ex[0].path.count("/") == 2
     assert ex[1].status == "open" and ex[1].iteration == 2  # posted by judge 1
     assert jd["tasks"] == [{"task": "fake: find water the map misses", "path": ""}]
-    assert nx0["tasks"]["JudgeSampler"] == [ex[0].id] and all(
-        "path" in m_ for m_ in jd["panels_meta"]
-    )
+    assert nx0["tasks"]["Judge"] == [ex[0].id] and all("path" in m_ for m_ in jd["panels_meta"])
     nx1 = json.loads((it1 / "next.json").read_text())
     assert ex[0].unit not in nx1["next_sites"]
     assert nx0["n_explore"] == 1 and nx0["min_sep_m"] == 140.0 and nx0["stop"] is False
-    mistakes = [st[i] for i in nx0["tasks"]["MistakeSampler"]]
+    mistakes = [st[i] for i in nx0["tasks"]["Disputed"]]
     verdicts = {}
     for x in mistakes:
         opening = next(h for h in x.history if h["kind"] == "review" and h["iteration"] == 1)

@@ -20,10 +20,10 @@ from dira.agents import prompts, runner
 from dira.agents.unit_server import job_tools
 from dira.memory import Memory
 from dira.project import Project, tile_ids
-from dira.raster import RasterDataset
 from tests.conftest import make_project_dir
 from tests.fixtures import at_site, rasters
 from tests.fixtures.fake_cli import install
+from tests.fixtures.parts import World
 from tests.fixtures.synthetic_project import fabricate, write_history
 
 MODELS = ("gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-luna", "claude-opus-5", "claude-sonnet-5")
@@ -83,7 +83,7 @@ def test_read_tool_prunes_its_parameters(synthetic_project, tmp_path):
     assert not params & {"bands", "expression"}
     assert "true color only" in (mono.__doc__ or "") and "expression:" not in (mono.__doc__ or "")
     assert len(mono().splitlines()[0].split()) >= 3  # the true-color columns
-    st = RasterDataset(rasters.stack(tmp_path / "st.tif"), cache_dir=tmp_path / "cache")
+    st = World(rasters.stack(tmp_path / "st.tif"))
     u = 2 * st.side + 2  # in the top-left sixteenth: only step 1 (d1) has data around it
     series = read.tools([st], u)["read"]
     assert {"period", "stat"} <= set(inspect.signature(series).parameters)
@@ -269,9 +269,9 @@ def test_price_table_covers_the_experiment_models():
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", runner.PRICE_DATE)
 
 
-def test_a_wave_that_never_reaches_the_unit_server_stops_the_run(tmp_path, world, monkeypatch):
+def test_labelers_that_never_reach_the_unit_server_stop_the_run(tmp_path, world, monkeypatch):
     """Labelers that answer without a tool call (the CLI lost its MCP tools) fail; a whole
-    wave of them raises instead of leaving the run to retry a growing wave every iteration."""
+    iteration of them raises instead of leaving the run to retry a growing batch every iteration."""
     from dira import loop
     from tests.fixtures.fake_cli import install
     from tests.fixtures.synthetic_project import project

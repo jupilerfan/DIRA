@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from dira import Encoder
 
-class StackEncoder:
+
+class StackEncoder(Encoder):
     def __init__(self, encoders):
         self.encoders = list(encoders)
 

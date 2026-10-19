@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Small GeoTIFFs for the raster tests: the demo world and awkward inputs (non-square, nodata,
-geographic, untiled)."""
+"""Small GeoTIFFs for the tests: a writer and awkward inputs (non-square with nodata, a time
+stack)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ def write(
     nodata: float | None = None,
     tiled: bool = False,
     descriptions: tuple[str, ...] | None = None,
-    tags: dict | None = None,
 ) -> Path:
     path = Path(path)
     count, height, width = data.shape
@@ -43,8 +42,6 @@ def write(
         dst.write(data)
         for i, d in enumerate(descriptions or ()):
             dst.set_band_description(i + 1, d)
-        if tags:
-            dst.update_tags(**tags)
     return path
 
 
@@ -56,12 +53,6 @@ def multiband(
     data = (rng.random((4, height, width)) * 1000 + 1).astype(np.uint16)
     data[:, : height // 5, : width // 5] = nodata
     return write(path, data, nodata=nodata)
-
-
-def geographic(path: Path, width: int = 120, height: int = 90) -> Path:
-    rng = np.random.default_rng(2)
-    data = (rng.random((3, height, width)) * 255).astype(np.uint8)
-    return write(path, data, epsg=4326, res=0.00003, origin=(-76.0, 38.7))
 
 
 DATES = [f"2024-{m:02d}-{d}" for m in range(6, 10) for d in ("01", "15")]
@@ -76,7 +67,6 @@ def stack(
     nodata: int = 0,
     seed: int = 3,
     descriptions: bool = True,
-    tags: dict | None = None,
     tiled: bool = True,
 ) -> Path:
     """A time-major stack, planes "{date}_b{k}" over `DATES`: the first date misses its top-left
@@ -98,39 +88,4 @@ def stack(
         nodata=nodata,
         tiled=tiled,
         descriptions=names if descriptions else None,
-        tags=tags,
-    )
-
-
-S2_KEYS = ["2023_bw06", "2023_bw07", "2023_bw08"]
-S2_DATES = ["2023-04-01/2023-04-15", "2023-04-16/2023-04-30", "2023-05-01/2023-05-15"]
-S2_BANDS = ["B02", "B03", "B04", "B08"]
-S2_QC = {
-    k: {"n_scenes": n, "valid_frac": v} for k, n, v in zip(S2_KEYS, (2, 4, 1), (0.8, 0.97, 0.5))
-}
-
-
-def s2_stack(path: Path, quantized: bool = False, descriptions: bool = True) -> Path:
-    """Three Sentinel-2 biweeks x four bands with a `qc` tag; the last biweek is half cloud.
-    uint16 reflectance x 10000, or a uint8 quantization (q - 1) / 254."""
-    import json
-
-    rng = np.random.default_rng(5)
-    if quantized:
-        data = (rng.random((12, 64, 64)) * 60 + 20).astype(np.uint8)
-    else:
-        data = (rng.random((12, 64, 64)) * 6000 + 1).astype(np.uint16)
-    data[8:, :32, :32] = 0
-    names = tuple(f"{k}_{b}" for k in S2_KEYS for b in S2_BANDS)
-    tags = {"qc": json.dumps(S2_QC)}
-    if quantized:
-        tags |= {"bands": json.dumps(S2_BANDS), "biweeks": json.dumps(S2_KEYS)}
-    return write(
-        path,
-        data,
-        res=10.0,
-        nodata=0,
-        tiled=True,
-        descriptions=names if descriptions else None,
-        tags=tags,
     )

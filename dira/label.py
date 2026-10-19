@@ -158,7 +158,7 @@ def patch_job(project: Project, mem: Memory, rec: Record, job: str, run_dir: Pat
     return project.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA, "patch", image=image)
 
 
-def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result]:
+def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Result]:
     """Finished jobs of an interrupted run are reused until the ledger accounts for them (a
     task marked done before its label and cost were written is ingested again), stale claims
     released; then one fresh job per open task due by this iteration, each briefed in its
@@ -184,7 +184,6 @@ def run_wave(project: Project, mem: Memory, run_root) -> dict[str, runner.Result
         "notes": bool(a["notes"]),
         "history": bool(a["history"]),
         "web": project.web,
-        "practice": "practice" in project.labeler_tools(),
     }
     jobs = []
     for i, rec in enumerate(due, start):
@@ -221,7 +220,7 @@ def label(project: Project) -> dict:
     it = project.it_dir()
     mem = project.memory()
     seeded = seed(project) if not mem.tasks() else None
-    results = run_wave(project, mem, it / "runs" / "label")
+    results = run_labelers(project, mem, it / "runs" / "label")
     claims = mem.claims()
     codes = pipeline.codes()
     rows, usd = [], 0.0
@@ -293,7 +292,7 @@ def label(project: Project) -> dict:
 
     def merge(old: pd.DataFrame) -> pd.DataFrame:
         old.loc[old["unit"].isin(fixes) & (old["iteration"] < t), "dropped"] = True
-        # a label the user set during this wave outranks a labeler's answer at the same unit
+        # a label the user set during this iteration outranks a labeler's answer at the same unit
         user = old["job"].eq(USER_JOB) & old["iteration"].eq(t) & ~old["dropped"]
         mine = new[~new["unit"].isin(old.loc[user, "unit"])]
         keep = ~(old["iteration"].eq(t) & old["unit"].isin(mine["unit"]) & old["job"].ne(USER_JOB))

@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""One GeoTIFF as a square grid of units: the dataset the default pipeline reads, the tiled and
-overviewed copy it reads from, and the facts `inspect` reports before a run.
+"""An example Dataset: one GeoTIFF as a square grid of units, read from a tiled and overviewed
+copy.
 
 The GeoTIFF is static (one plane per band) or a time-major stack: T time steps x B bands, plane
 `t * B + b + 1`, named "{time}_{band}" in the band descriptions or listed in the tags `times`
@@ -19,7 +19,6 @@ import re
 import warnings
 from collections.abc import Sequence
 from contextlib import nullcontext
-from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
@@ -30,9 +29,16 @@ from rasterio.transform import Affine
 from rasterio.warp import transform as reproject_points
 from rasterio.windows import Window
 
-from dira import config
 from dira.core import part_path
 from dira.dataset import Dataset, iso_time
+from dira.grid import (  # noqa: F401  (MIN_SIDE: for tiles.py)
+    MIN_SIDE,
+    Grid,
+    grid_for,
+    side_for,
+    tile_units_for,
+    tile_units_from,
+)
 
 COG = {
     "driver": "COG",
@@ -43,33 +49,11 @@ COG = {
 }
 CODECS = ({"COMPRESS": "ZSTD", "LEVEL": 9, "PREDICTOR": 2}, {"COMPRESS": "DEFLATE", "PREDICTOR": 2})
 UNIT_PX_MIN, UNIT_PX_MAX = 1, 64
-TILE_UNITS_MIN, TILE_UNITS_MAX = 8, 32
-MIN_SIDE = 16
-MAX_UNITS = 4_000_000
 VALID_SHARE = 0.5
 STRETCH_PX = 512
 ROWS_PER_WRITE = 1024
 PIXEL_STATS = 3  # features per plane from the pixel encoder: mean, std, neighbour mean
-SUGGEST = {"labelers": 9, "max_iters": 5, "iters_per_epoch": config.epoch_for(5)}
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "dira" / "cog"
-
-
-@dataclass(frozen=True)
-class Grid:
-    unit_px: int
-    side: int
-    tiles_side: int
-    tile_units: int
-    h_units: int  # unit rows with imagery; the rest of the square is padding
-    w_units: int
-
-    @property
-    def n_units(self) -> int:
-        return self.side * self.side
-
-    @property
-    def n_tiles(self) -> int:
-        return self.tiles_side * self.tiles_side
 
 
 def utm_epsg(lon: float, lat: float) -> int:
@@ -178,43 +162,6 @@ def unit_px_for(res: float, unit_m: float | None) -> int:
     if unit_m is None:
         return 1
     return int(min(UNIT_PX_MAX, max(UNIT_PX_MIN, round(float(unit_m) / res))))
-
-
-def tile_units_for(side: int, tile_units: int | None = None) -> int:
-    """Units per tile side of one image. Given: clamped to [TILE_UNITS_MIN, side]. Automatic: the
-    power of two at or below side / 4, within [TILE_UNITS_MIN, TILE_UNITS_MAX]."""
-    if tile_units is None:
-        tile_units = 2 ** int(math.floor(math.log2(max(side // 4, 1))))
-        return min(TILE_UNITS_MAX, max(TILE_UNITS_MIN, tile_units))
-    return max(TILE_UNITS_MIN, min(tile_units, side))
-
-
-def tile_units_from(tile_m: float | None, unit_m: float) -> int | None:
-    """A tile width in meters as whole units; `None` keeps the automatic tile."""
-    return None if tile_m is None else round(tile_m / unit_m)
-
-
-def units_side(width: int, height: int, unit_px: int) -> int:
-    """Units along the image's longer side."""
-    return max(math.ceil(height / unit_px), math.ceil(width / unit_px))
-
-
-def side_for(side0: int, tile_units: int) -> int:
-    """Units per side of the grid: `side0` padded to whole tiles."""
-    return math.ceil(side0 / tile_units) * tile_units
-
-
-def grid_for(width: int, height: int, unit_px: int, tile_units: int | None = None) -> Grid:
-    h_units, w_units = math.ceil(height / unit_px), math.ceil(width / unit_px)
-    side0 = max(h_units, w_units)
-    if side0 < MIN_SIDE:
-        raise ValueError(
-            f"{side0} units per side is too few for a map: lower unit_m "
-            f"(the image is {width} x {height} px)"
-        )
-    tile_units = tile_units_for(side0, tile_units)
-    side = side_for(side0, tile_units)
-    return Grid(unit_px, side, side // tile_units, tile_units, h_units, w_units)
 
 
 def read_box(
@@ -485,7 +432,7 @@ def resolve_layout(
 
 
 class RasterDataset(Dataset):
-    """One GeoTIFF as the dataset. A source class (`dira.Sentinel2`, say) subclasses this and
+    """One GeoTIFF as the dataset. A source class (`Sentinel2`, say) subclasses this and
     declares what its bands mean; the constructor's keyword arguments override the declaration."""
 
     name = "image"
@@ -757,73 +704,3 @@ class RasterDataset(Dataset):
 
     def grid_shape(self) -> tuple[int, int]:
         return (self.grid.h_units, self.grid.w_units)
-
-
-def inspect(image: Path | str, unit_m: float | None = None, tile_m: float | None = None) -> dict:
-    """Raster facts and a grid suggestion for the head agent's questionnaire. Without
-    `unit_m` the unit is one pixel (`unit_source` "pixel"); with it, the unit it names
-    ("given"). `tile_m` names the tile width ("given"); without it `tile_units_for` picks one
-    ("auto")."""
-    from rasterio.warp import transform_bounds
-
-    image = Path(image)
-    if not image.exists():
-        return {"path": str(image), "exists": False}
-    with rasterio.open(image) as src:
-        res = res_m(src)
-        unit_px = unit_px_for(res, unit_m)
-        source = "pixel" if unit_m is None else "given"
-        unit = unit_px * res
-        try:
-            grid = grid_for(src.width, src.height, unit_px, tile_units_from(tile_m, unit))
-            suggest: dict = {
-                "unit_m": round(unit, 3),
-                "unit_px": unit_px,
-                "unit_source": source,
-                "side": grid.side,
-                "n_units": grid.n_units,
-                "tile_m": round(grid.tile_units * unit, 3),
-                "tile_units": grid.tile_units,
-                "tile_source": "auto" if tile_m is None else "given",
-                "n_tiles": grid.n_tiles,
-                "padded_share": round(1 - grid.h_units * grid.w_units / grid.n_units, 3),
-                **SUGGEST,
-            }
-        except ValueError as exc:
-            suggest = {"error": str(exc), "unit_px": unit_px, **SUGGEST}
-        times, names, _ = resolve_layout(src, None, None)
-        stack_info = {"times": times, "bands": names, "n_times": len(times)} if times else None
-        from dira import datasets
-
-        found = datasets.detect(names, user_tags(src))
-        suggest["dataset"] = found[0] if found else None
-        if len(found) > 1:
-            suggest["dataset_candidates"] = found
-        crs = src.crs
-        wgs84 = None
-        if crs is not None:
-            wgs84 = [round(v, 5) for v in transform_bounds(crs, "EPSG:4326", *src.bounds)]
-        return {
-            "path": str(image),
-            "exists": True,
-            "width": src.width,
-            "height": src.height,
-            "count": src.count,
-            "dtype": src.dtypes[0],
-            "crs": str(crs) if crs is not None else None,
-            "epsg": crs.to_epsg() if crs is not None else None,
-            "geographic": is_geographic(src),
-            "res_m": round(res, 4),
-            "bounds": list(src.bounds),
-            "bounds_wgs84": wgs84,
-            "nodata": src.nodata,
-            "tiled": is_tiled(src),
-            "overviews": list(src.overviews(1)),
-            "bands": names,
-            "descriptions": list(src.descriptions),
-            "tags": {k: v[:200] for k, v in user_tags(src).items()},
-            "stack": stack_info,
-            "size_mb": round(image.stat().st_size / 1e6, 1),
-            "needs_prepare": needs_prepare(src),
-            "suggest": suggest,
-        }

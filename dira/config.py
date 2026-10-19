@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""dira/config.toml: the answers the head agent saves, in two layers (machine defaults under
+"""dira/config.toml: the answers the assistant saves, in two layers (machine defaults under
 ~/.config/dira, the project's own dira/config.toml), and the loop constants derived from them."""
 
 from __future__ import annotations
@@ -20,15 +20,11 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "project": {
         "labelers": 9,
         "max_iters": 5,
-        "encoder": "pixels",
-        "trainer": "rf",
     },
     "runner": {"name": "", "labeler_model": "", "judge_model": "", "effort": "high"},
     "advanced": {},
     "ablation": {},
 }
-# `[project] dataset` has no default: absent, pipeline.py builds `RasterDataset`; a key of
-# `dira.datasets.REGISTRY` (sentinel2, sentinel1, landsat8, ...) builds that source class.
 # `[project] seed_from` has no default: the run directory of a finished run of the same image and
 # seed whose iteration-0 labels this run starts from instead of labeling its own first batch.
 # `[project] continue_from` has no default: the run directory of an earlier run on the same grid
@@ -38,8 +34,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 # `timeseries` prune the `read` tool's options, and `at` false keeps every read at the site;
 # `notes` and `history` prune the shared memory; `mistakes` false posts no mistake reviews;
 # `holdout_tiles` (tile ids) are never sampled but still mapped; `patch_units` is the fixed image's
-# half-width in units; `web` false keeps every agent (labelers and judge) off the web;
-# `practice` false withholds the `practice` tools a pipeline with a `Practice` offers.
+# half-width in units; `web` false keeps every agent (labelers and judge) off the web.
 ABLATION: dict[str, Any] = {
     "tools": True,
     "zoom": True,
@@ -52,10 +47,11 @@ ABLATION: dict[str, Any] = {
     "patch_units": 8,
     "web": True,
     "at": True,
-    "practice": True,
 }
-ASKED = ("image", "classes", "brief")  # the keys without a default: the agent asks for them
-BRIEFS = ("infer", "provided", "research")  # how the labelers are briefed
+# [ablation] keys an old config.toml may hold and DIRA ignores: `hints` (Sep 2026: task lines
+# never show the map's guess) and `practice` (Oct 2026, with the practice tools)
+REMOVED_ABLATION = ("hints", "practice")
+ASKED = ("imagery", "classes")  # the keys without a default: the agent asks for them
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 48
 EPOCH_ITERS = 3  # the judge reviews the map every this many iterations, at most max_iters
@@ -78,10 +74,21 @@ class Config:
     def project(self) -> dict[str, Any]:
         return self.data["project"]
 
+    def path(self, p) -> Path:
+        """`p` as an absolute path; a relative one is relative to the user's project."""
+        path = Path(str(p)).expanduser()
+        return path if path.is_absolute() else (self.project_dir.parent / path).resolve()
+
+    @property
+    def imagery(self) -> list[Path]:
+        """The imagery files, folders or patterns."""
+        return [self.path(p) for p in self.project.get("imagery") or []]
+
     @property
     def image(self) -> Path:
-        p = Path(str(self.project["image"])).expanduser()
-        return p if p.is_absolute() else (self.project_dir.parent / p).resolve()
+        if not self.imagery:
+            raise KeyError("no imagery saved: run setup first")
+        return self.imagery[0]
 
     @property
     def name(self) -> str:
@@ -110,13 +117,19 @@ class Config:
     def pipeline_path(self) -> Path:
         return self.project_dir / "pipeline.py"
 
-    @property
-    def brief_path(self) -> Path:
-        return self.project_dir / BRIEF
+
+def upgraded(data: dict) -> dict:
+    """Saved settings under today's keys: cells and blocks as tiles, and the one `[project]
+    image` of before Oct 2026 as `imagery`."""
+    data = renamed(data)
+    p = data.get("project", {})
+    if "image" in p and "imagery" not in p:
+        data["project"] = {k: v for k, v in p.items() if k != "image"} | {"imagery": [p["image"]]}
+    return data
 
 
 def _read(path: Path) -> dict:
-    return renamed(tomllib.loads(path.read_text())) if path.exists() else {}
+    return upgraded(tomllib.loads(path.read_text())) if path.exists() else {}
 
 
 def merge(base: dict, over: dict) -> dict:
@@ -220,9 +233,32 @@ def save(config_dir: Path, **sections: dict) -> Path:
     return path
 
 
-def brief_pending(cfg: Config) -> bool:
-    """The agent promised to research a brief and has not written it yet."""
-    return cfg.project.get("brief") == "research" and not cfg.brief_path.exists()
+TRIAL = {"max_iters": 2, "labelers": 2}  # the default trial: every part runs once
+
+
+def trial(
+    cfg: Config,
+    iters: int | None = None,
+    labelers: int | None = None,
+    labeler_model: str | None = None,
+    judge_model: str | None = None,
+    effort: str | None = None,
+) -> Config:
+    """`cfg` as a small run of its own, `<name>-trial`: the same pipeline.py, the judge every
+    iteration. The samplers act only between iterations, so a trial has 2 or more."""
+    n = TRIAL["max_iters"] if iters is None else int(iters)
+    if n < 2:
+        raise ValueError("a trial needs 2 iterations or more: the samplers skip the last")
+    project = {
+        "name": f"{cfg.name}-trial",
+        "trial": True,
+        "max_iters": n,
+        "labelers": int(labelers or TRIAL["labelers"]),
+        "iters_per_epoch": 1,
+    }
+    run = {"labeler_model": labeler_model, "judge_model": judge_model, "effort": effort}
+    run = {k: v for k, v in run.items() if v}
+    return Config(cfg.project_dir, merge(cfg.data, {"project": project, "runner": run}), cfg.layers)
 
 
 def ablation_for(cfg: Config) -> dict[str, Any]:
@@ -231,7 +267,8 @@ def ablation_for(cfg: Config) -> dict[str, Any]:
     from dira.read import BUFFER_UNITS
 
     given = dict(cfg["ablation"])
-    given.pop("hints", None)  # removed Sep 2026: task lines never show the map's guess
+    for key in REMOVED_ABLATION:
+        given.pop(key, None)
     unknown = sorted(set(given) - set(ABLATION))
     if unknown:
         raise ValueError(f"unknown [ablation] keys: {', '.join(unknown)}")
@@ -252,9 +289,18 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     """The loop constants from the few saved knobs; `[advanced]` overrides any of them.
     `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
     from dira.agents import runners
+    from dira.agents.runners.base import EFFORTS
 
     p, r = cfg.project, cfg["runner"]
     labelers, iters = int(p["labelers"]), int(p["max_iters"])
+    if labelers < 1 or iters < 1:
+        raise ValueError(f"labelers and max_iters must be 1 or more: {labelers}, {iters}")
+    for key in ("unit_m", "tile_m"):
+        if p.get(key) is not None and float(p[key]) <= 0:
+            raise ValueError(f"{key} must be more than 0: {p[key]}")
+    names = [str(c).strip().lower() for c in p.get("classes") or []]
+    if names and (len(names) < 2 or "" in names or len(set(names)) < len(names)):
+        raise ValueError(f"give two or more classes whose names differ, case aside: {names}")
     unit = p.get("unit_m") if unit_m is None else unit_m
     # the judge runs once per epoch; 0 turns it off
     epoch = epoch_for(iters) if p.get("iters_per_epoch") is None else int(p["iters_per_epoch"])
@@ -291,9 +337,14 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "cache_gb": float(p.get("cache_gb") or 0),
         "keep_maps": int(p.get("keep_maps") or 0),
     }
+    if k["effort"] not in EFFORTS:
+        raise ValueError(f"effort must be one of {', '.join(EFFORTS)}: {k['effort']}")
     if k["max_tiles"] < 0:
         raise ValueError(f"[project] max_tiles must be 0 (every tile) or more: {k['max_tiles']}")
     for key in ("cache_gb", "keep_maps"):
         if k[key] < 0:
             raise ValueError(f"[project] {key} must be 0 (no cap) or more: {k[key]}")
+    unknown = sorted(set(cfg["advanced"]) - set(k))
+    if unknown:
+        raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}")
     return k | dict(cfg["advanced"])

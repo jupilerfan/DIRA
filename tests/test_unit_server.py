@@ -12,7 +12,6 @@ import re
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from dira import practice
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 from dira.project import LABELER_TOOLS
@@ -54,7 +53,7 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
         return tools.tools, res
 
     tools, res = _call(env, fn)
-    assert [t.name for t in tools] == [t for t in LABELER_TOOLS if t not in practice.TOOLS]
+    assert [t.name for t in tools] == list(LABELER_TOOLS)
     read = next(t for t in tools if t.name == "read")
     assert "path" in read.input_schema["properties"] and "path:" in str(read.description)
     assert not res.is_error

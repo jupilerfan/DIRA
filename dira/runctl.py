@@ -12,18 +12,19 @@ from __future__ import annotations
 
 import fcntl
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from dira import config, export
 from dira.config import Config
 from dira.core import write_atomic
 from dira.project import Project
 
 PID, LOG, LOCK = "run.pid", "run.log", "run.lock"
+LAST = "LAST"  # under dira/runs: the name of the run started last, a trial or the big run
 POLL_S = 0.5
 
 
@@ -90,17 +91,48 @@ def read_pid(root: Path) -> int | None:
         return None
 
 
-def start(cfg: Config, iters: int | None = None, env: dict[str, str] | None = None) -> dict:
+def live(root: Path) -> bool:
+    """A worker holds the run's lock and has not marked it finished, stopped or failed: one
+    that wrote its end mark holds the lock a moment longer while it exits."""
+    if not locked(root):
+        return False
+    if not (root / "project.json").exists():
+        return True
+    prog = Project(root).read_progress()
+    return not (prog.get("finished") or prog.get("stopped") or prog.get("error"))
+
+
+def current(cfg: Config) -> tuple[str, Path]:
+    """The run `status` and `stop` follow: the one started last, else the configured one."""
+    runs = cfg.run_root.parent
+    name = ((runs / LAST).read_text().strip() if (runs / LAST).exists() else "") or cfg.name
+    return name, runs / name
+
+
+def start(
+    cfg: Config, iters: int | None = None, env: dict[str, str] | None = None, fresh: bool = False
+) -> dict:
+    """Start or resume the run of `cfg` detached; `fresh` deletes an idle run of that name and
+    its outputs first, as every trial does."""
     root = cfg.run_root
+    other, other_root = current(cfg)
+    if other_root != root and live(other_root):  # status and stop follow one run at a time
+        raise RuntimeError(f"run '{other}' is live: stop() it first")
+    if fresh and (root / "project.json").exists():
+        from dira import pipelinefile
+
+        pipelinefile.load_pipeline(cfg)  # a pipeline that does not load keeps the last run
+        held = lock(root)
+        if held is None:
+            raise RuntimeError(f"run '{cfg.name}' is running; call status or stop")
+        with held:
+            shutil.rmtree(root)
+            shutil.rmtree(cfg.out_dir, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True)
     held = lock(root)
     if held is None:
         raise RuntimeError(f"already running (pid {read_pid(root)}); call status or stop")
     with held:  # the child inherits the locked descriptor; closing ours leaves it held
-        if config.brief_pending(cfg):
-            raise RuntimeError(
-                "brief=research but dira/BRIEF.md is missing: write it, or setup(brief='infer')"
-            )
         resumed = (root / "project.json").exists()
         if not resumed:
             from dira import loop  # the loop's imports (sklearn, pandas) stay off the status path
@@ -127,6 +159,7 @@ def start(cfg: Config, iters: int | None = None, env: dict[str, str] | None = No
                 env=env,  # None: this process's own
             )
         write_atomic(root / PID, str(proc.pid))
+        write_atomic(root.parent / LAST, cfg.name)
         project.progress(
             finished=False, stopped=False, error=None, stage="starting", started=time.time()
         )
@@ -147,49 +180,32 @@ def tail(path: Path, n: int = 10) -> list[str]:
 
 
 def status(cfg: Config, wait: bool = False, timeout_s: float = 110.0) -> dict:
-    root = cfg.run_root
+    """The run started last: one state and its latest iteration. With `wait`, return when an
+    iteration finishes, the run ends, or `timeout_s` passes."""
+    from dira import summary
+
+    name, root = current(cfg)
     if not (root / "project.json").exists():
-        return {"exists": False, "running": False, "next": "run"}
+        return summary.status_reply(name, root, {}, False, [])
     project = Project(root)
     before = project.read_progress().get("iterations_done", 0)
     t0 = time.time()
     while True:
         prog = project.read_progress()
-        pid = read_pid(root)
         running = locked(root)
         done = prog.get("finished") or prog.get("stopped") or prog.get("error")
         moved = prog.get("iterations_done", 0) > before
         if not wait or moved or done or not running or time.time() - t0 >= timeout_s:
             break
         time.sleep(POLL_S)
-    project = Project(root)  # re-read after the wait
-    out_dir = Path(project.meta["out_dir"])
-    outs = [str(p) for p in (out_dir / f for f in export.FILES.values()) if p.exists()]
-    st = project.status() | {
-        "exists": True,
-        "running": running,
-        "pid": pid if running else None,
-        "progress": prog,
-        "finished": bool(prog.get("finished")),
-        "stopped": bool(prog.get("stopped")),
-        "error": prog.get("error"),
-        "last_log": tail(root / LOG),
-        "out": outs,
-    }
-    if running:
-        st["next"] = "status(wait=true)"
-    elif st["finished"] or st["stopped"] or st["error"]:
-        st["next"] = "read the report" if outs else "run() to resume"
-    else:
-        st["next"] = "run() to resume"
-    return st
+    return summary.status_reply(name, root, prog, running, tail(root / LOG))
 
 
 def stop(cfg: Config, grace_s: float = 10.0) -> dict:
-    root = cfg.run_root
+    root = current(cfg)[1]
     pid = read_pid(root)
     if pid is None or not locked(root):  # a pid without the lock is never signaled
-        return {"stopped": False, "running": False, "note": "no live run"}
+        return {"stopped": False, "note": "no live run"} | status(cfg)
     _signal(pid, signal.SIGTERM)
     if not _wait(root, grace_s):
         _signal(pid, signal.SIGKILL)
@@ -197,4 +213,4 @@ def stop(cfg: Config, grace_s: float = 10.0) -> dict:
     (root / PID).unlink(missing_ok=True)
     if (root / "project.json").exists():
         Project(root).progress(stopped=True, stage="stopped")
-    return {"stopped": True, "running": False, "pid": pid}
+    return {"stopped": True, "pid": pid} | status(cfg)

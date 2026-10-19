@@ -67,7 +67,7 @@ def test_one_process_serves_a_whole_iteration(synthetic_project, tmp_path, monke
     assert "saw 1 panels" in json.loads((p.it_dir(0) / "judge.json").read_text())["improve"]
 
 
-def test_sessions_are_warm_before_the_next_wave(synthetic_project, tmp_path, monkeypatch):
+def test_sessions_are_warm_before_the_next_iteration(synthetic_project, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     p = synthetic_project
     p.warm()

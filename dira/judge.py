@@ -1,14 +1,14 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The judge's review, behind `dira.samplers.judge.JudgeSampler`: side-by-side views of imagery and
-map, one sub-agent, a 1 to 10 score, and tasks for the labelers.
+"""The judge's review that a judging sampler (`judge = True`) calls: side-by-side views of imagery
+and map, one sub-agent, a 1 to 10 score, and tasks for the labelers.
 
 On the iteration that closes an epoch (`due`) it draws `n_panels` fresh views of the spatial
 quadtree (random paths at distinct zooms in distinct tiles, imagery beside map, the quadrant grid
 on both) and writes judge.json (what the stop rule reads). Its findings go to the spatial memory:
 one `judge` record per view at that view's path and one at the whole region with the score and
-what would reach 10. The sampler turns its tasks into `explore` picks: each a sub-region with a
+what would reach 10. A sampler turns its tasks into `explore` picks: each a sub-region with a
 hint, for an explorer to claim. The sheet keeps its native size."""
 
 from __future__ import annotations
@@ -76,9 +76,7 @@ def pick_panels(project: Project, t: int) -> list[str]:
 def tiled_panels(project: Project, rng: np.random.Generator, n: int) -> list[str]:
     """Views over the iteration's whole map: its tiles in turn, in random order, each view
     centred on a random mapped unit of the tile, about 16 to 64 units wide."""
-    from dira.tiles import as_tiled
-
-    ds = as_tiled(project.pipeline.dataset)
+    ds = project.pipeline.dataset
     tiles = domain.tiles(project.it_dir()) or project.domain_tiles()
     picked = ds.random_tiles(n, rng, exclude=project.holdout, tiles=tiles)
     if not picked:
@@ -188,4 +186,30 @@ def judge(project: Project, t: int | None = None) -> dict:
         if path in known:
             mem.add("judge", path, "judge", t, " ".join(str(v["note"]).split()))
     (it / "judge.json").write_text(json.dumps(out, indent=1))
+    return out
+
+
+def picks(project: Project, n: int) -> list:
+    """The judge's review as area picks for a judging sampler (`judge = True`): nothing unless
+    the iteration closes an epoch, else up to `n` tasks, each a quadtree path with its sentence
+    in `meta["hint"]`; a path the VLM got wrong, or wider than any view, becomes a panel's."""
+    from dira.samplers import Pick
+
+    if not due(project):
+        return []
+    review = judge(project)
+    panels = [m["path"] for m in review.get("panels_meta") or []]
+    out = []
+    for task in review["tasks"][:n]:
+        text = " ".join(str(task.get("task", "")).split())
+        if not text:
+            continue
+        path = str(task.get("path") or "").strip()
+        try:
+            depth = len(quadtree.parse(path))
+        except ValueError:  # the VLM's path, not a programmer's: the whole region
+            path, depth = "", 0
+        if depth < project.pipeline.dataset.min_zoom:
+            path = panels[len(out) % len(panels)] if panels else path
+        out.append(Pick(path=path, meta={"hint": text, "view": path or None}))
     return out

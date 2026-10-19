@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from dira.core import Model
+from dira import Trainer
 
 
-class RandomForestTrainer:
+class RandomForestTrainer(Trainer):
     DEFAULT = dict(
         n_estimators=300, max_features="sqrt", min_samples_leaf=1, n_jobs=-1, random_state=42
     )
@@ -19,7 +19,7 @@ class RandomForestTrainer:
     def __init__(self, **params):
         self.params = self.DEFAULT | params
 
-    def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> Model:
+    def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray):
         from sklearn.ensemble import RandomForestClassifier
 
         return RandomForestClassifier(**self.params).fit(X, y, sample_weight=w)

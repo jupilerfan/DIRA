@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Shared fixtures: the demo world as the test pipeline, a project on it, and PATH guards so no test
-can reach a real coding CLI."""
+"""Shared fixtures: the synthetic world with the toy pipeline of tests/fixtures/parts.py, a project
+on it, and PATH guards so no test can reach a real coding CLI."""
 
 import os
 import tempfile
@@ -17,9 +17,11 @@ os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tes
 # nor ~/.cache/dira/cog, the fallback for a dataset built without a cache_dir
 os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
 # xdist workers each with BLAS and OpenMP threads for every core oversubscribe the box: two
-# threads per process is several times faster in wall time. Set before numpy loads.
+# threads per process, and a worker per two cores for `-n auto`, is several times faster in wall
+# time. Set before numpy loads.
+THREADS = 2
 for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ.setdefault(_var, "2")
+    os.environ.setdefault(_var, str(THREADS))
 
 # xdist's loadfile scheduler queues files by test count; the long single-test loop files would
 # queue last and chain onto one worker. Queue the heaviest first instead.
@@ -53,6 +55,12 @@ ADVANCED = {"timeout_s": 60, "iters_per_epoch": 1}  # judge each iteration
 def pytest_configure(config):
     if hasattr(config.option, "loadscopereorder"):
         config.option.loadscopereorder = False
+
+
+def pytest_xdist_auto_num_workers(config):
+    if "PYTEST_XDIST_AUTO_NUM_WORKERS" in os.environ:
+        return None  # xdist reads it
+    return max(1, (os.cpu_count() or THREADS) // THREADS)
 
 
 def pytest_collection_modifyitems(session, config, items):
@@ -89,16 +97,16 @@ def no_real_cli(tmp_path_factory, monkeypatch):
 @pytest.fixture(scope="session")
 def world(tmp_path_factory) -> Path:
     """A 256 px hue-coded GeoTIFF: 64 x 64 units of 4 px at 10 m, 16 tiles."""
-    from dira.demo import make_world
+    from tests.fixtures.parts import make_world
 
     return make_world(tmp_path_factory.mktemp("world") / "demo.tif", size=256)
 
 
 def make_project_dir(project_dir: Path, world: Path, **project):
     from dira import config
-    from dira.demo import write_project
+    from tests.fixtures.parts import write_project
 
-    cfg = write_project(project_dir, world, labelers=LABELERS, max_iters=3, test=True)
+    cfg = write_project(project_dir, world, labelers=LABELERS, max_iters=3)
     config.save(project_dir, project={"budget_usd": 5.0} | project, advanced=ADVANCED)
     return config.load(cfg.project_dir)
 

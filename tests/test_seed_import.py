@@ -81,7 +81,7 @@ def test_recipient_starts_from_the_donors_first_batch(tmp_path, world, monkeypat
 
 
 def test_import_refuses_a_foreign_donor(tmp_path, world):
-    from dira.demo import make_world
+    from tests.fixtures.parts import make_world
 
     other = donor_run(tmp_path, world, "other", seed=1)
     cfg = make_project_dir(tmp_path / "a", world, seed_from=str(other.root))

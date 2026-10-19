@@ -60,7 +60,10 @@ def run_dirs(project: Project) -> dict[str, tuple[int, str, Path]]:
     return out
 
 
-def events(rec: Record, side: int, runs: dict) -> list[dict]:
+JUDGES = ("judge", "JudgeSampler")  # the judge's records, and its sampler in runs before Oct 2026
+
+
+def events(rec: Record, side: int, runs: dict, judges=JUDGES) -> list[dict]:
     """The record's events as the page replays them. A task the judge posts is for the iteration
     after the judge run; its findings share the judge's iteration."""
     out: list[dict] = []
@@ -70,7 +73,7 @@ def events(rec: Record, side: int, runs: dict) -> list[dict]:
             it, kind = int(e["iteration"]), e["kind"]
         meta = e.get("meta") or {}
         by = e.get("by") or meta.get("found_by") or (rec.creator if e["op"] == "add" else None)
-        judged = by in ("judge", "JudgeSampler")  # a finding, or a task the judge posted
+        judged = by in judges  # a finding, or a task a judging sampler posted
         job = f"judge{it - (1 if kind in TASK_KINDS else 0)}" if judged else by
         ev = {"n": e["n"], "t": e["t"], "op": e["op"], "id": rec.id, "it": it, "by": by}
         ev |= {"job": job if job in runs else None, "kind": kind}
@@ -480,7 +483,10 @@ def collect(project: Project, t: int) -> dict:
     runs = run_dirs(project)
     mem = Memory(project.root)  # the page shows everything the log holds, ablation or not
     recs = mem.records()
-    flat = sorted((e for r in recs for e in events(r, side, runs)), key=lambda e: e["n"])
+    from dira.samplers import judging
+
+    judges = set(JUDGES) | set(judging(pipeline.samplers))
+    flat = sorted((e for r in recs for e in events(r, side, runs, judges)), key=lambda e: e["n"])
     first = max(0, t - JOB_ITERS + 1)
     recent = {k: v for k, v in runs.items() if v[0] >= first}
     profile, jobs = collect_timing(project, recent)

@@ -37,7 +37,7 @@ from dira.dataset import IO_LOCK, Dataset, span
 OUT_PX = 448
 TOOL_NAMES = ("read",)
 BUFFER_UNITS = 100  # the largest buffer, in units: a safety bound on the read, not a menu
-MAX_IMAGES = 4  # dates in the one image a labeler without tools receives
+MAX_IMAGES = 12  # dates in the one image a labeler without tools receives
 CLEAR_PX = 32  # pixels per side of the read that finds a square's clearest date
 
 

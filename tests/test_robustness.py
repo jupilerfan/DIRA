@@ -62,7 +62,8 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     assert "| 0 | 0 |" in report
 
 
-def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path):
+def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path, monkeypatch):
+    monkeypatch.setattr(read, "MAX_IMAGES", 4)  # the fixture's series has 8 steps
     ds = World(rasters.stack(tmp_path / "st.tif", n_times=8))
     u = int(ds.valid_units[50])
     ll = ds.center(u)

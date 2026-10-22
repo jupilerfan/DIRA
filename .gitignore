@@ -10,3 +10,6 @@ dist/
 .DS_Store
 .claude/settings.local.json
 /dira-demo/
+
+# Local decks and talk materials
+presentation/

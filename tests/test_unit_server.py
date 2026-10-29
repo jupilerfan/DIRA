@@ -72,7 +72,7 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
 def test_memory_tools_over_stdio(synthetic_project, tmp_path):
     p = synthetic_project
     m = Memory(p.root)
-    t1, t2 = (m.add("seed", "1/1/1", "system", 0, unit=u, meta={"tile": "r0c0"}) for u in (7, 9))
+    t1, t2 = (m.add("label", "1/1/1", "system", 0, unit=u, meta={"tile": "r0c0"}) for u in (7, 9))
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
     rb.mkdir()
@@ -119,7 +119,9 @@ def test_memory_tools_over_stdio(synthetic_project, tmp_path):
 
 
 def test_judge_job_has_no_tools_and_no_server(synthetic_project, tmp_path):
-    job = synthetic_project.unit_job("score it", tmp_path / "judge", {}, "judge")
+    job = synthetic_project.unit_job(
+        "score it", tmp_path / "judge", {}, image=tmp_path / "sheet.png"
+    )
     assert job.tools == () and job.mcp is None
 
 

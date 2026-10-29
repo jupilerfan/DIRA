@@ -19,7 +19,7 @@ from dira.project import Project
 def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_project, monkeypatch):
     p = synthetic_project
     mem = Memory(p.root)
-    tid = mem.add("seed", "", "system", 0, unit=0)
+    tid = mem.add("label", "", "system", 0, unit=0)
     mem.pick([tid], "j0_00")
     job = p.it_dir() / "runs" / "label" / "j0_00"
     job.mkdir(parents=True)
@@ -45,6 +45,34 @@ def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_proje
     assert again["n"] == 0 and len(p.labels()) == 1 and p.spent_usd() == 0.25
 
 
+def test_a_label_a_client_set_during_the_iteration_outranks_the_labeler(synthetic_project):
+    p = synthetic_project
+    mem = Memory(p.root)
+    for unit, job in ((0, "j0_00"), (1, "j0_01")):
+        tid = mem.add("label", "", "system", 0, unit=unit)
+        mem.pick([tid], job)
+        run = p.it_dir() / "runs" / "label" / job
+        run.mkdir(parents=True)
+        res = Result(
+            True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.1
+        )
+        (run / "result.json").write_text(json.dumps(asdict(res)))
+    user = {
+        "unit": 0,
+        "label": 1,
+        "confidence": "high",
+        "reason": "Set by the user.",
+        "iteration": 0,
+        "dropped": False,
+        "job": "user",
+        "answer": p.meta["classes"][1],
+    }
+    p.write_labels(pd.DataFrame([user]))
+    label.label(p)
+    live = p.labels().query("~dropped").sort_values("unit")
+    assert list(zip(live["unit"], live["job"], strict=True)) == [(0, "user"), (1, "j0_01")]
+
+
 def test_subclass_answers_are_stored_as_their_class(tmp_path, world):
     from dira import export, loop
     from dira.agents import prompts
@@ -57,9 +85,8 @@ def test_subclass_answers_are_stored_as_their_class(tmp_path, world):
     assert pipe.codes()["hay"] == pipe.classes.index("field")
     line = "Classes: water, forest, built; for anything else answer one of: pasture, hay, or"
     assert line in prompts.labeler(pipe, "brief")
-    assert line in prompts.labeler_patch(pipe, "brief", "one image", {"unit": 0})
     mem = Memory(p.root)
-    tid = mem.add("seed", "", "system", 0, unit=0)
+    tid = mem.add("label", "", "system", 0, unit=0)
     mem.pick([tid], "j0_00")
     job = p.it_dir() / "runs" / "label" / "j0_00"
     job.mkdir(parents=True)
@@ -81,3 +108,17 @@ def test_a_correction_replaces_a_label_only_with_another_class():
     kept, fixes = label.corrections(new, {1, 2, 3}, held)
     assert fixes == [1]  # unknown (2) and unchanged (3) keep the held label
     assert kept["unit"].tolist() == [1, 9]  # an abstention at a new site still counts
+
+
+def test_labelers_that_never_reach_the_unit_server_stop_the_run(tmp_path, world, monkeypatch):
+    """Labelers that answer without a tool call (the CLI lost its MCP tools) fail; a whole
+    iteration of them raises instead of leaving the run to retry a growing batch every iteration."""
+    from dira import loop
+    from tests.fixtures.fake_cli import install
+    from tests.fixtures.synthetic_project import project
+
+    p = project(tmp_path, world)
+    install(tmp_path, monkeypatch.setenv, FAKE_MODE="blind")
+    with pytest.raises(RuntimeError, match="reached the unit server"):
+        loop.iterate(p)
+    assert len(p.labels()) == 0 and p.iteration == 0

@@ -192,10 +192,12 @@ class Pool:
     effort with the unit server attached, are kept warm."""
 
     def __init__(self, project: Project, runner: Runner):
+        from dira.project import LABELER_TOOLS
+
         k = project.k
         self.project, self.runner = project, runner
-        self.tools = project.labeler_tools()
-        self.spare = int(k["workers"]) if self.tools else 0  # bare sessions are made on the spot
+        self.tools = LABELER_TOOLS
+        self.spare = int(k["workers"])
         self.model: str | None = k["model"]
         self.effort = str(k["effort"])
         self.http = unit_http.server_for(project)
@@ -233,8 +235,7 @@ class Pool:
     def _spawn(self) -> Process:
         cwd = _runner.scratch_cwd(self.root)
         cwd.mkdir(parents=True, exist_ok=True)
-        web = self.project.web
-        cmd = self.runner.acp_command(self.root, self.model, self.effort, self.tools, web)
+        cmd = self.runner.acp_command(self.root, self.model, self.effort, self.tools)
         env = {**os.environ, **self.runner.env(Job("", self.root, {}))}
         return Process(cmd, cwd, env, self.root / "acp.err")
 

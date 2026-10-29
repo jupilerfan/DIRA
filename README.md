@@ -135,7 +135,7 @@ def build(cfg) -> dira.Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or with `[ablation] at` any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. A claimed task gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; no view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. A claimed task gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; no view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
 
 For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` maps whole tiles with a saved model bundle, for example on a cluster.
 
@@ -187,33 +187,10 @@ Use the `[advanced]` section of `dira/config.toml` to override loop constants su
 runs to the iteration cap instead of stopping on a plateau). An unknown key stops the run. The first batch puts one site in
 each of `batch_size` random tiles, unless a sampler seeds it.
 
-For controlled comparisons, `[project] seed_from = "<run directory>"` starts a run from another
-finished run's first batch: the donor must map the same imagery with the same seed, and its
-iteration-0 labels are imported as done seed tasks, so this run trains on them instead of labeling
-its own first sites. Only the labels move; notes and later drops stay with the donor.
-
 `[project.subclasses]` lets labelers answer a finer name that is stored as one of the classes,
 for a catch-all class whose members look nothing alike: `other = ["water", "roads", "trees"]`
 puts those names in the prompt instead of `other`, the label is stored as `other`, and
 `labels.geojson` keeps the answer.
-
-The `[ablation]` section exists for controlled experiments. Every key defaults to DIRA as
-shipped; a run freezes the section it was created with.
-
-| Key | Default | `false` (or a value) means |
-|---|---|---|
-| `tools` | `true` | Labelers get one fixed image of their site and no tools; the harness assigns the sites. |
-| `zoom` | `true` | `read` serves one image size (`image = true`) instead of a `buffer`. |
-| `bands` | `true` | `read` serves true color only: no `bands`, no `expression`. |
-| `timeseries` | `true` | `read` serves the clearest date only: no `period`, no `stat`. |
-| `at` | `true` | `read` reads only at the labeler's site. |
-| `notes` | `true` | No `write_memory`; `read_memory` shows no notes. |
-| `history` | `true` | Task lines and records show no earlier labels, reasons, or reviews. |
-| `mistakes` | `true` | No reviews of disputed labels; `review_mistake` is not offered. |
-| `holdout_tiles` | `[]` | Tile ids (`r{row}c{col}` on one image) the loop never samples; the map still covers them. |
-| `patch_units` | `8` | Half-width, in units, of the fixed image `tools = false` sends. |
-| `web` | `true` | No agent, labeler or judge, can search or fetch the web. |
-| `abstain` | `true` | Labelers cannot answer `unknown`: the prompt asks for a class and the answer schema allows only the class names. |
 
 ## Security
 
@@ -224,19 +201,15 @@ search and page fetch. DIRA's unit server serves its tools, over stdio or over H
 
 | CLI | How |
 | --- | --- |
-| Claude Code | Built-in tools off but `WebSearch` and `WebFetch` (`--tools`); only those and the unit server's tools allowed. A job without tools (`tools = false`) may `Read` only its image's folder. |
+| Claude Code | Built-in tools off but `WebSearch` and `WebFetch` (`--tools`); only those and the unit server's tools allowed. The judge may `Read` only its image's folder. |
 | Codex | `--sandbox read-only`, shell off, live web search on, approvals never asked; only the unit server's tools approved. |
 | Copilot CLI | Only the unit server's tools, `web_search` and `web_fetch` available (`--available-tools`) and allowed (`--allow-tool unit`, the built-in GitHub server that serves `web_search`, `web_fetch`, `--allow-all-urls`); DIRA refuses any other permission request. |
-
-Set `[ablation] web = false` to keep every job off the web; the CLIs then get only the unit
-server's tools.
 
 The labelers still read text you and other agents write: `BRIEF.md`, `JUDGE.md`, notes and
 task lines. A job can only read imagery and DIRA's memory and write labels, notes and tasks,
 so text that misleads an agent can at worst cost labels, not files or secrets. Review briefs and notes from sources you do not
-trust. With the web on, agents also read pages they find, and a fetch can carry a site's
-coordinates or the brief's text to the page's server; turn `web` off for imagery or briefs
-that must stay private.
+trust. Agents also read pages they find, and a fetch can carry a site's coordinates or the
+brief's text to the page's server: do not use DIRA on imagery or briefs that must stay private.
 
 DIRA runs `dira/pipeline.py` as Python, and run folders and model bundles hold pickled models
 that run code when loaded. Open only projects, runs and bundles you trust.

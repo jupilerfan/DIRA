@@ -135,10 +135,6 @@ def test_at_reads_another_place_like_a_labeler_there(pipeline):
     with pytest.raises(ValueError, match="give a place, lon and lat"):
         read_()
     assert read.tools(pipeline.datasets)["read"](lon=lon, lat=lat) == read_(lon=lon, lat=lat)
-    off = read.tools(pipeline.datasets, u, at=False)["read"]
-    with pytest.raises(ValueError, match="at your site"):
-        off(lon=lon, lat=lat)
-    assert "any other point" not in (off.__doc__ or "")
 
 
 def test_dataset_reads_never_overlap(pipeline, monkeypatch):

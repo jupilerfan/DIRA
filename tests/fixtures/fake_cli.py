@@ -234,9 +234,6 @@ def judge_read():  # Claude sees an attached image through Read; the other CLIs 
         block = {"type": "tool_use", "name": "Read", "input": {"file_path": image}}
         emit({"type": "assistant", "message": {"content": [block]}})
 
-def attached_png():  # the one image of a labeler without tools, as the CLI received it
-    return IMAGE_BYTES if ACP else Path(image).read_bytes()
-
 HUES = [(40, 90, 200), (40, 160, 60), (200, 190, 80), (150, 150, 150)]
 
 def classify(png: bytes) -> str:
@@ -542,13 +539,7 @@ def role_flow():
 
     if ROLE != "labeler":
         sys.stderr.write("unknown role\n"); sys.exit(2)
-    if mcp_spec is None and image:  # a labeler without tools: one attached image, no server
-        servers("connected")
-        judge_read()
-        got = {"task": "patch", "review": None, "png": attached_png(), "n_imgs": 1,
-               "texts": ["the attached image"]}
-    else:
-        got = session() if mcp_spec is not None else {}
+    got = session()
     task, review, png = got.get("task"), got.get("review"), got.get("png")
     seen = classify(png) if png is not None else "unknown"
     err = float(os.environ.get("FAKE_ERROR", "0.1"))

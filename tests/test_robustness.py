@@ -8,16 +8,14 @@ import json
 import numpy as np
 import pandas as pd
 
-from dira import export, read, sample, train
+from dira import export, sample, train
 from dira.memory import Memory
-from tests.fixtures import rasters
-from tests.fixtures.parts import World
 
 
 def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     p = synthetic_project
     m = Memory(p.root)
-    tid = m.add("seed", "1/1/1", "system", 0, unit=650, meta={"tile": "r0c1"})
+    tid = m.add("label", "1/1/1", "system", 0, unit=650, meta={"tile": "r0c1"})
     m.pick([tid], "j0_00")
     m.done(tid, "j0_00", "label: unknown (low). fake abstain")
     p.write_labels(
@@ -60,24 +58,3 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     assert json.loads((p.root / "project.json").read_text())["iteration"] == 1
     report = open(exported["report"]).read()
     assert "| 0 | 0 |" in report
-
-
-def test_fixed_patch_of_a_stack_is_a_sheet_of_spread_steps(tmp_path, monkeypatch):
-    monkeypatch.setattr(read, "MAX_IMAGES", 4)  # the fixture's series has 8 steps
-    ds = World(rasters.stack(tmp_path / "st.tif", n_times=8))
-    u = int(ds.valid_units[50])
-    ll = ds.center(u)
-    w = 8 * ds.unit_m
-    clear = read.clearest_row(ds, ll, w)
-    rows = read.patch_rows(ds, ll, w)  # four steps over the series, the clearest kept
-    assert len(rows) == 4 and rows[0] == 0 and rows[-1] == 7 and clear in rows
-    caption, png = read.patch(ds, u, 4 * ds.unit_m)
-    assert "dates left to right" in caption and (ds.times or [])[clear] in caption
-    import io
-
-    from PIL import Image
-
-    im = Image.open(io.BytesIO(png))
-    assert im.width > read.OUT_PX and im.height > read.OUT_PX  # a 2 x 2 sheet
-    short = World(rasters.stack(tmp_path / "s3.tif"))
-    assert read.patch_rows(short, ll, w) == [0, 1, 2]  # every step of a short series

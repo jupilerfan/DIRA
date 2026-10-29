@@ -183,8 +183,7 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     for r in history(project):
         d = project.it_dir(r["iteration"])
         s = read_json(d / "label_summary.json", {})
-        r |= {x: s.get(x) for x in ("n", "labeled", "abstained", "usd")}
-        r["corrected"] = s.get("corrected", s.get("dropped"))  # older runs dropped instead
+        r |= {x: s.get(x) for x in ("n", "labeled", "abstained", "corrected", "usd")}
         rows.append(r)
     it = project.it_dir(t)
     cv = read_json(it / "cv.json", {})

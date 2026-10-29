@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from dira import config, loop
+from dira import config, domain, loop
 from dira.agents.runner import Result
 from dira.memory import Memory
 from dira.project import Project
@@ -62,8 +62,8 @@ def fabricate(p: Project, n_mistakes: int, units=None) -> pd.DataFrame:
     predicted[:n_mistakes] = (labels[:n_mistakes] + 1) % k
     oof = {"unit": units, "label": labels, "predicted": predicted}
     pd.DataFrame(oof | {"confidence": np.linspace(0.9, 0.5, n)}).to_parquet(it / "oof.parquet")
-    np.save(it / "map_class.npy", rng.integers(0, k, pipeline.n_units).astype(np.int16))
-    np.save(it / "uncertainty.npy", rng.random(pipeline.n_units).astype(np.float32))
+    probs = rng.dirichlet(np.ones(k), pipeline.n_units)
+    domain.save(it, None, probs.argmax(1), 1 - probs.max(1), probs=probs)
     (it / "cv.json").write_text(json.dumps({"per_class_f1": {c: 0.5 for c in pipeline.classes}}))
     return df
 

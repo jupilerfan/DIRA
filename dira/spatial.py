@@ -161,24 +161,13 @@ class Explorer:
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
 
-    def doc(self, *, zoom: bool = True, bands: bool = True, timeseries: bool = True) -> str:
-        """What `read` says about its `path` mode; the flags are the run's `[ablation]`
-        switches, so the text names only the options the tool still has."""
+    def doc(self) -> str:
+        """What `read` says about its `path` mode."""
         ds = self.ds
         side = int(ds.side)
         km = side * ds.unit_m / 1000
         leaf_m = side * ds.unit_m / 2**self.n
-        opts = (["bands", "expression"] if bands else []) + (
-            ["period"] if ds.times and timeseries else []
-        )
-        if len(opts) > 1:
-            apply = f"{', '.join(opts[:-1])} and {opts[-1]} apply; "
-        elif opts:
-            apply = f"{opts[0]} applies; "
-        else:
-            apply = ""
-        ignored = "buffer" if zoom else "image"
-        notes = ", and the notes filed at this path or above" if self.mem.notes_on else ""
+        apply = "bands, expression and period apply" if ds.times else "bands and expression apply"
         wide = ""
         if ds.tiled:
             wide = (
@@ -191,11 +180,11 @@ class Explorer:
             f'by "/": "" (whole), "2", "2/4/1"; at most {self.n} digits, zoom {self.n} is a leaf '
             f"about {leaf_m:.0f} m wide. Your task's view is the path `claim_task` gives: drop "
             "digits to zoom out, add one to zoom in. A path alone moves you to that view and "
-            f"shows it, of `dataset` if given, your site outlined in red; {apply}{ignored} is "
+            f"shows it, of `dataset` if given, your site outlined in red; {apply}; buffer is "
             "ignored. With x and y, percent from the left and top of that view, the path names a "
             f"spot instead, read like lon and lat. {wide}At most {SEARCH_VIEWS} views per job. "
             "The caption gives the zoom, the width in metres, the labels already inside the view "
-            f"by class{notes}.",
+            "by class, and the notes filed at this path or above.",
         ]
         if ds.valid is not None:
             lines.append(
@@ -243,8 +232,7 @@ class Explorer:
         inside = np.isin(units, grid.ravel())
         held = Counter(self.pipeline.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
-        kinds = ("note", "judge") if self.mem.notes_on else ("judge",)
-        above = [x for x in self.mem.at(q, st) if x.kind in kinds]
+        above = [x for x in self.mem.at(q, st) if x.kind in ("note", "judge")]
         notes = [x for x in above if len(parse(x.path)) <= len(q)]
         imaged = "" if ds.valid is None else f", {imaged_share(ds, q):.0%} imaged"
         site = "your site outlined in red" if mark is not None else "your site is not in it"
@@ -282,8 +270,6 @@ class Explorer:
             raise ToolError(f"unit {unit} at that spot is labeled; pick another spot")
         if ds.valid is not None and not ds.valid[unit]:
             raise ToolError(f"unit {unit} has no imagery (black); pick another spot")
-        if str(ds.tile_of([unit])[0]) in self.project.holdout:
-            raise ToolError(f"unit {unit} is in a tile held out for evaluation; pick another spot")
         meta = self.pipeline.site(unit) | {"found_by": self.job, "x": x, "y": y}
         return self.mem.locate(rec.id, self.job, unit, path_of_unit(ds, unit, self.n), meta)
 

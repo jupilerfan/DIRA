@@ -126,22 +126,10 @@ def load(it: Path) -> tuple:
     return load_map(it), unc
 
 
-def load_probs(it: Path, k: int):
+def load_probs(it: Path):
     """(units, k) class probabilities of an iteration, NaN where nothing is mapped: an array over
-    every unit, or a `UnitMap` over the domain. Runs from before Oct 2026 kept no probs.npy; for
-    them the map's class gets 1 - uncertainty and the others share the rest, so argmax and
-    1 - max give back the map and its uncertainty."""
-    if (it / PROBS).exists():
-        P = np.load(it / PROBS)
-    else:
-        mc, unc = np.load(it / MAP), np.load(it / UNC)
-        top = (1.0 - unc).astype(np.float32)
-        rest = np.minimum(unc / max(k - 1, 1), np.maximum(top - 1e-3, 0.0))
-        P = np.repeat(rest[:, None], k, axis=1).astype(np.float32)
-        on = mc >= 0
-        P[np.flatnonzero(on), mc[on]] = top[on]
-        P[~on] = np.nan
-    return _over_domain(it, P, np.nan)
+    every unit, or a `UnitMap` over the domain."""
+    return _over_domain(it, np.load(it / PROBS), np.nan)
 
 
 def tiles(it: Path) -> list[str] | None:

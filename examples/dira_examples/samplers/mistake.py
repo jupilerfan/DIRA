@@ -3,7 +3,7 @@
 
 """The mistake sampler: out-of-fold disagreements as reviews (`meta["review"]`) for the next
 iteration's labelers, the model's most confident first, up to `similarity_uncertainty_split` of
-the batch; none when `[ablation] mistakes` is off."""
+the batch."""
 
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ class MistakeSampler(Sampler):
         p = ctx.project
         if p is None or not len(ctx.labels):
             return []
-        a, k, classes = p.ablation, p.k, p.pipeline.classes
+        k, classes = p.k, p.pipeline.classes
         oof = p.it_dir() / "oof.parquet"
-        if not a["mistakes"] or not oof.exists():
+        if not oof.exists():
             return []
         cap = int(round(float(k["similarity_uncertainty_split"]) * int(k["batch_size"])))
         mist = mistakes(pd.read_parquet(oof))
@@ -31,7 +31,7 @@ class MistakeSampler(Sampler):
         out = []
         for r in mist.to_dict("records"):
             u = int(r["unit"])
-            reason = str(last.loc[u, "reason"]) if u in last.index and a["history"] else None
+            reason = str(last.loc[u, "reason"]) if u in last.index else None
             meta = {
                 "review": True,
                 "label": classes[int(r["label"])],

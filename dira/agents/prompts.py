@@ -83,13 +83,9 @@ EXPLORE_RULE = (
 )
 LABEL_RULE = (
     "Label the square outlined in red at the center only, not its surroundings.\n"
-    "{pick}\n"
+    "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
     "Give a reason naming what you saw.\n"
 )
-PICK = {
-    True: "Pick the best class. Answer unknown when the imagery does not let you decide.",
-    False: "Pick the best class; every site takes one class, so commit to the likeliest.",
-}
 WEB_RULE = (
     "You may search and fetch the web for context: the region, the season, crop calendars, and "
     "how each class looks here. The imagery decides the label; never label from the web alone.\n"
@@ -99,11 +95,6 @@ MEMORY_RULE = (
     "finding and task at that view, above it and inside it; plain, it refreshes the brief, "
     "findings and open tasks above and adds the labels each view holds and the newest notes.\n"
 )
-MEMORY_RULE_NO_NOTES = (
-    "Whenever you need more context, `read_memory` with a `path` shows every judge finding "
-    "and task at that view, above it and inside it; plain, it refreshes the brief, findings "
-    "and open tasks above and adds the labels each view holds.\n"
-)
 NOTE_RULE = (
     "At the end, if you learned a rule, test or view that helps agents labeling other "
     'locations, `write_memory` it with the `path` it applies to ("" for the whole region). '
@@ -112,97 +103,30 @@ NOTE_RULE = (
 )
 
 
-def label_rule(abstain: bool) -> str:
-    return LABEL_RULE.format(pick=PICK[abstain])
-
-
-def split_answers(pipeline: Pipeline) -> tuple[list[str], list[str]]:
-    """The classes without subclasses, and the subclasses that stand in for the rest."""
+def class_line(pipeline: Pipeline) -> str:
+    """The answers a labeler may give, as the prompt states them: the classes, with any class
+    that has subclasses replaced by them (a subclass is stored as its class), or unknown."""
     main = [c for c in pipeline.classes if c not in pipeline.subclasses]
-    return main, [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
-
-
-def answers(pipeline: Pipeline) -> list[str]:
-    """The class names a labeler may answer: the classes, with any class that has subclasses
-    replaced by them (a subclass is stored as its class)."""
-    main, subs = split_answers(pipeline)
-    return main + subs
-
-
-def class_line(pipeline: Pipeline, abstain: bool = True) -> str:
-    """The answers a labeler may give, as the prompt states them; with `abstain`, also unknown."""
-    tail = ", or unknown." if abstain else "."
-    main, subs = split_answers(pipeline)
+    subs = [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
     if not subs:
-        return f"Classes: {', '.join(pipeline.classes)}{tail}"
-    return f"Classes: {', '.join(main)}; for anything else answer one of: {', '.join(subs)}{tail}"
+        return f"Classes: {', '.join(pipeline.classes)}, or unknown."
+    rest = f"for anything else answer one of: {', '.join(subs)}"
+    return f"Classes: {', '.join(main)}; {rest}, or unknown."
 
 
-def label_schema(pipeline: Pipeline, abstain: bool = True) -> dict:
-    """The labeler's answer schema: any label string with `abstain` (an answer that names no
-    class is stored as an abstention), else one of `answers` and nothing else."""
-    if abstain:
-        return LABEL_SCHEMA
-    label = {"type": "string", "enum": answers(pipeline)}
-    return LABEL_SCHEMA | {"properties": LABEL_SCHEMA["properties"] | {"label": label}}
-
-
-def labeler(
-    pipeline: Pipeline,
-    briefing: str,
-    *,
-    mistakes: bool = True,
-    judge: bool = True,
-    notes: bool = True,
-    history: bool = True,
-    web: bool = False,
-    abstain: bool = True,
-) -> str:
-    """The labeler prompt; the flags drop the rules for mechanisms the run's `[ablation]`
-    turned off (mistake reviews, judge explore tasks, notes, task history, the web, unknown)."""
+def labeler(pipeline: Pipeline, briefing: str, *, judge: bool = True) -> str:
+    """The labeler prompt; without a judge, no explore tasks and no rule for them."""
     target = " (a judge score of 10 out of 10)" if judge else ""
-    rules = CLAIM_RULE
-    if history:
-        rules += REOPEN_RULE
-    if mistakes:
-        rules += MISTAKE_RULE
+    rules = CLAIM_RULE + REOPEN_RULE + MISTAKE_RULE
     if judge:
         rules += EXPLORE_RULE
-    rules += label_rule(abstain)
-    if web:
-        rules += WEB_RULE
-    rules += MEMORY_RULE if notes else MEMORY_RULE_NO_NOTES
-    if notes:
-        rules += NOTE_RULE
+    rules += LABEL_RULE + WEB_RULE + MEMORY_RULE + NOTE_RULE
     return (
         f"Correctly label one location so that we build an excellent map of "
         f"{pipeline.name}{target}.\n\n"
-        f"{class_line(pipeline, abstain)}\n\n"
+        f"{class_line(pipeline)}\n\n"
         f"{briefing}\n\n"
         "# Task\n" + rules
-    )
-
-
-def labeler_patch(
-    pipeline: Pipeline,
-    brief: str,
-    caption: str,
-    site: dict,
-    web: bool = False,
-    abstain: bool = True,
-) -> str:
-    """The prompt of a labeler without tools: the brief, the site and its one attached image."""
-    where = f"unit {site.get('unit')}"
-    if site.get("lat") is not None and site.get("lon") is not None:
-        where += f" at lon {site['lon']:.5f}, lat {site['lat']:.5f}"
-    return (
-        f"Correctly label one location so that we build an excellent map of "
-        f"{pipeline.name}.\n\n"
-        f"{class_line(pipeline, abstain)}\n\n"
-        f"# Brief\n{brief.strip()}\n\n"
-        f"# Location\n{where}.\n"
-        f"Attached is one image: {caption}\n\n"
-        "# Task\n" + label_rule(abstain) + (WEB_RULE if web else "")
     )
 
 
@@ -211,7 +135,6 @@ def judge(
     paths: list[str],
     units: list[int],
     instructions: str = "",
-    web: bool = False,
 ) -> str:
     legend = "; ".join(f"{c}" for c in pipeline.classes)
     owner = instructions.strip()
@@ -234,14 +157,12 @@ def judge(
         )
     elif pipeline.dataset.valid is not None:
         where += "Black on both sides is ground without imagery and without map; do not score it. "
-    own = "Score what you see on its own; you have no tools and see no earlier verdict. "
-    if web:
-        c = pipeline.site(quadtree.center_unit(pipeline.dataset, ""))
-        at = "" if c["lat"] is None else f" (center lon {c['lon']}, lat {c['lat']})"
-        own = (
-            "Score what you see on its own; you see no earlier verdict. You may search the web "
-            f"for context on the region{at} and season, but score what the image shows. "
-        )
+    c = pipeline.site(quadtree.center_unit(pipeline.dataset, ""))
+    at = "" if c["lat"] is None else f" (center lon {c['lon']}, lat {c['lat']})"
+    own = (
+        "Score what you see on its own; you see no earlier verdict. You may search the web "
+        f"for context on the region{at} and season, but score what the image shows. "
+    )
     return (
         f"You judge a map of {pipeline.name}.\n\n"
         f"Attached is one image: {where}"

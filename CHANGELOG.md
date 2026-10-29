@@ -51,6 +51,19 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Removed
 
+- The MCP keeps only what the loop needs. The `[ablation]` section is gone with every switch:
+  each labeler always gets `read` with zoom, bands, dates and other places, the memory with notes
+  and history, and `review_mistake`; agents always search the web; labelers may always answer
+  unknown. The fixed-image labeler without tools, `[project] seed_from` and held-out tiles are
+  gone; DIRA reads no `[ablation]` section. Research experiments run on a fork that
+  keeps the switches.
+- DIRA no longer reads old runs, configs or pipeline.py files: cell and block keys, the one
+  `image` key, old task kinds, runs without `probs.npy` or a config snapshot, `case.py`,
+  `Pipeline(sampler=...)`, the old `pick(ctx, candidates, n)` signature and imports of moved
+  parts all fail as Python reports them.
+- `Project.edit_labels` and `label.USER_JOB` moved to a separate web client; the loop still writes its labels
+  under `Project.labels_lock`, so a client that takes the lock can edit them during a run. A
+  label any client sets during an iteration still outranks a labeler's at the same unit.
 - DIRA ships no Dataset, Encoder, Trainer or Sampler. `RasterDataset`, `TiledDataset`,
   `FolderTiles`, the Sentinel and Landsat sources, `PixelStatsEncoder`, `StackEncoder`,
   `SubprocessEncoder`, `RandomForestTrainer` and the judge, mistake, uncertainty and diversity

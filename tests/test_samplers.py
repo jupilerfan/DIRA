@@ -64,20 +64,13 @@ def test_fill_keeps_the_first_usable_places():
     assert [p.meta for _, p in fill([Review()], ctx, np.arange(10), 5)] == [{"review": True}]
 
 
-def test_fill_checks_areas_and_the_signature():
+def test_fill_checks_areas():
     class Areas(Sampler):
         def pick(self, ctx, n):
             return [Pick(path="2/4", meta={"hint": "find water"}), Pick(path="2")]
 
     with pytest.raises(ValueError, match="without a hint"):
         fill([Areas()], _ctx(), np.arange(10), 5)
-
-    class Old:
-        def pick(self, ctx, candidates, n):
-            return []
-
-    with pytest.raises(TypeError, match=r"old signature.*pick\(ctx, n\)"):
-        fill([Old()], _ctx(), np.arange(10), 5)
 
 
 def test_a_custom_sampler_fills_the_batch(synthetic_project):

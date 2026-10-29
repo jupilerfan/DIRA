@@ -215,7 +215,7 @@ class Disputed(Sampler):
 
         p = ctx.project
         oof = None if p is None else p.it_dir() / "oof.parquet"
-        if oof is None or not len(ctx.labels) or not p.ablation["mistakes"] or not oof.exists():
+        if oof is None or not len(ctx.labels) or not oof.exists():
             return []
         classes = p.pipeline.classes
         cap = round(p.k["similarity_uncertainty_split"] * p.k["batch_size"])

@@ -4,13 +4,12 @@
 """Where to label next. After each training step the loop asks the pipeline's `Sampler`s, in
 order, for the places that fill the batch. A sampler returns `Pick`s, best first: a unit to label
 (`location`), or an area to search (`path`), with `meta` for the task line. DIRA keeps the first
-picks it can use until the batch is full: a unit with imagery, outside held-out tiles, not
-queued, not picked already, and unlabeled unless the pick asks for a review (`meta["review"]`).
+picks it can use until the batch is full: a unit with imagery, not queued, not picked already,
+and unlabeled unless the pick asks for a review (`meta["review"]`).
 Every task names the sampler that posted it."""
 
 from __future__ import annotations
 
-import inspect
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -54,8 +53,8 @@ class SampleContext:
 class Sampler(ABC):
     """
     Provide `pick(ctx, n) -> list[Pick]`: places to label next, best first. Return `n` or more;
-    DIRA keeps the first `n` it can use and skips the rest: a unit without imagery, in a held-out
-    tile, already queued or picked, or already labeled (unless the pick asks for a review).
+    DIRA keeps the first `n` it can use and skips the rest: a unit without imagery, already
+    queued or picked, or already labeled (unless the pick asks for a review).
 
     A `dira.Pick` is one task:
 
@@ -122,7 +121,7 @@ def labeled_units(ctx: SampleContext) -> np.ndarray:
 
 def open_units(ctx: SampleContext) -> np.ndarray:
     """The mapped units a new task can go to: unlabeled, and with the run at hand also among
-    the run's candidates (imagery, outside held-out tiles) and not queued; before any map, every
+    the run's candidates (units with imagery) and not queued; before any map, every
     candidate. DIRA checks again after `pick`."""
     units = mapped_units(ctx)
     drop = labeled_units(ctx)
@@ -158,17 +157,6 @@ def name_of(sampler) -> str:
 def judging(samplers) -> list[str]:
     """The names of the samplers that run the judge (`judge = True`)."""
     return [name_of(s) for s in samplers if getattr(s, "judge", False)]
-
-
-def require_signature(sampler) -> None:
-    """A sampler written for the old `pick(ctx, candidates, n)` fails here, naming the fix."""
-    params = list(inspect.signature(sampler.pick).parameters)
-    if "candidates" in params:
-        raise TypeError(
-            f"{name_of(sampler)}.pick({', '.join(params)}) has the old signature. Use "
-            "pick(ctx, n) and return Pick(location=unit) items, best first; DIRA skips the "
-            "units it cannot use."
-        )
 
 
 class Pool:
@@ -212,7 +200,6 @@ def fill(
         limit = n + (spare if i == len(samplers) - 1 else 0)
         if len(out) >= limit:
             continue
-        require_signature(s)
         name = name_of(s)
         picks = list(s.pick(ctx, limit - len(out)))
         if returned is not None:

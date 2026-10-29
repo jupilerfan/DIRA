@@ -87,8 +87,6 @@ def load_bundle(path: Path, sources: dict | None = None) -> Bundle:
         from dira.pipelinefile import import_module  # the module the encoder was pickled from
 
         import_module(path / "pipeline.py")
-    if not (path / "parts.pkl").exists():
-        raise FileNotFoundError(f"{path} is a bundle from before Oct 2026: save it again")
     encoder, datasets = pickle.loads((path / "parts.pkl").read_bytes())  # nosec B301
     model = pickle.loads((path / "model.pkl").read_bytes())  # nosec B301
     b = Bundle(encoder, model, meta, datasets)

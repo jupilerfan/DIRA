@@ -54,3 +54,15 @@ def test_stop_rule_reads_the_judge_per_epoch(synthetic_project):
     write_history(p, [(*flat, None)] * 4)
     out = stop.stop_check(p)
     assert out["stop"] and out["reason"] == "metrics plateau (no judge)"
+
+
+def test_early_stop_off_runs_to_the_iteration_cap(synthetic_project):
+    p = synthetic_project
+    p.meta["constants"] |= {"max_iters": 20, "n_max": 1000, "early_stop": False}
+    write_history(p, [(0.8, 0.2, 7)] * 6)
+    out = stop.stop_check(p)
+    assert not out["stop"] and "early stop off" in out["reason"]
+    write_history(p, [(0.8, 0.2, 10)] * 3)
+    assert not stop.stop_check(p)["stop"]
+    p.meta["constants"]["early_stop"] = True
+    assert stop.stop_check(p)["reason"] == "judge scored 10 twice in a row"

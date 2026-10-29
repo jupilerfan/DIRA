@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import dira
-from dira import check, config, pipelinefile
+from dira import check, config
 from tests.fixtures.parts import PIPELINE
 
 # the test pipeline written out, so a test can swap one part
@@ -122,43 +122,6 @@ class Listed(dira.Sampler):
     assert out["sampler"]["picked"] == 2
 
 
-def test_an_old_case_py_is_named(project_dir):
-    cfg = project_dir
-    cfg.pipeline_path.rename(cfg.pipeline_path.with_name("case.py"))
-    with pytest.raises(FileNotFoundError, match="case.py is now pipeline.py"):
-        pipelinefile.load_pipeline(cfg)
-
-
-@pytest.mark.parametrize(
-    "line, old",
-    [
-        ("from dira import RasterDataset", True),
-        ("from dira.samplers import UncertaintySampler", True),
-        ("from dira.encoders.pixels import PixelStatsEncoder", True),
-        ("from dira.samplers.uncertainty import UncertaintySampler", True),
-        ("from dira import Encodr", False),
-        ("from torchgeo.datasets import Sentinel2", False),
-    ],
-)
-def test_only_a_part_dira_used_to_ship_is_called_moved(project_dir, line, old):
-    project_dir.pipeline_path.write_text(line + "\n")
-    with pytest.raises(ImportError) as exc:
-        pipelinefile.load_pipeline(project_dir)
-    assert ("paste the parts you use into pipeline.py" in str(exc.value)) == old
-
-
-@pytest.mark.parametrize("old", ["cell", "block"])
-def test_a_pipeline_py_from_before_tiles_still_loads(project_dir, old):
-    project_dir.pipeline_path.write_text(PARTS)
-    ds = pipelinefile.load_pipeline(project_dir).dataset
-    want = 16 if ds.tile_units == 8 else 8
-    config.save(project_dir.project_dir, project={"tile_m": want * ds.unit_m})
-    cfg = config.load(project_dir.project_dir)
-    path = cfg.pipeline_path
-    path.write_text(path.read_text().replace("tile_m", f"{old}_m"))
-    assert pipelinefile.load_pipeline(cfg).dataset.tile_units == want
-
-
 def test_subclasses_must_hang_off_a_class(tmp_path, world):
     from tests.conftest import make_project_dir
 
@@ -168,12 +131,6 @@ def test_subclasses_must_hang_off_a_class(tmp_path, world):
     cfg = make_project_dir(tmp_path / "b", world, subclasses={"field": ["hay", "water"]})
     out = check.check(cfg)
     assert not out["ok"] and "subclass 'water' is already a class" in out["errors"][0]
-
-
-def test_a_pipeline_from_before_the_move_names_the_fix(project_dir):
-    project_dir.pipeline_path.write_text("from dira import RasterDataset\n")
-    with pytest.raises(ImportError, match="examples/dira_examples"):
-        pipelinefile.load_pipeline(project_dir)
 
 
 @pytest.mark.parametrize("parent", [dira.Encoder, dira.Trainer, dira.Sampler])

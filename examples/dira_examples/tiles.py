@@ -629,12 +629,12 @@ class TiledDataset(RasterDataset):
         return np.unique(np.concatenate(parts))
 
     def random_tiles(
-        self, k: int, rng: np.random.Generator, exclude=(), tiles: Sequence[str] | None = None
+        self, k: int, rng: np.random.Generator, tiles: Sequence[str] | None = None
     ) -> list[str]:
-        """`k` arrived tiles (of `tiles`, if given) in a random order, none in `exclude`, each
-        with a valid unit; fetched side by side, `k` at a time, before their pixels are read."""
-        skip, want = set(exclude), None if tiles is None else set(tiles)
-        ids = [t for t in self.tile_ids() if t not in skip and (want is None or t in want)]
+        """`k` arrived tiles (of `tiles`, if given) in a random order, each with a valid unit;
+        fetched side by side, `k` at a time, before their pixels are read."""
+        want = None if tiles is None else set(tiles)
+        ids = [t for t in self.tile_ids() if want is None or t in want]
         order = [ids[i] for i in rng.permutation(len(ids))]
         out: list[str] = []
         for i in range(0, len(order), max(k, 1)):

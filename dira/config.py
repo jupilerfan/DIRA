@@ -23,36 +23,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "runner": {"name": "", "labeler_model": "", "judge_model": "", "effort": "high"},
     "advanced": {},
-    "ablation": {},
 }
-# `[project] seed_from` has no default: the run directory of a finished run of the same image and
-# seed whose iteration-0 labels this run starts from instead of labeling its own first batch.
 # `[project] continue_from` has no default: the run directory of an earlier run on the same grid
 # and classes whose active labels, notes and latest judge findings this run starts from.
-# [ablation]: switches for controlled experiments; the defaults are DIRA as shipped. `tools`
-# false gives every labeler one fixed image of its site and no tools; `zoom`, `bands` and
-# `timeseries` prune the `read` tool's options, and `at` false keeps every read at the site;
-# `notes` and `history` prune the shared memory; `mistakes` false posts no mistake reviews;
-# `holdout_tiles` (tile ids) are never sampled but still mapped; `patch_units` is the fixed image's
-# half-width in units; `web` false keeps every agent (labelers and judge) off the web; `abstain`
-# false takes "unknown" out of the labelers' answers: every site gets a class.
-ABLATION: dict[str, Any] = {
-    "tools": True,
-    "zoom": True,
-    "bands": True,
-    "timeseries": True,
-    "notes": True,
-    "history": True,
-    "mistakes": True,
-    "holdout_tiles": [],
-    "patch_units": 8,
-    "web": True,
-    "at": True,
-    "abstain": True,
-}
-# [ablation] keys an old config.toml may hold and DIRA ignores: `hints` (Sep 2026: task lines
-# never show the map's guess) and `practice` (Oct 2026, with the practice tools)
-REMOVED_ABLATION = ("hints", "practice")
 ASKED = ("imagery", "classes")  # the keys without a default: the agent asks for them
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 48
@@ -120,18 +93,8 @@ class Config:
         return self.project_dir / "pipeline.py"
 
 
-def upgraded(data: dict) -> dict:
-    """Saved settings under today's keys: cells and blocks as tiles, and the one `[project]
-    image` of before Oct 2026 as `imagery`."""
-    data = renamed(data)
-    p = data.get("project", {})
-    if "image" in p and "imagery" not in p:
-        data["project"] = {k: v for k, v in p.items() if k != "image"} | {"imagery": [p["image"]]}
-    return data
-
-
 def _read(path: Path) -> dict:
-    return upgraded(tomllib.loads(path.read_text())) if path.exists() else {}
+    return tomllib.loads(path.read_text()) if path.exists() else {}
 
 
 def merge(base: dict, over: dict) -> dict:
@@ -142,38 +105,6 @@ def merge(base: dict, over: dict) -> dict:
         else:
             out[k] = v
     return out
-
-
-# DIRA called tiles cells, then blocks, before Oct 2026: saved runs and configs read under the
-# new keys. Keys of retired settings (seed_blocks, new_blocks_per_iter, active_blocks) stay
-# as they are and nothing reads them.
-OLD_KEYS = {
-    "cell": "tile",
-    "cells": "tiles",
-    "cell_m": "tile_m",
-    "cell_units": "tile_units",
-    "cell_source": "tile_source",
-    "n_cells": "n_tiles",
-    "holdout_cells": "holdout_tiles",
-    "n_holdout_cells": "n_holdout_tiles",
-    "block": "tile",
-    "blocks": "tiles",
-    "block_m": "tile_m",
-    "block_units": "tile_units",
-    "block_source": "tile_source",
-    "n_blocks": "n_tiles",
-    "holdout_blocks": "holdout_tiles",
-    "n_holdout_blocks": "n_holdout_tiles",
-}
-
-
-def renamed(obj: Any, keys: dict[str, str] = OLD_KEYS) -> Any:
-    """`obj` with every key of `keys` under its new name, at any depth."""
-    if isinstance(obj, dict):
-        return {keys.get(k, k): renamed(v, keys) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [renamed(v, keys) for v in obj]
-    return obj
 
 
 def load(project_dir: Path) -> Config:
@@ -263,30 +194,6 @@ def trial(
     return Config(cfg.project_dir, merge(cfg.data, {"project": project, "runner": run}), cfg.layers)
 
 
-def ablation_for(cfg: Config) -> dict[str, Any]:
-    """The `[ablation]` section over its defaults, checked: known keys, tile ids, a
-    fixed-image half-width within the `read` tool's largest buffer."""
-    from dira.read import BUFFER_UNITS
-
-    given = dict(cfg["ablation"])
-    for key in REMOVED_ABLATION:
-        given.pop(key, None)
-    unknown = sorted(set(given) - set(ABLATION))
-    if unknown:
-        raise ValueError(f"unknown [ablation] keys: {', '.join(unknown)}")
-    out = ABLATION | given
-    for key, default in ABLATION.items():
-        if isinstance(default, bool):
-            out[key] = bool(out[key])
-    out["holdout_tiles"] = sorted(
-        {t if isinstance(t, int) else str(t) for t in out["holdout_tiles"]}, key=str
-    )
-    out["patch_units"] = int(out["patch_units"])
-    if not 1 <= out["patch_units"] <= BUFFER_UNITS:
-        raise ValueError(f"patch_units must be between 1 and {BUFFER_UNITS}")
-    return out
-
-
 def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     """The loop constants from the few saved knobs; `[advanced]` overrides any of them.
     `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
@@ -330,7 +237,6 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
         "transport": "acp",  # Copilot: sessions of one process; "cli": a process per job
         "early_stop": True,  # False: only the caps stop a run, never the plateau rule
-        "ablation": ablation_for(cfg),
         # a tiled grid maps at most this many tiles with data a round, 0 every one; the tiles
         # holding labels always
         "max_tiles": int(p.get("max_tiles") or 0),

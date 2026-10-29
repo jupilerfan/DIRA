@@ -3,7 +3,7 @@
 
 """Claude Code: `claude -p` with a stream-json transcript, native structured output through
 `--json-schema`, MCP tools named `mcp__<server>__<tool>`; the judge reads its sheet with `Read`;
-`WebSearch` and `WebFetch` when the job may use the web."""
+`WebSearch` and `WebFetch` for every job."""
 
 from __future__ import annotations
 
@@ -38,8 +38,7 @@ class ClaudeRunner(Runner):
         body = compose_prompt(job.prompt, job.schema)
         if job.image is None:
             return body
-        tail = "" if job.web else "; it is the only evidence"
-        return f"Read {job.image} first{tail}.\n\n{body}"
+        return f"Read {job.image} first.\n\n{body}"
 
     def prepare(self, job: Job) -> None:
         write_mcp_json(job, "stdio")
@@ -57,17 +56,14 @@ class ClaudeRunner(Runner):
         if os.environ.get("ANTHROPIC_API_KEY"):  # --bare reads only the API key, never OAuth
             cmd += ["--bare"]
         cmd += ["--strict-mcp-config"]
-        web = list(WEB_TOOLS) if job.web else []
-        tools, allowed = web, web
+        tools = allowed = list(WEB_TOOLS)
         if job.mcp is not None:
             cmd += ["--mcp-config", str(run / "mcp.json")]
-            allowed = [*web, f"mcp__{MCP_NAME}__*"]
+            allowed = [*tools, f"mcp__{MCP_NAME}__*"]
         elif job.image is not None:
-            tools = ["Read", *web]
+            tools = ["Read", *tools]
             cmd += ["--add-dir", str(Path(job.image).parent)]
-        cmd += ["--tools", ",".join(tools)]
-        if allowed:
-            cmd += ["--allowedTools", ",".join(allowed)]
+        cmd += ["--tools", ",".join(tools), "--allowedTools", ",".join(allowed)]
         return cmd
 
     def env(self, job: Job) -> dict[str, str]:

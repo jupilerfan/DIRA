@@ -30,31 +30,18 @@ if TYPE_CHECKING:
 
     from dira.memory import Memory
 
-# every tool a labeler's unit server may serve (`agents.unit_server`); a run's `[ablation]`
-# section can keep some back (`Project.labeler_tools`); the judge sees its panels only
+# every tool a labeler's unit server serves (`agents.unit_server`); the judge sees its panels only
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS)
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
-# ablation switches that runs created before them lack, at the value those runs had
-LEGACY_ABLATION = {"web": False, "at": False, "abstain": True}
-# constants that runs created before them lack
-LEGACY = {
-    "iters_per_epoch": 1,
-    "transport": "acp",
-    "early_stop": True,
-    "ablation": config.ABLATION | LEGACY_ABLATION,
-    "max_tiles": 0,
-    "cache_gb": 0.0,
-    "keep_maps": 0,
-}
 _PIPELINES: dict[tuple, Pipeline] = {}
 # drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
 # rasterio's own cleanup (they raise in their finalizers otherwise)
 atexit.register(_PIPELINES.clear)
 
 
-# project keys a resume may change (loop bounds and text), plus `seed_from`, consumed at create
+# project keys a resume may change (loop bounds and text), plus `continue_from`, consumed at create
 RESUMABLE = (
     "labelers",
     "max_iters",
@@ -62,12 +49,10 @@ RESUMABLE = (
     "budget_usd",
     "brief",
     "name",
-    "seed_from",
     "continue_from",
     "cache_gb",
     "keep_maps",
 )
-RETIRED = ("domain",)  # project keys a run no longer reads: ignored when comparing settings
 
 
 def load_pipeline(project: Project) -> Pipeline:
@@ -82,7 +67,7 @@ def load_pipeline(project: Project) -> Pipeline:
         pipeline = pipelinefile.load_pipeline(project.snapshot, path)
         saved = project.meta.get("grid")
         spec = pipeline.dataset.grid_spec() if saved else {}
-        if saved and spec != {k: saved.get(k) for k in spec}:  # a retired key does not count
+        if saved and spec != {k: saved.get(k) for k in spec}:
             raise ValueError(
                 f"the tiles' grid moved from {saved}: pass grid= from the run's project.json"
             )
@@ -104,23 +89,10 @@ def timed(fn: Callable[[Project], dict], name: str) -> Callable[[Project], dict]
     return wrapper
 
 
-def tile_ids(ds, held) -> list[str]:
-    """`[ablation] holdout_tiles` as tile ids. A number, a block id from before Oct 2026, names
-    the tile at that place, row by row, of one image's grid of the same size."""
-    out = []
-    for t in held:
-        if isinstance(t, int):
-            if ds.tiled:
-                raise ValueError(f"holdout_tiles: {t} is a block number; name a tile id")
-            t = ds.tile_ids()[t]
-        out.append(str(t))
-    return out
-
-
 class Project:
     def __init__(self, root: Path):
         self.root = Path(root)
-        self.meta = config.renamed(json.loads((self.root / "project.json").read_text()))
+        self.meta = json.loads((self.root / "project.json").read_text())
         self._features: Any = None
 
     @classmethod
@@ -130,10 +102,6 @@ class Project:
             raise FileExistsError(f"project exists: {root}")
         c = pipelinefile.load_pipeline(cfg)
         k = config.constants_for(cfg, c.unit_m)
-        held = tile_ids(c.dataset, k["ablation"]["holdout_tiles"])
-        bad = sorted(set(held) - set(c.dataset.tile_ids()))
-        if bad:
-            raise ValueError(f"holdout_tiles are not tiles of the grid: {bad[:5]}")
         root.mkdir(parents=True, exist_ok=True)
         meta = {
             "name": cfg.name,
@@ -167,20 +135,15 @@ class Project:
 
     @property
     def snapshot(self) -> config.Config:
-        """The config this run was created with. A run from before snapshots takes the live
-        files once, so its labels stop following them too."""
-        if "config" not in self.meta:
-            self._snapshot(config.load(self.project_dir))
-        return config.Config(self.project_dir, config.upgraded(self.meta["config"]))
+        """The config this run was created with."""
+        return config.Config(self.project_dir, self.meta["config"])
 
     def drift(self, cfg: config.Config) -> list[str]:
         """What the live `cfg` and pipeline.py change about this run's pipeline: every project
         setting but the loop constants, and the pipeline file itself."""
         saved, live = self.snapshot.project, cfg.project
-        keys = sorted((set(saved) | set(live)) - set(RESUMABLE) - set(RETIRED))
+        keys = sorted((set(saved) | set(live)) - set(RESUMABLE))
         out = [k for k in keys if saved.get(k) != live.get(k)]
-        if config.ablation_for(self.snapshot) != config.ablation_for(cfg):
-            out.append("ablation")
         if cfg.pipeline_path.read_bytes() != (self.root / "pipeline.py").read_bytes():
             out.append("pipeline.py")
         return out
@@ -195,17 +158,7 @@ class Project:
 
     @property
     def k(self) -> dict:
-        return LEGACY | self.meta["constants"]
-
-    @property
-    def ablation(self) -> dict:
-        """The run's `[ablation]` switches, frozen at creation (`dira.config.ABLATION`)."""
-        return LEGACY_ABLATION | self.k["ablation"]
-
-    @property
-    def web(self) -> bool:
-        """Whether this run's agents may search and fetch the web."""
-        return bool(self.ablation["web"])
+        return self.meta["constants"]
 
     @property
     def judged(self) -> bool:
@@ -216,17 +169,10 @@ class Project:
         return int(self.k["iters_per_epoch"]) > 0 and bool(judging(self.pipeline.samplers))
 
     @property
-    def holdout(self) -> set[str]:
-        """Tiles the loop never samples; the map still covers them."""
-        return set(tile_ids(self.pipeline.dataset, self.ablation["holdout_tiles"]))
-
-    @property
     def train_tiles(self) -> list[str]:
         """The tiles a sampler draws from: every tile of one image, or on a tiled grid this
-        iteration's domain, the held-out ones excluded."""
-        held = self.holdout
-        tiles = self.domain_tiles() if self.tiled else self.pipeline.dataset.tile_ids()
-        return [t for t in tiles if t not in held]
+        iteration's domain."""
+        return self.domain_tiles() if self.tiled else self.pipeline.dataset.tile_ids()
 
     @property
     def tiled(self) -> bool:
@@ -268,45 +214,22 @@ class Project:
 
     def domain_units(self, tiles: list[str] | None = None) -> np.ndarray:
         """A tiled run's units: every valid unit of `tiles` (this iteration's domain tiles by
-        default), whole, and of the held-out tiles."""
+        default), whole."""
         ds = self.pipeline.dataset
-        units = ds.units_of_tiles(self.domain_tiles() if tiles is None else tiles)
-        return np.union1d(units, ds.units_of_tiles(sorted(self.holdout)))
+        return ds.units_of_tiles(self.domain_tiles() if tiles is None else tiles)
 
     def candidates(self) -> np.ndarray:
-        """Units a sampler may pick from: the valid units outside the held-out tiles; on a
-        tiled grid those of this iteration's domain."""
-        ds = self.pipeline.dataset
+        """Units a sampler may pick from: the valid units; on a tiled grid those of this
+        iteration's domain."""
         if not self.tiled:
-            units = ds.valid_units
-        else:
-            from dira.domain import DOMAIN
+            return self.pipeline.dataset.valid_units
+        from dira.domain import DOMAIN
 
-            path = self.it_dir() / DOMAIN
-            units = np.load(path) if path.exists() else self.domain_units()
-        held = self.holdout
-        if not held:
-            return units
-        return np.setdiff1d(units, ds.units_of_tiles(sorted(held)), assume_unique=True)
-
-    def labeler_tools(self) -> tuple[str, ...]:
-        """What this run's labelers may call: nothing when `tools` is off (each gets one fixed
-        image of its site), else `read`, the memory tools and the review tool as the ablation
-        keeps them, in `LABELER_TOOLS` order."""
-        a = self.ablation
-        if not a["tools"]:
-            return ()
-        keep = {"read", "read_memory", "claim_task"}
-        if a["notes"]:
-            keep.add("write_memory")
-        if a["mistakes"]:
-            keep.add("review_mistake")
-        return tuple(t for t in LABELER_TOOLS if t in keep)
+        path = self.it_dir() / DOMAIN
+        return np.load(path) if path.exists() else self.domain_units()
 
     def memory(self) -> Memory:
-        """The run's spatial memory, rendering notes and history as the ablation allows."""
-        a = self.ablation
-        return memory.Memory(self.root, notes=a["notes"], history=a["history"])
+        return memory.Memory(self.root)
 
     @property
     def iteration(self) -> int:
@@ -370,15 +293,11 @@ class Project:
 
     @contextmanager
     def labels_lock(self) -> Iterator[None]:
-        """Held around every read-modify-write of labels.parquet, so a user's edit made while a
-        labeling iteration runs is neither lost nor overwritten."""
+        """Held around the loop's read-modify-write of labels.parquet; a client that edits the
+        labels while a run labels takes it too, so neither write is lost."""
         with (self.root / "labels.lock").open("a") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             yield
-
-    def edit_labels(self, fn: Callable[[pd.DataFrame], pd.DataFrame]) -> None:
-        with self.labels_lock():
-            self.write_labels(fn(self.labels()))
 
     def active_labels(self) -> pd.DataFrame:
         df = self.labels()
@@ -423,8 +342,6 @@ class Project:
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
             "constants": self.k,
-            "n_holdout_tiles": len(self.holdout),
-            "ablation": self.ablation,
             "out_dir": self.meta["out_dir"],
             "history": history(self),
         }
@@ -488,8 +405,6 @@ class Project:
         path."""
         from dira.agents import runners, unit_http
 
-        if not self.labeler_tools():
-            return  # fixed-image labelers: no unit server, no sessions to keep warm
         pool = self.pool()
         if pool is not None:
             pool.warm()
@@ -547,15 +462,13 @@ class Project:
         prompt: str,
         run_dir: Path,
         schema: dict,
-        role: str,
         image: Path | None = None,
     ) -> runner.Job:
-        """One sub-agent job; the run dir's name is its id in the memory. Labelers get `read`
-        (bound by their claim) and the memory tools the ablation keeps; the judge, and a
-        fixed-image labeler (role `patch`), get their one image and no tools."""
-        tools = self.labeler_tools() if role == "labeler" else ()
+        """One sub-agent job; the run dir's name is its id in the memory. A labeler gets `read`
+        (bound by its claim) and the memory tools; the judge gets its one `image` and no tools."""
+        tools = () if image is not None else LABELER_TOOLS
         mcp = self.unit_job_mcp(run_dir) if tools else None
-        return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image, web=self.web)
+        return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
 
     def rng(self, salt: int = 0, t: int | None = None) -> np.random.Generator:
         it = self.iteration if t is None else int(t)

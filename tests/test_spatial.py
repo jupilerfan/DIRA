@@ -107,7 +107,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
     cap, img = ex.view()
     assert png_array(img.data).shape == (448, 448, 3)  # imagery only: no view shows the map
     rec = m.state()[gid]
-    sid = m.add("seed", "1/1/1", "system", 1, unit=5, meta={"tile": "r0c0"})
+    sid = m.add("label", "1/1/1", "system", 1, unit=5, meta={"tile": "r0c0"})
     seed = m.state()[sid]
     with pytest.raises(ToolError, match="x and y pin an explore task"):
         ex.locate(seed, 50.0, 50.0)

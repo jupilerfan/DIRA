@@ -27,7 +27,7 @@ def context(project: Project) -> SampleContext:
     features, the labels, and the run."""
     it = project.it_dir()
     return SampleContext(
-        predicted_probs=domain.load_probs(it, len(project.pipeline.classes)),
+        predicted_probs=domain.load_probs(it),
         features=project.features(),
         rng=project.rng(salt=4),
         labels=project.labels(),

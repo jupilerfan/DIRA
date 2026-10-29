@@ -16,7 +16,7 @@ def test_layers_merge_and_round_trip(tmp_path, monkeypatch):
     config.save(
         home,
         project={
-            "image": "a.tif",
+            "imagery": ["a.tif"],
             "classes": ["x", "y"],
             "unit_m": 14,
             "labelers": 9,
@@ -33,7 +33,7 @@ def test_layers_merge_and_round_trip(tmp_path, monkeypatch):
         "effort": "high",
     }
     assert cfg.project["unit_m"] == 14 and "encoder" not in cfg.project
-    assert cfg.image == (tmp_path / "a.tif").resolve() and cfg.name == "a"  # the old key reads
+    assert cfg.image == (tmp_path / "a.tif").resolve() and cfg.name == "a"
     assert cfg.imagery == [cfg.image]
     assert cfg.run_root == home / "runs" / "a" and cfg.out_dir == home / "out" / "a"
     assert config.missing(cfg) == []
@@ -48,7 +48,7 @@ def test_constants_for(tmp_path, monkeypatch):
     config.save(
         home,
         project={
-            "image": "a.tif",
+            "imagery": ["a.tif"],
             "classes": ["x", "y"],
             "unit_m": 14,
             "labelers": 9,
@@ -98,20 +98,6 @@ def test_name_is_a_plain_folder(tmp_path):
     assert config.Config(tmp_path, {"project": {"imagery": ["x.tif"], "name": ""}}).name == "x"
     with pytest.raises(ValueError, match="plain folder name"):
         config.Config(tmp_path, {"project": {"imagery": ["...tif"]}}).run_root
-
-
-@pytest.mark.parametrize("old", ["cell", "block"])
-def test_old_cell_and_block_keys_load_and_save_as_tiles(tmp_path, monkeypatch, old):
-    monkeypatch.setattr(config, "USER_PATH", tmp_path / "user.toml")
-    home = tmp_path / "dira"
-    home.mkdir()
-    (home / "config.toml").write_text(
-        f'[project]\nimage = "a.tif"\n{old}_m = 640\n[ablation]\nholdout_{old}s = [3]\n'
-    )
-    cfg = config.load(home)
-    assert cfg.project["tile_m"] == 640 and cfg["ablation"]["holdout_tiles"] == [3]
-    config.save(home, project={"labelers": 4})
-    assert old not in (home / "config.toml").read_text()
 
 
 def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):

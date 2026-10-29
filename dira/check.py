@@ -221,7 +221,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
 
     from dira.domain import UnitMap
     from dira.project import LABEL_COLUMNS
-    from dira.samplers import SampleContext, fill, name_of, require_signature
+    from dira.samplers import SampleContext, fill, name_of
 
     ds = pipeline.dataset
     rng = np.random.default_rng(0)
@@ -241,7 +241,6 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     picked = len(fill(pipeline.samplers, ctx, cand, n, returned=returned))
     for s in pipeline.samplers:  # one the full batch left unasked is asked alone, once
         if name_of(s) not in returned:
-            require_signature(s)
             returned[name_of(s)] = len(s.pick(ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
     if n and not picked:

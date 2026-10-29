@@ -13,10 +13,7 @@ is its events: the `add`, every `reopen` (a unit that comes back as a task), `cl
 replays the log under an exclusive lock, checks, then appends, so a claim is atomic across the
 unit-server processes and the harness. The `read_memory`, `claim_task` and `write_memory`
 tools are built here; the region views behind `read(path=...)`, the x/y pin of `claim_task` and
-`review_mistake` (which need imagery, the map and the features) live in `dira.spatial`. A
-`Memory` opened with `notes=False` renders and serves no notes and offers no `write_memory`;
-with `history=False` task lines and records show no earlier labels, reasons or reviews (the
-run's `[ablation]` switches; the log itself is never pruned).
+`review_mistake` (which need imagery, the map and the features) live in `dira.spatial`.
 """
 
 from __future__ import annotations
@@ -35,22 +32,15 @@ from dira.quadtree import CENSUS_ZOOM, census, depth, join, parse
 
 PATH = "memory.jsonl"
 TASK_KINDS = ("label", "review", "explore")
-# runs before Oct 2026 named a task after its sampler's purpose
-OLD_KINDS = {
-    **dict.fromkeys(("seed", "uncertain", "random", "similar"), "label"),
-    "mistake": "review",
-    "goal": "explore",
-}
 KINDS = ("brief", "judge", "note", *TASK_KINDS)
 OPENINGS = ("add", "reopen")
 OPS = (*OPENINGS, "claim", "release", "locate", "review", "done", "edit", "retract")
 TOOLS = ("read_memory", "claim_task", "write_memory")
-REVIEW_DECISIONS = ("correct", "defend")  # runs before Oct 2026 logged `drop` for a correction
+REVIEW_DECISIONS = ("correct", "defend")
 MAX_PREFERENCES = 5
 DIGEST_NOTES = 30  # newest notes shown by the plain `read_memory()` call
 DIGEST_LINES = 60  # records shown by a scoped `read_memory(path=...)` call
 REASON_CHARS = 120  # of an earlier labeler's reason on a mistake line
-HISTORY_FIELDS = ("labeler_reason", "review", "mistake")  # what `history=False` keeps off lines
 FIELDS = (
     ("unit", "unit: {}"),
     ("tile", "tile: {}"),
@@ -159,18 +149,6 @@ def _apply(st: dict[str, Record], r: dict, n: int) -> None:
     rec.events.append(ev)
 
 
-def _upgrade(r: dict) -> dict:
-    """A log line in today's vocabulary: older runs named tasks `seed`, `uncertain`, `mistake`,
-    `goal` and the like (`OLD_KINDS`), and before Oct 2026 a site named its `cell` or `block`
-    number, which is not a tile id: dropped."""
-    if r.get("kind") in OLD_KINDS:
-        r["kind"] = OLD_KINDS[r["kind"]]
-    if isinstance(r.get("meta"), dict):
-        r["meta"].pop("cell", None)
-        r["meta"].pop("block", None)
-    return r
-
-
 def _replay(text: str) -> tuple[dict[str, Record], int]:
     st: dict[str, Record] = {}
     n = 0
@@ -181,7 +159,7 @@ def _replay(text: str) -> tuple[dict[str, Record], int]:
             continue  # a torn last line
         if isinstance(r, dict) and r.get("op") in OPS:
             n += 1
-            _apply(st, _upgrade(r), n)
+            _apply(st, r, n)
     return st, n
 
 
@@ -205,10 +183,8 @@ def path_of(path, n: int) -> tuple[int, ...]:
 
 
 class Memory:
-    def __init__(self, root: Path, *, notes: bool = True, history: bool = True):
+    def __init__(self, root: Path):
         self.path = Path(root) / PATH
-        self.notes_on = bool(notes)  # notes are served, and `write_memory` offered
-        self.history_on = bool(history)  # earlier labels, reasons and reviews are shown
 
     def state(self) -> dict[str, Record]:
         if not self.path.exists():
@@ -238,7 +214,6 @@ class Memory:
     # ---- harness side
     @staticmethod
     def _add(st, kind, path, creator, iteration, text, unit, meta) -> dict:
-        kind = OLD_KINDS.get(kind, kind)  # callers written for the old task names still post
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind!r}")
         rec = {"op": "add", "id": f"M{len(st) + 1:04d}", "kind": kind, "path": path}
@@ -280,7 +255,6 @@ class Memory:
         return [r["id"] for r in written if r["op"] == "add"]
 
     def reopen(self, id: str, kind: str, iteration: int, meta: dict, text: str = "") -> None:
-        kind = OLD_KINDS.get(kind, kind)
         rec = {"op": "reopen", "id": id, "kind": kind, "iteration": int(iteration)}
         self._mutate(lambda st: [rec | {"meta": meta or {}, "text": text}])
 
@@ -480,9 +454,6 @@ class Memory:
         meta = {"unit": rec.unit, "path": rec.path or "whole"} | rec.meta
         if rec.kind == "explore":
             meta["task"] = rec.text
-        if not self.history_on:
-            for k in HISTORY_FIELDS:
-                meta.pop(k, None)
         if meta.get("labeler_reason"):
             meta["labeler_reason"] = str(meta["labeler_reason"])[:REASON_CHARS]
         have = [(k, fmt) for k, fmt in FIELDS if meta.get(k) is not None]
@@ -494,7 +465,7 @@ class Memory:
             return f"{rec.path or 'whole'} · {rec.creator} · iteration {rec.iteration} · {rec.text}"
         bits = [rec.id, rec.kind] + [f"{k}: {v}" for k, v in self.fields(rec)]
         reopened = len(rec.history) - 1
-        if reopened and self.history_on:
+        if reopened:
             bits.append(f"reopened: {reopened}")
         return " · ".join(bits)
 
@@ -503,8 +474,6 @@ class Memory:
         if rec.task:
             head += f" · {rec.status}" + (f" by {rec.by}" if rec.by else "")
         lines = [head, self.line(rec) if rec.task else rec.text]
-        if not self.history_on:
-            return "\n".join(lines)
         for k, h in enumerate(rec.history[:-1]):
             lines.append(f"earlier opening {k + 1}: {h['kind']}, iteration {h['iteration']}")
         for e in rec.events:
@@ -548,16 +517,8 @@ def tools(
     locate: Callable[[Record, float | None, float | None], Record],
 ) -> dict[str, Callable]:
     """The memory tools of one job. `locate(record, x, y)` pins a held explore task at a spot of the
-    latest view the job read (`dira.spatial.Explorer.locate`). A memory with notes off gets no
-    `write_memory` and serves no note; with history off, no finished task."""
+    latest view the job read (`dira.spatial.Explorer.locate`)."""
     n = depth(int(ds.side))
-
-    def visible(recs: list[Record]) -> list[Record]:
-        if not mem.notes_on:
-            recs = [x for x in recs if x.kind != "note"]
-        if not mem.history_on:
-            recs = [x for x in recs if not (x.task and x.status == "done")]
-        return recs
 
     def digest(st: dict[str, Record]) -> str:
         """The plain `read_memory()` reply: the prompt's briefing refreshed, plus the label
@@ -581,8 +542,6 @@ def tools(
                         "`read` with a `path` shows a view of the region; `claim_task` with `x` "
                         "and `y`, percent of the latest view, pins your location."
                     )
-        if not mem.notes_on:
-            return "\n".join(out)
         notes = mem.notes(st)
         newest = sorted(notes, key=lambda x: x.id)[-DIGEST_NOTES:]
         older = len(notes) - len(newest)
@@ -590,8 +549,6 @@ def tools(
         out.append(f"# Notes ({len(newest)}{tail}), shallowest first")
         out += [mem.line(x) for x in shallowest(newest)] or ["none yet: you are the first to write"]
         return "\n".join(out)
-
-    kinds = tuple(k for k in KINDS if k != "note" or mem.notes_on)
 
     def read_memory(
         path: str | None = None,
@@ -601,19 +558,18 @@ def tools(
     ) -> str:
         st = mem.state()
         if id is not None:
-            if id not in st or st[id].retracted or not visible([st[id]]):
+            if id not in st or st[id].retracted:
                 raise ToolError(f"no record {id}")
             return mem.render(st[id])
         if path is None and kind is None and creator is None:
             return digest(st)
-        if kind is not None and kind not in kinds:
-            raise ToolError(f"kind must be one of {', '.join(kinds)}")
+        if kind is not None and kind not in KINDS:
+            raise ToolError(f"kind must be one of {', '.join(KINDS)}")
         if path is not None:
             q = join(path_of(path, n))
             recs, where = mem.at(q, st), f'at "{q or "whole"}", above and inside'
         else:
             recs, where = shallowest(mem.records(st)), "everywhere"
-        recs = visible(recs)
         recs = [x for x in recs if kind in (None, x.kind) and creator in (None, x.creator)]
         out = [f"# {len(recs)} records {where}, shallowest first"]
         shown = recs[:DIGEST_LINES]
@@ -622,15 +578,12 @@ def tools(
             out.append(f"+{len(recs) - len(shown)} more: a longer path or a kind narrows it")
         return "\n".join(out) if len(out) > 1 else out[0] + "\nnone here"
 
-    notes_doc = " and the newest notes" if mem.notes_on else ""
-    what = "notes, judge findings, tasks" if mem.notes_on else "judge findings, tasks"
-    tail = " in full with its history" if mem.history_on else ""
     read_memory.__doc__ = (
         "The shared spatial memory, for when your prompt is not enough. Plain: the prompt's "
-        "brief, judge findings and open tasks refreshed, plus the labels each zoom-2 view holds"
-        f"{notes_doc}. `path`: every record at that view, above it and inside it ({what}). "
-        f"`kind` ({', '.join(kinds)}) and `creator` (system, judge, a sampler or a job id) "
-        f"filter. `id`: one record{tail}."
+        "brief, judge findings and open tasks refreshed, plus the labels each zoom-2 view holds "
+        "and the newest notes. `path`: every record at that view, above it and inside it "
+        f"(notes, judge findings, tasks). `kind` ({', '.join(KINDS)}) and `creator` (system, "
+        "judge, a sampler or a job id) filter. `id`: one record in full with its history."
     )
 
     def claim_task(
@@ -671,7 +624,4 @@ def tools(
         mem.add("note", path, job, iteration, " ".join(words))
         return f'noted at "{path or "whole"}"'
 
-    out = {"read_memory": read_memory, "claim_task": claim_task}
-    if mem.notes_on:
-        out["write_memory"] = write_memory
-    return out
+    return {"read_memory": read_memory, "claim_task": claim_task, "write_memory": write_memory}

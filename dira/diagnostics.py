@@ -60,10 +60,7 @@ def run_dirs(project: Project) -> dict[str, tuple[int, str, Path]]:
     return out
 
 
-JUDGES = ("judge", "JudgeSampler")  # the judge's records, and its sampler in runs before Oct 2026
-
-
-def events(rec: Record, side: int, runs: dict, judges=JUDGES) -> list[dict]:
+def events(rec: Record, side: int, runs: dict, judges=("judge",)) -> list[dict]:
     """The record's events as the page replays them. A task the judge posts is for the iteration
     after the judge run; its findings share the judge's iteration."""
     out: list[dict] = []
@@ -425,7 +422,7 @@ def steps(
     return out
 
 
-SLACK = 0.002  # s: logs from before Sep 2026 truncated the duration to whole milliseconds
+SLACK = 0.002  # s: times and durations are logged to the millisecond
 
 
 def step_of(steps: list[dict], t: float) -> int | None:
@@ -481,11 +478,11 @@ def collect(project: Project, t: int) -> dict:
     pipeline = project.pipeline
     side = int(pipeline.dataset.side)
     runs = run_dirs(project)
-    mem = Memory(project.root)  # the page shows everything the log holds, ablation or not
+    mem = project.memory()
     recs = mem.records()
     from dira.samplers import judging
 
-    judges = set(JUDGES) | set(judging(pipeline.samplers))
+    judges = {"judge", *judging(pipeline.samplers)}  # the judge and its samplers
     flat = sorted((e for r in recs for e in events(r, side, runs, judges)), key=lambda e: e["n"])
     first = max(0, t - JOB_ITERS + 1)
     recent = {k: v for k, v in runs.items() if v[0] >= first}

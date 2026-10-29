@@ -325,12 +325,10 @@ class Dataset(ABC):
         return np.array([*ids, None], dtype=object)[at]
 
     def random_tiles(
-        self, k: int, rng: np.random.Generator, exclude=(), tiles: Sequence[str] | None = None
+        self, k: int, rng: np.random.Generator, tiles: Sequence[str] | None = None
     ) -> list[str]:
-        """`k` tiles (of `tiles`, if given) in a random order, none in `exclude`, each with a
-        valid unit."""
-        skip = set(exclude)
-        ids = [t for t in (self.tile_ids() if tiles is None else tiles) if t not in skip]
+        """`k` tiles (of `tiles`, if given) in a random order, each with a valid unit."""
+        ids = list(self.tile_ids() if tiles is None else tiles)
         if not self.tiled:
             ids = [t for t in ids if len(self.units_of_tiles([t]))]
             return [str(t) for t in rng.permutation(ids)[:k]]

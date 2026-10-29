@@ -19,7 +19,7 @@ from dira.project import Project
 def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_project, monkeypatch):
     p = synthetic_project
     mem = Memory(p.root)
-    tid = mem.add("seed", "", "system", 0, unit=0)
+    tid = mem.add("label", "", "system", 0, unit=0)
     mem.pick([tid], "j0_00")
     job = p.it_dir() / "runs" / "label" / "j0_00"
     job.mkdir(parents=True)
@@ -57,9 +57,8 @@ def test_subclass_answers_are_stored_as_their_class(tmp_path, world):
     assert pipe.codes()["hay"] == pipe.classes.index("field")
     line = "Classes: water, forest, built; for anything else answer one of: pasture, hay, or"
     assert line in prompts.labeler(pipe, "brief")
-    assert line in prompts.labeler_patch(pipe, "brief", "one image", {"unit": 0})
     mem = Memory(p.root)
-    tid = mem.add("seed", "", "system", 0, unit=0)
+    tid = mem.add("label", "", "system", 0, unit=0)
     mem.pick([tid], "j0_00")
     job = p.it_dir() / "runs" / "label" / "j0_00"
     job.mkdir(parents=True)
@@ -81,3 +80,17 @@ def test_a_correction_replaces_a_label_only_with_another_class():
     kept, fixes = label.corrections(new, {1, 2, 3}, held)
     assert fixes == [1]  # unknown (2) and unchanged (3) keep the held label
     assert kept["unit"].tolist() == [1, 9]  # an abstention at a new site still counts
+
+
+def test_labelers_that_never_reach_the_unit_server_stop_the_run(tmp_path, world, monkeypatch):
+    """Labelers that answer without a tool call (the CLI lost its MCP tools) fail; a whole
+    iteration of them raises instead of leaving the run to retry a growing batch every iteration."""
+    from dira import loop
+    from tests.fixtures.fake_cli import install
+    from tests.fixtures.synthetic_project import project
+
+    p = project(tmp_path, world)
+    install(tmp_path, monkeypatch.setenv, FAKE_MODE="blind")
+    with pytest.raises(RuntimeError, match="reached the unit server"):
+        loop.iterate(p)
+    assert len(p.labels()) == 0 and p.iteration == 0

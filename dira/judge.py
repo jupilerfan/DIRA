@@ -38,7 +38,7 @@ def instructions(project_dir: Path) -> str:
 
 def pick_panels(project: Project, t: int) -> list[str]:
     """`n_panels` view paths at distinct zooms (2 to the leaf) in distinct tiles, each imaged at
-    least PANEL_COVER and centred outside the held-out tiles when possible; a zoom with nothing
+    least PANEL_COVER when possible; a zoom with nothing
     that fits falls back to its best-covered view."""
     k, pipeline = project.k, project.pipeline
     rng = project.rng(5, t)
@@ -50,7 +50,6 @@ def pick_panels(project: Project, t: int) -> list[str]:
     zooms = list(range(min(2, depth), depth + 1))
     out: list[str] = []
     used: set[str] = set()
-    holdout = project.holdout
 
     def cover(p: str) -> float:
         return quadtree.imaged_share(ds, p)
@@ -60,7 +59,7 @@ def pick_panels(project: Project, t: int) -> list[str]:
 
     def fits(p: str) -> bool:
         t = tile_of(p)
-        return cover(p) >= PANEL_COVER and t not in used and t not in holdout
+        return cover(p) >= PANEL_COVER and t not in used
 
     for z in np.resize(rng.permutation(zooms), n):
         every = ["/".join(q) for q in itertools.product("1234", repeat=int(z))]
@@ -78,7 +77,7 @@ def tiled_panels(project: Project, rng: np.random.Generator, n: int) -> list[str
     centred on a random mapped unit of the tile, about 16 to 64 units wide."""
     ds = project.pipeline.dataset
     tiles = domain.tiles(project.it_dir()) or project.domain_tiles()
-    picked = ds.random_tiles(n, rng, exclude=project.holdout, tiles=tiles)
+    picked = ds.random_tiles(n, rng, tiles=tiles)
     if not picked:
         return []
     depth = quadtree.depth(int(ds.side))  # a leaf is about 8 units wide
@@ -156,8 +155,8 @@ def judge(project: Project, t: int | None = None) -> dict:
     ds = project.pipeline.dataset
     extra = instructions(project.project_dir)
     units = [quadtree.units_across(ds, p) for p in panels]
-    prompt = prompts.judge(project.pipeline, panels, units, extra, web=project.web)
-    job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, "judge", sheet)
+    prompt = prompts.judge(project.pipeline, panels, units, extra)
+    job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, sheet)
     res = project.run(job, model=project.k.get("judge_model"))
     data = res.data or {}
     usd = None if res.cost_usd is None else round(res.cost_usd, 4)

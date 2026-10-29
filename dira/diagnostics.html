@@ -196,9 +196,9 @@ const STICKER = 26;  // px at the fitted zoom
 const REC = Object.fromEntries(D.records.map(r => [r.id, r]));
 const EV_OF = {};
 for (const e of D.events) (EV_OF[e.id] ??= []).push(e);
-const moved = e => e.next || e.similar;  // the task a defended review moved its holder to (`similar`: runs before Oct 2026)
+const moved = e => e.next;  // the task a defended review moved its holder to
 const defense = e => e.op === 'review' && moved(e);
-const fixing = d => d === 'correct' || d === 'drop';  // `drop`: runs before Oct 2026
+const fixing = d => d === 'correct';
 const LAST_IT = D.events.reduce((m, e) => Math.max(m, e.it), 0);
 const PRESENT = KINDS.filter(k => SEEN.has(k) && k !== 'brief');  // the brief has its own legend row
 const clock = t => new Date(t * 1000).toISOString().slice(11, 19);

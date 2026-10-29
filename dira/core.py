@@ -17,7 +17,6 @@ from typing import Any
 
 import numpy as np
 
-from dira.config import renamed
 from dira.dataset import Dataset
 from dira.samplers import Sampler
 
@@ -112,7 +111,7 @@ class Pipeline:
 def read_json(path: Path, default=None):
     """The JSON object in `path`, or `default` when the file is missing."""
     path = Path(path)
-    return renamed(json.loads(path.read_text())) if path.exists() else default
+    return json.loads(path.read_text()) if path.exists() else default
 
 
 def write_atomic(path: Path, text: str) -> None:

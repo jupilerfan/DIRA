@@ -3,7 +3,6 @@
 
 """The spatial memory: replay, atomic claims, ranked picks, reopenings, reviews, queries, tools."""
 
-import json
 import multiprocessing as mp
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -130,36 +129,6 @@ def test_release_reopens_and_done_closes(tmp_path):
     assert m.claims() == {"j0_01": rec}  # j0_00 released it: no claim of its own
     with pytest.raises(ToolError, match="no open task"):
         m.pick([a], "j0_02")
-
-
-def test_old_goal_records_read_as_explore(tmp_path):
-    m = Memory(tmp_path)
-    old = {
-        "op": "add",
-        "id": "M0001",
-        "kind": "goal",
-        "path": "2",
-        "creator": "judge",
-        "iteration": 1,
-    }
-    (tmp_path / memory.PATH).write_text(json.dumps(old | {"text": "find water"}) + "\n")
-    (rec,) = m.tasks()
-    assert rec.kind == "explore" and rec.task and m.order("j0_00") == [rec]
-    assert m.line(rec).startswith("M0001 · explore · ")
-
-
-def test_old_task_kinds_read_as_label_and_review(tmp_path):
-    m = Memory(tmp_path)
-    lines: list[dict] = [
-        {"op": "add", "id": f"M000{i}", "kind": k, "path": "1/1/1", "creator": "system"}
-        | {"iteration": 0, "unit": 100 + i}
-        for i, k in enumerate(("seed", "uncertain", "mistake", "similar"), 1)
-    ]
-    lines.append({"op": "reopen", "id": "M0001", "kind": "mistake", "iteration": 1, "meta": {}})
-    (tmp_path / memory.PATH).write_text("".join(json.dumps(x) + "\n" for x in lines))
-    st = m.state()
-    assert [st[f"M000{i}"].kind for i in range(1, 5)] == ["review", "label", "review", "label"]
-    assert [h["kind"] for h in st["M0001"].history] == ["label", "review"]
 
 
 def test_order_is_per_job_and_repeatable_with_explore_last(tmp_path):

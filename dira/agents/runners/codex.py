@@ -57,7 +57,7 @@ class CodexRunner(Runner):
             "approval_policy": "never",
             "model_reasoning_effort": effort_level(effort, EFFORT),
             "features.shell_tool": False,
-            "web_search": "live" if job.web else "disabled",
+            "web_search": "live",
             "hide_agent_reasoning": True,
         }
         if job.mcp is not None:

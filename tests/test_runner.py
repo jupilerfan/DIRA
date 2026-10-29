@@ -5,6 +5,7 @@
 schema validation, the tool-evidence rule and the retry ladder, over the three fakes."""
 
 import json
+import re
 import sys
 import threading
 import time
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dira.agents import runners
+from dira.agents import runner, runners
 from dira.agents.prompts import LABEL_SCHEMA
 from dira.agents.runner import Job, McpSpec, kill_live, read_jsonl, run_job
 from dira.agents.swarm import fan_out
@@ -84,7 +85,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         assert after(argv, "--reasoning-effort") == "high" and "--effort" not in argv
         assert after(argv, "--disable-mcp-server") == "dira"
         assert after(argv, "--allow-tool") == "unit" and "--allow-all-tools" not in argv
-        for flag in ("--no-auto-update", "--no-custom-instructions", "--disable-builtin-mcps"):
+        for flag in ("--no-auto-update", "--no-custom-instructions", "--allow-all-urls"):
             assert flag in argv
         i = argv.index("--available-tools")
         assert argv[i + 1 : i + 3] == ["unit-read", "unit-read_memory"]
@@ -99,7 +100,8 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         assert json.loads(after(argv, "--json-schema")) == LABEL_SCHEMA
         assert after(argv, "--mcp-config") == str(job.run_dir / "mcp.json")
         assert "--strict-mcp-config" in argv and "--bare" not in argv
-        assert after(argv, "--allowedTools") == "mcp__unit__*" and after(argv, "--tools") == ""
+        assert after(argv, "--allowedTools") == "WebSearch,WebFetch,mcp__unit__*"
+        assert after(argv, "--tools") == "WebSearch,WebFetch"
         assert after(argv, "--permission-mode") == "dontAsk"
         assert "--max-turns" not in argv
         assert res.tokens == {
@@ -120,7 +122,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         for flag in ("--ignore-user-config", "--ephemeral", "--skip-git-repo-check"):
             assert flag in argv
         confs = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
-        assert "features.shell_tool=false" in confs and 'web_search="disabled"' in confs
+        assert "features.shell_tool=false" in confs and 'web_search="live"' in confs
         assert 'approval_policy="never"' in confs
         assert 'mcp_servers.unit.default_tools_approval_mode="approve"' in confs
         assert "mcp_servers.unit.required=true" in confs
@@ -147,11 +149,12 @@ def test_judge_gets_its_one_image(cli, tmp_path, monkeypatch):
     argv = argv_of(job)
     image = str(job.image)
     if cli == "copilot":
-        assert after(argv, "--available-tools") == "none" and after(argv, "--attachment") == image
+        assert after(argv, "--available-tools") == "web_search"
+        assert after(argv, "--attachment") == image
         assert "--additional-mcp-config" not in argv and after(argv, "--reasoning-effort") == "max"
     elif cli == "claude":
-        assert after(argv, "--tools") == "Read" and after(argv, "--add-dir") == str(tmp_path)
-        assert "--mcp-config" not in argv and "--allowedTools" not in argv
+        assert after(argv, "--tools") == "Read,WebSearch,WebFetch"
+        assert after(argv, "--add-dir") == str(tmp_path) and "--mcp-config" not in argv
         assert (job.run_dir / "prompt.md").read_text().startswith(f"Read {job.image} first")
         events = read_jsonl((job.run_dir / "cc.jsonl"))
         reads = [e for e in events if e.get("type") == "assistant"]
@@ -162,10 +165,9 @@ def test_judge_gets_its_one_image(cli, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("cli", CLIS)
-def test_web_jobs_get_the_clis_web_tools(cli, tmp_path, monkeypatch):
+def test_every_job_gets_the_clis_web_tools(cli, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, cli)
     lab, jud = labeler(tmp_path), judge(tmp_path)
-    lab.web = jud.web = True
     assert run_job(lab, runners.get(cli)).ok and run_job(jud, runners.get(cli)).ok
     for job in (lab, jud):
         argv = argv_of(job)
@@ -182,7 +184,6 @@ def test_web_jobs_get_the_clis_web_tools(cli, tmp_path, monkeypatch):
             assert 'web_search="live"' in argv and "features.shell_tool=false" in argv
     if cli == "claude":
         assert after(argv_of(lab), "--allowedTools") == "WebSearch,WebFetch,mcp__unit__*"
-        assert "only evidence" not in (jud.run_dir / "prompt.md").read_text()
 
 
 def test_claude_bare_only_with_api_key(tmp_path, monkeypatch):
@@ -327,3 +328,15 @@ def test_detect_lists_installed_clis_in_order(tmp_path, monkeypatch):
 def test_get_rejects_unknown_runner():
     with pytest.raises(ValueError, match="unknown runner"):
         runners.get("gemini")
+
+
+MODELS = ("gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-luna", "claude-opus-5", "claude-sonnet-5")
+
+
+def test_price_table_covers_the_experiment_models():
+    tokens = {"input": 1_000_000, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning": 0}
+    for m in MODELS:
+        assert runner.price(tokens, m) == runner.PRICES_PER_M[m][0]
+    assert runner.price(tokens, "sonnet") == runner.price(tokens, "claude-sonnet-5") == 2.0
+    assert runner.price(tokens, "Opus") == 5.0 and runner.price(tokens, "gpt-x") is None
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", runner.PRICE_DATE)

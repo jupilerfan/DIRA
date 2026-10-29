@@ -27,17 +27,17 @@ from tests.fixtures.synthetic_project import project
 def labeler_job(p: Project, name="j0_00"):
     mem = Memory(p.root)
     if not mem.tasks("open"):
-        mem.add("seed", "", "system", 0, unit=5)
+        mem.add("label", "", "system", 0, unit=5)
     prompt = prompts.labeler(p.pipeline, "\n".join(memory.briefing(mem, name)))
     run_dir = p.it_dir() / "runs" / "label" / name
-    return p.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA, "labeler")
+    return p.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA)
 
 
 def judge_job(p: Project, tmp_path):
     png = tmp_path / "sheet.png"
     Image.new("RGB", (8, 8), (1, 2, 3)).save(png)
     run_dir = p.it_dir() / "runs" / "judge"
-    return p.unit_job("You judge a map of demo.", run_dir, prompts.JUDGE_SCHEMA, "judge", png)
+    return p.unit_job("You judge a map of demo.", run_dir, prompts.JUDGE_SCHEMA, png)
 
 
 def test_one_process_serves_a_whole_iteration(synthetic_project, tmp_path, monkeypatch):

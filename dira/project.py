@@ -462,11 +462,11 @@ class Project:
         prompt: str,
         run_dir: Path,
         schema: dict,
+        tools: tuple[str, ...] = (),
         image: Path | None = None,
     ) -> runner.Job:
-        """One sub-agent job; the run dir's name is its id in the memory. A labeler gets `read`
-        (bound by its claim) and the memory tools; the judge gets its one `image` and no tools."""
-        tools = () if image is not None else LABELER_TOOLS
+        """One sub-agent job; the run dir's name is its id in the memory. A labeler gets
+        `LABELER_TOOLS` (its `read` bound by its claim); the judge gets its one `image`."""
         mcp = self.unit_job_mcp(run_dir) if tools else None
         return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
 

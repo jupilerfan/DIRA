@@ -28,6 +28,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from dira import memory, read, spatial
 from dira.agents.runner import MCP_NAME
+from dira.project import LABELER_TOOLS
 
 
 def logged(fn, log_path: Path | None):
@@ -58,7 +59,7 @@ def logged(fn, log_path: Path | None):
 def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
     """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the pipeline's datasets
     (its allow list holding `unit`, the task the job already holds, or later a claim's), the
-    memory tools and the explorer's tools (`dira.project.LABELER_TOOLS`). `project` is shared:
+    memory tools and the explorer's tools (`LABELER_TOOLS`). `project` is shared:
     the pipeline and its GDAL handles load once per process."""
     pipeline = project.pipeline
     log = run_dir / "tools.jsonl" if run_dir else None
@@ -82,7 +83,7 @@ def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
         locate=ex.locate,
     )
     fns |= ex.tools(bind)
-    return {name: logged(fn, log) for name, fn in fns.items()}
+    return {name: logged(fns[name], log) for name in LABELER_TOOLS}
 
 
 def make_server(case_name: str, fns: dict) -> MCPServer:

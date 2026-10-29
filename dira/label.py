@@ -17,7 +17,7 @@ from dira import memory, meta
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.memory import Memory
-from dira.project import LABEL_COLUMNS, Project, timed
+from dira.project import LABEL_COLUMNS, LABELER_TOOLS, Project, timed
 from dira.samplers import Pick, SampleContext, fill
 from dira.samplers import seed as seed_sampler
 
@@ -112,7 +112,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
         job = f"j{t}_{i:02d}"
         briefing = "\n".join(memory.briefing(mem, job, st))
         prompt = prompts.labeler(pipeline, briefing, judge=project.judged)
-        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA))
+        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, LABELER_TOOLS))
     if jobs:
         results |= fan_out(
             jobs,
@@ -212,8 +212,10 @@ def label(project: Project) -> dict:
 
     def merge(old: pd.DataFrame) -> pd.DataFrame:
         old.loc[old["unit"].isin(fixes) & (old["iteration"] < t), "dropped"] = True
-        keep = ~(old["iteration"].eq(t) & old["unit"].isin(new["unit"]))
-        return pd.concat([old[keep], new], ignore_index=True)
+        old = old[~old["job"].isin(new["job"])]  # a resumed iteration rewrites its own rows
+        # a label a client set at a unit during this iteration outranks the labeler's answer
+        held = old.loc[old["iteration"].eq(t) & ~old["dropped"], "unit"]
+        return pd.concat([old, new[~new["unit"].isin(held)]], ignore_index=True)
 
     with project.labels_lock():  # a client may edit labels.parquet while a run labels
         project.write_labels(merge(project.labels()))

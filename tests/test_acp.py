@@ -18,7 +18,7 @@ from dira.agents import acp, prompts, runner
 from dira.agents.runner import read_jsonl
 from dira.core import read_json
 from dira.memory import Memory
-from dira.project import Project
+from dira.project import LABELER_TOOLS, Project
 from tests.conftest import LABELERS
 from tests.fixtures.fake_cli import calls, install
 from tests.fixtures.synthetic_project import project
@@ -30,14 +30,14 @@ def labeler_job(p: Project, name="j0_00"):
         mem.add("label", "", "system", 0, unit=5)
     prompt = prompts.labeler(p.pipeline, "\n".join(memory.briefing(mem, name)))
     run_dir = p.it_dir() / "runs" / "label" / name
-    return p.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA)
+    return p.unit_job(prompt, run_dir, prompts.LABEL_SCHEMA, LABELER_TOOLS)
 
 
 def judge_job(p: Project, tmp_path):
     png = tmp_path / "sheet.png"
     Image.new("RGB", (8, 8), (1, 2, 3)).save(png)
     run_dir = p.it_dir() / "runs" / "judge"
-    return p.unit_job("You judge a map of demo.", run_dir, prompts.JUDGE_SCHEMA, png)
+    return p.unit_job("You judge a map of demo.", run_dir, prompts.JUDGE_SCHEMA, image=png)
 
 
 def test_one_process_serves_a_whole_iteration(synthetic_project, tmp_path, monkeypatch):

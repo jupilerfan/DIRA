@@ -56,7 +56,7 @@ class ClaudeRunner(Runner):
         if os.environ.get("ANTHROPIC_API_KEY"):  # --bare reads only the API key, never OAuth
             cmd += ["--bare"]
         cmd += ["--strict-mcp-config"]
-        tools = allowed = list(WEB_TOOLS)
+        tools, allowed = list(WEB_TOOLS), list(WEB_TOOLS)
         if job.mcp is not None:
             cmd += ["--mcp-config", str(run / "mcp.json")]
             allowed = [*tools, f"mcp__{MCP_NAME}__*"]

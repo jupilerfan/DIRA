@@ -45,6 +45,34 @@ def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_proje
     assert again["n"] == 0 and len(p.labels()) == 1 and p.spent_usd() == 0.25
 
 
+def test_a_label_a_client_set_during_the_iteration_outranks_the_labeler(synthetic_project):
+    p = synthetic_project
+    mem = Memory(p.root)
+    for unit, job in ((0, "j0_00"), (1, "j0_01")):
+        tid = mem.add("label", "", "system", 0, unit=unit)
+        mem.pick([tid], job)
+        run = p.it_dir() / "runs" / "label" / job
+        run.mkdir(parents=True)
+        res = Result(
+            True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.1
+        )
+        (run / "result.json").write_text(json.dumps(asdict(res)))
+    user = {
+        "unit": 0,
+        "label": 1,
+        "confidence": "high",
+        "reason": "Set by the user.",
+        "iteration": 0,
+        "dropped": False,
+        "job": "user",
+        "answer": p.meta["classes"][1],
+    }
+    p.write_labels(pd.DataFrame([user]))
+    label.label(p)
+    live = p.labels().query("~dropped").sort_values("unit")
+    assert list(zip(live["unit"], live["job"], strict=True)) == [(0, "user"), (1, "j0_01")]
+
+
 def test_subclass_answers_are_stored_as_their_class(tmp_path, world):
     from dira import export, loop
     from dira.agents import prompts

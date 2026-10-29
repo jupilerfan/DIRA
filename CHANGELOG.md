@@ -63,7 +63,7 @@ All notable changes to DIRA are listed here. The format follows
   parts all fail as Python reports them.
 - `Project.edit_labels` and `label.USER_JOB` moved to a separate web client; the loop still writes its labels
   under `Project.labels_lock`, so a client that takes the lock can edit them during a run. A
-  label a client sets during an iteration no longer outranks a labeler's at the same unit.
+  label any client sets during an iteration still outranks a labeler's at the same unit.
 - DIRA ships no Dataset, Encoder, Trainer or Sampler. `RasterDataset`, `TiledDataset`,
   `FolderTiles`, the Sentinel and Landsat sources, `PixelStatsEncoder`, `StackEncoder`,
   `SubprocessEncoder`, `RandomForestTrainer` and the judge, mistake, uncertainty and diversity

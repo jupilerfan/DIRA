@@ -156,7 +156,7 @@ def judge(project: Project, t: int | None = None) -> dict:
     extra = instructions(project.project_dir)
     units = [quadtree.units_across(ds, p) for p in panels]
     prompt = prompts.judge(project.pipeline, panels, units, extra)
-    job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, sheet)
+    job = project.unit_job(prompt, it / "runs" / "judge", prompts.JUDGE_SCHEMA, image=sheet)
     res = project.run(job, model=project.k.get("judge_model"))
     data = res.data or {}
     usd = None if res.cost_usd is None else round(res.cost_usd, 4)

@@ -119,7 +119,9 @@ def test_memory_tools_over_stdio(synthetic_project, tmp_path):
 
 
 def test_judge_job_has_no_tools_and_no_server(synthetic_project, tmp_path):
-    job = synthetic_project.unit_job("score it", tmp_path / "judge", {}, tmp_path / "sheet.png")
+    job = synthetic_project.unit_job(
+        "score it", tmp_path / "judge", {}, image=tmp_path / "sheet.png"
+    )
     assert job.tools == () and job.mcp is None
 
 

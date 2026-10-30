@@ -116,6 +116,8 @@ All notable changes to DIRA are listed here. The format follows
   band meanings, its dates, and its square and buffer when they differ. `period` and `stat` stay
   in the tool when any dataset has dates, not only the first, and fail on a dataset without
   them.
+- The `read` description says how an image of several dates looks: one 448 px square per date,
+  all in one image that grows with every date.
 - The server instructions give the goal and pointers, not a script, and speak of imagery, not
   one GeoTIFF. The assistant tells the user its design for each part and waits for a yes before
   it writes pipeline.py. Tiled datasets moved to `dira://contracts/more`. `Encoder`, `Trainer`

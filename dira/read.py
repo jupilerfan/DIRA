@@ -129,9 +129,10 @@ def describe(
         lines.append(
             f"period{some}: "
             'dates to read, each a day ("2025-07-20": the image that holds it) or a range '
-            '("2025-06-01/2025-08-31": every image in it), e.g. ["2025-05-20", "2025-07-20"]; an '
-            "image shows the dates side by side, so ask for every date you want to compare in one "
-            "call. Omit for every date."
+            '("2025-06-01/2025-08-31": every image in it), e.g. ["2025-05-20", "2025-07-20"]. '
+            f"With buffer, each date is a {OUT_PX} px square under its date, and all the dates go "
+            "into one image, side by side, that you look at as a whole, so the image grows with "
+            "every date."
         )
     lines.append(
         "expression: one formula over band names with + - * / ** ( ) and abs sqrt log exp, "

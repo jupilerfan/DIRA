@@ -218,6 +218,23 @@ def test_minimal_custom_dataset_passes_check():
     assert len(read_().splitlines()) == 2
 
 
+def test_every_dataset_is_described_and_a_later_time_stack_reads_by_date(world, tmp_path):
+    ds = World(world, 10.0)
+    stack = type("Stack", (World,), {"name": "stack"})(rasters.stack(tmp_path / "st.tif"), 10.0)
+    stack.bands = {k: f"band {k[1:]} reflectance" for k in stack.bands}
+    u = _unit(ds)
+    tool = read.tools([ds, stack], u)["read"]
+    doc = tool.__doc__ or ""
+    assert "b0 band 0 reflectance" in doc and "2024-06-01, 2024-06-15, 2024-07-01" in doc
+    assert {"period", "stat"} <= set(inspect.signature(tool).parameters)
+    read_ = at_site(tool, ds, u)
+    assert len(read_(dataset="stack", period=["2024-06-15"]).splitlines()) == 2
+    assert read_(dataset="stack", expression="b0", stat="peak").startswith("peak of b0")
+    for bad in ({"period": ["2024-06-15"]}, {"stat": "mean"}):
+        with pytest.raises(ValueError, match="no time axis"):
+            read_(**bad)
+
+
 def test_a_read_that_takes_the_io_lock_itself_does_not_deadlock():
     from dira import IO_LOCK
 

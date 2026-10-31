@@ -3,6 +3,8 @@
 
 """config.toml layers and the constants derived from the few knobs."""
 
+import sys
+
 import pytest
 
 from dira import config
@@ -96,8 +98,12 @@ def test_name_is_a_plain_folder(tmp_path):
         with pytest.raises(ValueError, match="plain folder name"):
             config.Config(tmp_path, {"project": {"imagery": ["x.tif"], "name": bad}}).name
     assert config.Config(tmp_path, {"project": {"imagery": ["x.tif"], "name": ""}}).name == "x"
-    with pytest.raises(ValueError, match="plain folder name"):
-        config.Config(tmp_path, {"project": {"imagery": ["...tif"]}}).run_root
+    dots = config.Config(tmp_path, {"project": {"imagery": ["...tif"]}})
+    if sys.version_info < (3, 14):  # the stem of "...tif" is ".." before 3.14, "...tif" after
+        with pytest.raises(ValueError, match="plain folder name"):
+            dots.run_root
+    else:
+        assert dots.run_root.name == "...tif"
 
 
 def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):

@@ -3,7 +3,7 @@ name = "dira-mcp"
 version = "0.1.0"
 description = "DIRA: Distributed Imagery Reasoning Agents. Map one GeoTIFF from zero labels through your coding CLI."
 readme = "README.md"
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.12,<3.15"
 license = "MIT"
 authors = [{ name = "Akram Zaytar" }]
 classifiers = [
@@ -13,6 +13,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: POSIX",
 ]
 dependencies = [

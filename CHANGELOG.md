@@ -86,6 +86,7 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Changed
 
+- DIRA supports Python 3.14 as well as 3.12 and 3.13.
 - The server instructions give the goal and pointers, not a script, and speak of imagery, not
   one GeoTIFF. The assistant tells the user its design for each part and waits for a yes before
   it writes pipeline.py. Tiled datasets moved to `dira://contracts/more`. `Encoder`, `Trainer`

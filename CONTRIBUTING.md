@@ -20,7 +20,7 @@ vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a public issu
 
 ## Development
 
-DIRA needs Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/).
+DIRA needs Python 3.12, 3.13 or 3.14 and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync       # install the package and the dev tools

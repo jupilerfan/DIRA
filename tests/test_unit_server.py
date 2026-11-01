@@ -1,33 +1,40 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The per-job server: `read` bound by a claim (or DIRA_UNIT) plus the memory tools."""
+"""A job's tools on the run's HTTP server: `read` bound by a claim plus the memory tools, through
+the MCP client library."""
 
 import asyncio
 import base64
-import json
-import os
-import re
+import uuid
 
 from mcp import ClientSession
-from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
+from dira.agents import unit_http
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 from dira.project import LABELER_TOOLS
 from tests.fixtures import is_red, png_array
-from tests.fixtures.synthetic_project import fabricate
+
+
+def _job(project, run_dir) -> tuple[str, str]:
+    """(url, token) of a job bound on the run's server, its log in `run_dir`."""
+    srv = unit_http.server_for(project)
+    token = uuid.uuid4().hex
+    srv.bind(token, run_dir)
+    return srv.url, token
 
 
 def _call(spec, fn):
+    url, token = spec
+
     async def go():
-        params = StdioServerParameters(
-            command=spec.command, args=list(spec.args), env=dict(os.environ)
-        )
-        async with stdio_client(params) as (r, w):
-            async with ClientSession(r, w) as s:
-                await s.initialize()
-                return await fn(s)
+        async with create_mcp_http_client(headers={unit_http.HEADER: token}) as client:
+            async with streamable_http_client(url, http_client=client) as streams:
+                async with ClientSession(streams[0], streams[1]) as s:
+                    await s.initialize()
+                    return await fn(s)
 
     return asyncio.run(go())
 
@@ -43,7 +50,9 @@ def _tools(run_dir) -> list[str]:
 def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    env = synthetic_project.unit_mcp(run_dir, unit=2000)
+    tid = Memory(synthetic_project.root).add("label", "", "system", 0, unit=2000)
+    Memory(synthetic_project.root).pick([tid], run_dir.name)  # the job holds unit 2000
+    env = _job(synthetic_project, run_dir)
 
     lon, lat = synthetic_project.pipeline.dataset.center(2000)
 
@@ -66,18 +75,16 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
     assert is_red(arr).sum() > 40
     log = read_jsonl(run_dir / "tools.jsonl")
     assert log[-1]["tool"] == "read" and log[-1]["ok"] and log[-1]["n_images"] == 1
-    assert "truth" not in json.dumps(env.args).lower()
 
 
-def test_memory_tools_over_stdio(synthetic_project, tmp_path):
+def test_memory_tools_over_http(synthetic_project, tmp_path):
     p = synthetic_project
     m = Memory(p.root)
     t1, t2 = (m.add("label", "1/1/1", "system", 0, unit=u, meta={"tile": "r0c0"}) for u in (7, 9))
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
     rb.mkdir()
-    env_a, env_b = (p.unit_mcp(d) for d in (ra, rb))
-    assert "--unit" not in env_a.args
+    env_a, env_b = (_job(p, d) for d in (ra, rb))
     lon, lat = p.pipeline.dataset.center(7)
 
     async def fa(s):
@@ -118,92 +125,21 @@ def test_memory_tools_over_stdio(synthetic_project, tmp_path):
     assert not read_jsonl(ra / "tools.jsonl")[0]["ok"]
 
 
-def test_judge_job_has_no_tools_and_no_server(synthetic_project, tmp_path):
-    job = synthetic_project.unit_job(
-        "score it", tmp_path / "judge", {}, image=tmp_path / "sheet.png"
-    )
+def test_a_job_without_tools_has_no_server(synthetic_project, tmp_path):
+    job = synthetic_project.unit_job("which region?", tmp_path / "a0", {}, image=tmp_path / "v.png")
     assert job.tools == () and job.mcp is None
 
 
-def test_review_moves_a_defender_to_the_fill_samplers_site_and_leaves_a_corrector_in_place(
-    synthetic_project, tmp_path
-):
-    p = synthetic_project
-    pipeline = p.pipeline
-    df = fabricate(p, n_mistakes=2)
-    units, labels = df["unit"].to_numpy(), df["label"].to_numpy()
-    p.meta["iteration"] = 1
-    p.save()
-    spare = [int(u) for u in p.candidates() if u not in set(units)][:8]
-    (p.it_dir(0) / "next.json").write_text(
-        json.dumps({"spare": {"sampler": "UncertaintySampler", "units": spare}})
-    )
-    m = Memory(p.root)
-    mistake = {"label": pipeline.classes[labels[0]], "model": pipeline.classes[(labels[0] + 1) % 4]}
-    a = m.add("review", "1/1/1", "system", 1, unit=int(units[0]), meta=mistake)
-    b = m.add("review", "1/1/1", "system", 1, unit=int(units[1]), meta=mistake)
-    ra, rb = tmp_path / "j1_00", tmp_path / "j1_01"
-    ra.mkdir()
-    rb.mkdir()
-    env_a, env_b = (p.unit_mcp(d) for d in (ra, rb))
-
-    async def fa(s):
-        out = {}
-        out["early"] = await s.call_tool("review_mistake", {"decision": "defend", "reason": "x"})
-        await s.call_tool("claim_task", {"tasks": [a]})
-        out["bad"] = await s.call_tool("review_mistake", {"decision": "drop", "reason": "x"})
-        out["ok"] = await s.call_tool("review_mistake", {"decision": "defend", "reason": "canopy"})
-        out["again"] = await s.call_tool("review_mistake", {"decision": "correct", "reason": "x"})
-        lon, lat = re.findall(r"lon: (-?[\d.]+) · lat: (-?[\d.]+)", _text(out["ok"]))[-1]
-        out["read"] = await s.call_tool("read", {"lon": float(lon), "lat": float(lat)})
-        return out
-
-    o = _call(env_a, fa)
-    assert o["early"].is_error and "claim a review task" in _text(o["early"])
-    assert o["bad"].is_error and "correct or defend" in _text(o["bad"])
-    text = _text(o["ok"])
-    st = m.state()
-    sim = m.claims(st)["j1_00"]  # the job's answer labels the fill sampler's site
-    assert sim.kind == "label"
-    head = f"{a}: defended; the label stays.\n# {sim.id} · label"
-    assert not o["ok"].is_error and text.startswith(head)
-    assert "Your location is now unit" in text and "map says" not in text
-    assert o["again"].is_error and "claim a review task" in _text(o["again"])  # it is done
-    assert not o["read"].is_error
-    assert sim.status == "claimed" and sim.by == "j1_00" and sim.creator == "j1_00"
-    assert sim.unit not in set(units) and sim.iteration == 1 and sim.meta["mistake"] == a
-    assert sim.unit in spare  # the first free unit the sample step ranked past the batch
-    assert st[a].status == "done" and st[a].meta["review"] == "defend"
-    assert m.unit_of_jobs()["j1_00"] == sim.unit
-
-    lon, lat = pipeline.dataset.center(int(units[1]))
-
-    async def fb(s):
-        await s.call_tool("claim_task", {"tasks": [b]})
-        fix = await s.call_tool("review_mistake", {"decision": "correct", "reason": "a road"})
-        rd = await s.call_tool("read", {"lon": lon, "lat": lat})
-        return fix, rd
-
-    fix, rd = _call(env_b, fb)
-    assert not fix.is_error and _text(fix).startswith(f"{b}: to correct.")
-    assert f"Your location is still unit {units[1]}" in _text(fix) and not rd.is_error
-    st = m.state()
-    assert st[b].status == "claimed" and st[b].meta["review"] == "correct" and st[b].by == "j1_01"
-    review = "review_mistake"
-    assert _tools(ra) == [review, "claim_task", review, review, review, "read"]
-
-
-def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_project, tmp_path):
+def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_path):
     p = synthetic_project
     m = Memory(p.root)
     g1, g2 = (
-        m.add("explore", "", "judge", 0, x, meta={"view": None})
-        for x in ("find water", "find roofs")
+        m.add("label", "", "Asker", 0, meta={"hint": x}) for x in ("find water", "find roofs")
     )
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
     rb.mkdir()
-    env_a, env_b = (p.unit_mcp(d) for d in (ra, rb))
+    env_a, env_b = (_job(p, d) for d in (ra, rb))
     lon, lat = p.pipeline.dataset.center(260)
 
     async def fa(s):
@@ -237,11 +173,11 @@ def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_proj
     assert a["half"].is_error and "both x and y" in _text(a["half"])
     assert not a["note"].is_error and _text(a["note"]) == 'noted at "2/2/2"'
     memo = _text(a["memo"])
-    assert f"# You hold {g1} (explore); no location yet\ntask: find water" in memo
+    assert f"# You hold {g1}; no location yet\nhint: find water" in memo
     assert "`read` with a `path` shows a view" in memo
     assert "2/2/2 · j0_00 · iteration 0 · bright bare patch" in memo
     scoped = _text(a["scoped"])
-    # brief, two explore tasks, note
+    # brief, two region tasks, note
     assert scoped.startswith('# 4 records at "2/2", above and inside')
     assert scoped.rstrip().endswith("2/2/2 · j0_00 · iteration 0 · bright bare patch")
     assert "zoom 3 of 3" in _text(a["leaf"])
@@ -267,7 +203,7 @@ def test_explorer_reads_views_and_pins_an_explore_task_over_stdio(synthetic_proj
     assert taken.is_error and "already has task" in _text(taken)  # unit 260 is taken
     st = m.state()
     assert st[g1].status == "claimed" and st[g1].by == "j0_00" and st[g1].unit == 260
-    assert st[g1].path == "1/1/1" and st[g1].text == "find water"
+    assert st[g1].path == "1/1/1" and st[g1].meta["hint"] == "find water"
     assert st[g1].meta["found_by"] == "j0_00" and st[g1].meta["x"] == 50.0
     assert st[g2].unit is None and len(m.notes()) == 1
     head = ["read", "claim_task", "read", "claim_task", "read", "write_memory"]

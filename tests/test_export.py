@@ -34,7 +34,8 @@ def test_export_writes_map_labels_and_report(synthetic_project):
     assert f["properties"]["class"] in p.pipeline.classes and f["properties"]["job"] == "j0_00"
     assert f["properties"]["dropped"] is False
     report = open(res["report"]).read()
-    assert "| iteration |" in report and export.CV_NOTE in report and "map.tif" in report
+    assert "| iteration |" in report and export.CHANGE_NOTE in report and "map.tif" in report
+    assert "judge" not in report.lower() and "tokens:" in report
     assert res["iteration"] == 0 and (p.root.parent.parent / "out").exists()
     mc = np.load(p.it_dir(0) / "map_class.npy")
     assert (code.reshape(-1) == mc).all()
@@ -60,12 +61,12 @@ def test_diagnostics_page(synthetic_project):
     ev = {}
     for e in d["events"]:
         ev.setdefault(e["id"], []).append(e)
-    seed = next(r["id"] for r in d["records"] if r["creator"] == "seed")
-    ops = {e["op"]: e for e in ev[seed]}
+    first = next(r["id"] for r in d["records"] if r["creator"] == "LeastSure")
+    ops = {e["op"]: e for e in ev[first]}
     assert 0 < ops["add"]["fx"] < 1 and 0 < ops["add"]["fy"] < 1
     assert ops["claim"]["job"] == "j0_00" and ops["done"]["text"].startswith("label:")
-    ex = next(r["id"] for r in d["records"] if r["kind"] == "explore")
-    assert ev[ex][0]["it"] == 1 and ev[ex][0]["job"] == "judge0"
+    region = next(r["id"] for r in d["records"] if r["creator"] == "Asker")
+    assert ev[region][0]["it"] == 1 and ev[region][0]["kind"] == "label"
     spans = d["profile"]["spans"]
     assert {s["name"] for s in spans if s["lane"] == "head"} == {n for n, _, _ in STAGES}
     lane = [s for s in spans if s["lane"] == "0/j0_00"]
@@ -74,8 +75,8 @@ def test_diagnostics_page(synthetic_project):
     assert names == ["read_memory", "claim_task", "read"]
     boot = next(s for s in lane if s["cat"] == "boot")
     assert boot["t1"] - boot["t0"] == 3.0 and boot["stage"] == "label"
-    assert [s["cat"] for s in spans if s["lane"] == "0/judge"] == ["job"]
-    assert d["jobs"]["j0_00"]["calls"] == 3 and d["jobs"]["judge0"]["stage"] == "judge"
+    assert [s["cat"] for s in spans if s["lane"] == "0/a0_00"] == ["job"]
+    assert d["jobs"]["j0_00"]["calls"] == 3 and d["jobs"]["a0_00"]["stage"] == "ask"
 
 
 def test_diagnostics_holds_the_jobs_of_the_latest_iterations(synthetic_project, monkeypatch):
@@ -92,5 +93,5 @@ def test_diagnostics_holds_the_jobs_of_the_latest_iterations(synthetic_project, 
     monkeypatch.setattr(diagnostics, "JOB_ITERS", 2)
     d = diagnostics.collect(p, 2)
     assert d["jobs_from"] == 1 and {"j1_00", "j2_00"} <= set(d["jobs"])
-    assert not {"j0_00", "judge0"} & set(d["jobs"])
+    assert not {"j0_00", "a0_00"} & set(d["jobs"])
     assert not [s for s in d["profile"]["spans"] if s["lane"].startswith("0/")]

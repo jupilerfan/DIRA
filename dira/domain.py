@@ -132,6 +132,22 @@ def load_probs(it: Path):
     return _over_domain(it, np.load(it / PROBS), np.nan)
 
 
+def changed(prev: Path, cur: Path) -> float | None:
+    """The share of the units mapped in both iterations whose class differs; None when either
+    map is gone or they share no mapped unit."""
+    if not (prev / MAP).exists() or not (cur / MAP).exists():
+        return None
+    a, b = load_map(prev), load_map(cur)
+    if isinstance(b, UnitMap):
+        cb, ca = b.values, np.asarray(a[b.units])
+    elif isinstance(a, UnitMap):
+        ca, cb = a.values, np.asarray(b[a.units])
+    else:
+        ca, cb = np.asarray(a), np.asarray(b)
+    both = (ca >= 0) & (cb >= 0)
+    return float((ca[both] != cb[both]).mean()) if both.any() else None
+
+
 def tiles(it: Path) -> list[str] | None:
     """The tiles an iteration mapped; None before any map or on a dense grid."""
     path = it / TILES

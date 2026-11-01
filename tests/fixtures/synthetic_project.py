@@ -33,7 +33,7 @@ def project(
 
 def fabricate(p: Project, n_mistakes: int, units=None) -> pd.DataFrame:
     """Iteration 0 as if labeled and trained: 20 labels in three tiles (or one at each of
-    `units`), an oof table with `n_mistakes` confident disagreements, a map and an uncertainty
+    `units`), a map that disagrees with the first `n_mistakes` labels, and an uncertainty
     field."""
     rng = np.random.default_rng(0)
     pipeline = p.pipeline
@@ -60,26 +60,21 @@ def fabricate(p: Project, n_mistakes: int, units=None) -> pd.DataFrame:
     df.to_parquet(it / "labels.parquet", index=False)
     predicted = labels.copy()
     predicted[:n_mistakes] = (labels[:n_mistakes] + 1) % k
-    oof = {"unit": units, "label": labels, "predicted": predicted}
-    pd.DataFrame(oof | {"confidence": np.linspace(0.9, 0.5, n)}).to_parquet(it / "oof.parquet")
     probs = rng.dirichlet(np.ones(k), pipeline.n_units)
+    probs[units] = np.eye(k)[predicted] * 0.7 + 0.3 / k
     domain.save(it, None, probs.argmax(1), 1 - probs.max(1), probs=probs)
-    (it / "cv.json").write_text(json.dumps({"per_class_f1": {c: 0.5 for c in pipeline.classes}}))
+    (it / "train.json").write_text(json.dumps({"iteration": 0, "n_labels": n}))
     return df
 
 
 def write_history(p: Project, rows) -> None:
-    """One cv.json per iteration from `(cv_f1, mean_uncertainty, score)` rows, plus judge.json
-    where the score is not None; earlier files go, so a call is the whole history."""
+    """One train.json per iteration from `changed` values (the share of the map that changed);
+    earlier files go, so a call is the whole history."""
     for _, d in p.iterations():
-        for f in ("cv.json", "judge.json"):
-            (d / f).unlink(missing_ok=True)
-    for t, (f1, unc, score) in enumerate(rows):
-        d = p.it_dir(t)
-        cv = {"iteration": t, "n_labels": 10 * (t + 1), "cv_f1": f1, "mean_uncertainty": unc}
-        (d / "cv.json").write_text(json.dumps(cv))
-        if score is not None:
-            (d / "judge.json").write_text(json.dumps({"iteration": t, "score": score}))
+        (d / "train.json").unlink(missing_ok=True)
+    for t, changed in enumerate(rows):
+        row = {"iteration": t, "n_labels": 10 * (t + 1), "changed": changed}
+        (p.it_dir(t) / "train.json").write_text(json.dumps(row))
 
 
 def fake_iteration(project: Project, t: int, units, labels, dropped=()) -> None:
@@ -90,13 +85,13 @@ def fake_iteration(project: Project, t: int, units, labels, dropped=()) -> None:
     np.save(it / "map_class.npy", rng.integers(0, 4, project.meta["n_units"]).astype(np.int16))
 
 
-STAGES = (("seed", 0, 0.1), ("label", 0, 20), ("features", 20, 20.2), ("train", 20, 21))
-STAGES += (("judge", 21, 30), ("next", 30, 30.5))
+STAGES = (("first", 0, 0.1), ("label", 0, 20), ("features", 20, 20.2), ("train", 20, 21))
+STAGES += (("sample", 21, 30), ("next", 30, 30.5))
 
 
 def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
     """Iteration 0's run files that `fabricate` leaves out: head timings, one labeler job with
-    its tool log, the judge job, and a memory with a labeled seed, a note, a verdict, an explore
+    its tool log, a sampler's ask job, and a memory with a labeled task, a note and a region
     task."""
     with (p.root / "timing.jsonl").open("a") as f:
         for name, a, b in STAGES:
@@ -114,11 +109,10 @@ def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
     with (job / "tools.jsonl").open("w") as f:
         for tool, at, ms in (("read_memory", 4, 5), ("claim_task", 6, 1), ("read", 9, 40)):
             f.write(json.dumps({"t": t0 + at, "tool": tool, "dur_ms": ms}) + "\n")
-    result(it / "runs" / "judge", 22, 29, {"score": 5, "improve": "x", "views": []}, 0.2)
+    result(it / "runs" / "ask" / "a0_00", 22, 29, {"tasks": []}, 0.2)
     m = Memory(p.root)
-    tid = m.add("label", "1/1/1", "seed", 0, unit=650, meta={"tile": "r0c1"})
+    tid = m.add("label", "1/1/1", "LeastSure", 0, unit=650, meta={"tile": "r0c1"})
     m.pick([tid], "j0_00")
     m.done(tid, "j0_00", "label: forest (high). green")
     m.add("note", "1/1", "j0_00", 0, "green is forest")
-    m.add("judge", "", "judge", 0, "score 5/10. improve: x", meta={"score": 5})
-    m.add("explore", "2", "judge", 1, "find water", meta={"view": "2"})
+    m.add("label", "2", "Asker", 1, meta={"hint": "find water"})

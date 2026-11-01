@@ -73,44 +73,38 @@ def test_a_label_a_client_set_during_the_iteration_outranks_the_labeler(syntheti
     assert list(zip(live["unit"], live["job"], strict=True)) == [(0, "user"), (1, "j0_01")]
 
 
-def test_subclass_answers_are_stored_as_their_class(tmp_path, world):
-    from dira import export, loop
-    from dira.agents import prompts
-    from tests.conftest import make_project_dir
-
-    cfg = make_project_dir(tmp_path / "dira", world, subclasses={"field": ["pasture", "hay"]})
-    loop.create(cfg.run_root, cfg)
-    p = Project(cfg.run_root)
-    pipe = p.pipeline
-    assert pipe.codes()["hay"] == pipe.classes.index("field")
-    line = "Classes: water, forest, built; for anything else answer one of: pasture, hay, or"
-    assert line in prompts.labeler(pipe, "brief")
+def _answered(p, unit: int, job: str, answer: str) -> None:
     mem = Memory(p.root)
-    tid = mem.add("label", "", "system", 0, unit=0)
-    mem.pick([tid], "j0_00")
-    job = p.it_dir() / "runs" / "label" / "j0_00"
-    job.mkdir(parents=True)
-    res = Result(True, {"label": "Pasture", "confidence": "high", "reason": "grazed"}, 0.1)
-    (job / "result.json").write_text(json.dumps(asdict(res)))
+    tid = next((x.id for x in mem.tasks() if x.unit == unit), None)
+    if tid is None:
+        tid = mem.add("label", "", "system", p.iteration, unit=unit)
+    else:
+        mem.reopen(tid, p.iteration, {})
+    mem.pick([tid], job)
+    run = p.it_dir() / "runs" / "label" / job
+    run.mkdir(parents=True)
+    res = Result(True, {"label": answer, "confidence": "high", "reason": answer}, 0.1)
+    (run / "result.json").write_text(json.dumps(asdict(res)))
+
+
+def test_the_newest_class_at_a_unit_wins_and_older_labels_stay_as_history(synthetic_project):
+    p = synthetic_project
+    water, forest = p.meta["classes"][:2]
+    for unit, job in ((0, "j0_00"), (1, "j0_01")):
+        _answered(p, unit, job, water)
+    label.label(p)
+    p.meta["iteration"] = 1
+    _answered(p, 0, "j1_00", forest)  # back at a labeled unit: a new class replaces the label
+    _answered(p, 1, "j1_01", "unknown")  # an unknown answer leaves the label as it was
     out = label.label(p)
-    labels = p.labels()
-    assert out["labeled"] == 1 and out["by_class"] == {"field": 1}
-    assert labels["label"].tolist() == [pipe.classes.index("field")]
-    assert labels["answer"].tolist() == ["Pasture"]
-    feature = json.loads(export.write_labels(p, tmp_path / "labels.geojson").read_text())
-    props = feature["features"][0]["properties"]
-    assert props["class"] == "field" and props["answer"] == "Pasture"
+    assert out["relabeled"] == 2 and out["labeled"] == 1 and out["abstained"] == 1
+    rows = p.labels().sort_values(["unit", "iteration"])
+    got = list(zip(rows["unit"], rows["label"], rows["dropped"], strict=True))
+    assert got == [(0, 0, True), (0, 1, False), (1, 0, False), (1, -1, False)]
+    assert sorted(p.active_labels()["label"]) == [0, 1]
 
 
-def test_a_correction_replaces_a_label_only_with_another_class():
-    held = pd.DataFrame({"unit": [1, 2, 3, 4], "label": [0, 0, 0, 0]})
-    new = pd.DataFrame({"unit": [1, 2, 3, 9], "label": [1, -1, 0, -1]})
-    kept, fixes = label.corrections(new, {1, 2, 3}, held)
-    assert fixes == [1]  # unknown (2) and unchanged (3) keep the held label
-    assert kept["unit"].tolist() == [1, 9]  # an abstention at a new site still counts
-
-
-def test_labelers_that_never_reach_the_unit_server_stop_the_run(tmp_path, world, monkeypatch):
+def test_labelers_that_never_reach_the_tool_server_stop_the_run(tmp_path, world, monkeypatch):
     """Labelers that answer without a tool call (the CLI lost its MCP tools) fail; a whole
     iteration of them raises instead of leaving the run to retry a growing batch every iteration."""
     from dira import loop
@@ -119,6 +113,6 @@ def test_labelers_that_never_reach_the_unit_server_stop_the_run(tmp_path, world,
 
     p = project(tmp_path, world)
     install(tmp_path, monkeypatch.setenv, FAKE_MODE="blind")
-    with pytest.raises(RuntimeError, match="reached the unit server"):
+    with pytest.raises(RuntimeError, match="reached the tool server"):
         loop.iterate(p)
     assert len(p.labels()) == 0 and p.iteration == 0

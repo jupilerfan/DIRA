@@ -13,11 +13,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import rasterio
 
-from dira import check, config, domain, loop, quadtree, train
-from dira.model import despeckle_3x3, despeckle_sparse
-from dira.predict import load_bundle, predict_tiles, save_bundle
+from dira import check, config, domain, loop, train
 from dira.project import Project
 from dira.tilestore import FeatureStore
 from tests.fixtures.parts import TiledWorld, UnitMeans, World, write_project
@@ -143,19 +140,11 @@ def test_a_run_holds_its_disk_to_its_caps(image, tmp_path):
     assert not (p.it_dir(0) / domain.DOMAIN).exists() and domain.tiles(p.it_dir(0)) == []
 
 
-def test_unit_lookups_and_despeckle_over_patches():
+def test_unit_lookups():
     m = domain.UnitMap(np.array([3, 7, 9]), np.array([1, 2, 0]), -1)
     assert m[7] == 2 and m[4] == -1
     np.testing.assert_array_equal(m[np.array([[9, 3], [5, 7]])], [[0, 1], [-1, 2]])
     assert domain.ByUnit(lambda u: u * 2)[np.array([1, 2])].tolist() == [2, 4]
-    rng = np.random.default_rng(0)
-    side = 32
-    full = rng.integers(0, 3, side * side).astype(np.int16)
-    full[rng.random(side * side) < 0.1] = -1
-    units = np.flatnonzero(full >= 0)
-    np.testing.assert_array_equal(
-        despeckle_sparse(units, full[units], side, patch=8), despeckle_3x3(full, side)[units]
-    )
 
 
 def labels(p: Project, units, truth: np.ndarray) -> None:
@@ -174,7 +163,7 @@ def labels(p: Project, units, truth: np.ndarray) -> None:
     p.write_labels(df)
 
 
-def test_tiled_map_matches_the_dense_map_and_a_bundle_maps_tiles(image, tmp_path):
+def test_tiled_map_matches_the_dense_map(image, tmp_path):
     truth = np.load(image.with_name("truth.npy")).reshape(-1).astype(int)
     dense = tiled_project(tmp_path / "d", image, tiled=False)
     tiled = tiled_project(tmp_path / "t", image)
@@ -187,22 +176,8 @@ def test_tiled_map_matches_the_dense_map_and_a_bundle_maps_tiles(image, tmp_path
     units = mc.units
     assert len(units) == int((mc_dense >= 0).sum())
     assert (np.asarray(mc[units]) == mc_dense[units]).mean() > 0.999
+    assert (np.asarray(mc[units]) == mc_dense[units]).all()  # the same model, unit by unit
     assert (tiled.it_dir(0) / "model.pkl").exists()
-
-    b = load_bundle(save_bundle(tiled))
-    assert b.datasets[0] is b.encoder.ds  # one pickle: the encoder reads the bundle's dataset
-    out = predict_tiles(b, ["r0c0", "r1c1"], tmp_path / "pred")
-    side = int(tiled.pipeline.dataset.side)
-    for path in out:
-        with rasterio.open(path) as src:
-            code = src.read(1)
-            c0, r0 = ~tiled.pipeline.dataset.unit_transform * (src.transform.c, src.transform.f)
-            rows = np.arange(round(r0), round(r0) + src.height)
-            cols = np.arange(round(c0), round(c0) + src.width)
-            ids = rows[:, None] * side + cols[None, :]
-            mapped = code != 255
-            assert mapped.mean() > 0.9
-            assert (code[mapped] == np.asarray(mc[ids])[mapped]).mean() > 0.99
 
 
 def mapped(it: Path) -> list[str]:
@@ -232,7 +207,7 @@ def test_max_tiles_domain_fills_the_cap_and_counts_classes_per_tile(image, tmp_p
     assert index["domain_units"] == len(units) and set(index["tiles"]) >= set(got)
 
 
-def test_the_seed_maps_whole_tiles_then_every_arrived_tile(image, tmp_path, monkeypatch):
+def test_the_first_map_takes_whole_tiles_then_every_arrived_tile(image, tmp_path, monkeypatch):
     p = tiled_project(tmp_path, image)
     ds = p.pipeline.dataset
     monkeypatch.setattr(ds, "full_tiles", lambda: ["r0c1", "r1c0"])  # the area clips the rest
@@ -307,7 +282,7 @@ def test_tiled_loop_iteration_with_fake_agents(image, tmp_path, monkeypatch):
 
     install(tmp_path, monkeypatch.setenv, FAKE_ERROR="0.1")
     cfg = write_project(tmp_path / "dira", image, labelers=8, max_iters=2, tiled=True)
-    config.save(cfg.project_dir, project={"budget_usd": 5.0}, advanced=ADVANCED)
+    config.save(cfg.project_dir, advanced=ADVANCED)
     cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)
     p = Project(cfg.run_root)
@@ -317,17 +292,13 @@ def test_tiled_loop_iteration_with_fake_agents(image, tmp_path, monkeypatch):
     for t in (0, 1):
         d = p.it_dir(t)
         units = np.load(d / domain.DOMAIN)
-        cv = json.loads((d / "cv.json").read_text())
-        assert cv["domain_units"] == len(units) > 0
-        assert len(list((d / "panels").glob("panel_*.png"))) == 4
+        summary = json.loads((d / "train.json").read_text())
+        assert summary["domain_units"] == len(units) > 0
         nxt = json.loads((d / "next.json").read_text())
         fresh = np.array(nxt.get("uncertain", []), dtype=np.int64)  # the last one stops
         assert np.isin(fresh, units).all()
         assert sorted(mapped(d)) == sorted(ds.tile_ids())  # max_tiles 0: all
         assert len(units) == len(ds.units_of_tiles(ds.tile_ids()))
-        judge = json.loads((d / "judge.json").read_text())
-        for m in judge["panels_meta"]:  # every view the judge saw is on the map
-            assert np.isin(quadtree.unit_grid(ds, m["path"]), units).any()
     out = Path(p.meta["out_dir"])
     assert (out / "tiles.json").exists() and (out / "labels.geojson").exists()
 

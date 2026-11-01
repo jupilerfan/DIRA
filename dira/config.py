@@ -21,19 +21,14 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "labelers": 9,
         "max_iters": 5,
     },
-    "runner": {"name": "", "labeler_model": "", "judge_model": "", "effort": "high"},
+    "runner": {"name": "", "labeler_model": "", "effort": "high"},
     "advanced": {},
 }
 # `[project] continue_from` has no default: the run directory of an earlier run on the same grid
-# and classes whose active labels, notes and latest judge findings this run starts from.
+# and classes whose active labels and notes this run starts from.
 ASKED = ("imagery", "classes")  # the keys without a default: the agent asks for them
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 48
-EPOCH_ITERS = 3  # the judge reviews the map every this many iterations, at most max_iters
-
-
-def epoch_for(max_iters: int) -> int:
-    return min(int(max_iters), EPOCH_ITERS)
 
 
 @dataclass
@@ -174,11 +169,10 @@ def trial(
     iters: int | None = None,
     labelers: int | None = None,
     labeler_model: str | None = None,
-    judge_model: str | None = None,
     effort: str | None = None,
 ) -> Config:
-    """`cfg` as a small run of its own, `<name>-trial`: the same pipeline.py, the judge every
-    iteration. The samplers act only between iterations, so a trial has 2 or more."""
+    """`cfg` as a small run of its own, `<name>-trial`: the same pipeline.py. The samplers'
+    `pick` acts only between iterations, so a trial has 2 or more."""
     n = TRIAL["max_iters"] if iters is None else int(iters)
     if n < 2:
         raise ValueError("a trial needs 2 iterations or more: the samplers skip the last")
@@ -187,9 +181,8 @@ def trial(
         "trial": True,
         "max_iters": n,
         "labelers": int(labelers or TRIAL["labelers"]),
-        "iters_per_epoch": 1,
     }
-    run = {"labeler_model": labeler_model, "judge_model": judge_model, "effort": effort}
+    run = {"labeler_model": labeler_model, "effort": effort}
     run = {k: v for k, v in run.items() if v}
     return Config(cfg.project_dir, merge(cfg.data, {"project": project, "runner": run}), cfg.layers)
 
@@ -211,31 +204,22 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     if names and (len(names) < 2 or "" in names or len(set(names)) < len(names)):
         raise ValueError(f"give two or more classes whose names differ, case aside: {names}")
     unit = p.get("unit_m") if unit_m is None else unit_m
-    # the judge runs once per epoch; 0 turns it off
-    epoch = epoch_for(iters) if p.get("iters_per_epoch") is None else int(p["iters_per_epoch"])
     name = str(r.get("name") or runners.default_name())
     default_model = runners.get(name).default_model
     model = r.get("labeler_model") or default_model
     k: dict[str, Any] = {
         "batch_size": labelers,
         "workers": min(labelers, MAX_WORKERS),
-        "similarity_uncertainty_split": 0.5,
         "min_sep_m": None if unit is None else 14 * float(unit),
-        "n_panels": 4,
-        "eps": 0.01,
-        "delta": 0.1,
+        "eps": 0.01,  # the stop rule: under this share of the map changed, WINDOW times running
         "max_iters": iters,
-        "iters_per_epoch": epoch,
         "n_max": labelers * iters,
-        "usd_max": p.get("budget_usd"),
         "runner": name,
         "model": model,
-        "judge_model": r.get("judge_model") or model,
         "effort": str(r.get("effort") or "high"),
         "timeout_s": 600,
         "seed": 0,
         "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
-        "transport": "acp",  # Copilot: sessions of one process; "cli": a process per job
         "early_stop": True,  # False: only the caps stop a run, never the plateau rule
         # a tiled grid maps at most this many tiles with data a round, 0 every one; the tiles
         # holding labels always

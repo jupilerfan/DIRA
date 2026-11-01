@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""OpenAI Codex CLI: `codex exec --json`, the unit server injected with `-c mcp_servers.unit.*`
+"""OpenAI Codex CLI: `codex exec --json`, the tool server injected with `-c mcp_servers.unit.*`
 overrides, the answer shaped by `--output-schema` and written with `-o`."""
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from dira.agents.runner import (
     MCP_NAME,
     Job,
     Parsed,
-    price,
     retryable_text,
     startup_text,
 )
@@ -27,7 +26,6 @@ class CodexRunner(Runner):
     name = "codex"
     exe = "codex"
     default_model = None
-    http_unit = True
 
     def namespaced(self, tool: str) -> str:
         return f"mcp__{MCP_NAME}__{tool}"
@@ -68,13 +66,10 @@ class CodexRunner(Runner):
                 f"mcp_servers.{MCP_NAME}.enabled_tools": list(job.tools),
                 # without it every MCP call asks for approval, which `never` denies
                 f"mcp_servers.{MCP_NAME}.default_tools_approval_mode": "approve",
+                # the run's shared HTTP server, the job named by a header
+                f"mcp_servers.{MCP_NAME}.url": job.mcp.url,
+                f"mcp_servers.{MCP_NAME}.http_headers": dict(job.mcp.headers),
             }
-            if job.mcp.url is not None:  # the run's shared HTTP server, job named by a header
-                conf[f"mcp_servers.{MCP_NAME}.url"] = job.mcp.url
-                conf[f"mcp_servers.{MCP_NAME}.http_headers"] = dict(job.mcp.headers)
-            else:
-                conf[f"mcp_servers.{MCP_NAME}.command"] = job.mcp.command
-                conf[f"mcp_servers.{MCP_NAME}.args"] = list(job.mcp.args)
         for k, v in conf.items():
             cmd += ["-c", f"{k}={toml_value(v)}"]
         if job.image is not None:
@@ -104,7 +99,6 @@ class CodexRunner(Runner):
             p.tokens["cache_write"] = int(u.get("cache_write_input_tokens", 0) or 0)
             p.tokens["output"] = int(u.get("output_tokens", 0) or 0)
             p.tokens["reasoning"] = int(u.get("reasoning_output_tokens", 0) or 0)
-        p.cost_usd = price(p.tokens, model)
         errors = " ".join(error_messages(events))
         if job.mcp is not None:
             p.tool_failure = mcp_failure(code, stderr, events, errors, bool(turns))

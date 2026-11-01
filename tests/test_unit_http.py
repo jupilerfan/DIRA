@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The run's HTTP unit server: one endpoint, the `X-Dira-Session` header picks the job."""
+"""The run's HTTP tool server: one endpoint, the `X-Dira-Session` header picks the job."""
 
 import json
 import urllib.request
@@ -39,7 +39,7 @@ def test_header_routes_each_call_to_its_job(server, synthetic_project, tmp_path)
     p = synthetic_project
     tid = Memory(p.root).add("label", "", "system", 0, unit=5)
     names = {t["name"] for t in post(server, "any", "tools/list", {})["tools"]}
-    assert names == {"read", "read_memory", "claim_task", "write_memory", "review_mistake"}
+    assert names == {"read", "read_memory", "claim_task", "write_memory"}
     server.bind("a", tmp_path / "ja")
     server.bind("b", tmp_path / "jb")
     granted = post(server, "a", "tools/call", {"name": "claim_task", "arguments": {"tasks": [tid]}})

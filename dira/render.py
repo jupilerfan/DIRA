@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Class maps to paletted PNGs and judge panels (image next to map with a legend)."""
+"""Class maps to paletted PNGs, and panels of an image next to its map with a legend."""
 
 from __future__ import annotations
 

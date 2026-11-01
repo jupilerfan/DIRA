@@ -1,24 +1,21 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Views of the region and the tools that need imagery, the map or the features.
+"""Views of the region for the labelers.
 
 `Explorer` is one job's spatial context. Its `view` renders any quadtree view of any dataset
 (imagery only, the job's site marked) for a job holding a task; `read` serves it as its `path`
 mode, and the latest view is where the job stands. Its `locate` turns a spot of the latest view
-(the task's own view before any), as `x` and `y` percent, into an explore task's location;
-`claim_task` calls it. Its `review_mistake` tool records the verdict on a
-`review` task: `defend` keeps the label and moves the job to the fill sampler's next unlabeled
-site, `correct` leaves the job's answer to replace the label. The geometry is in
-`dira.quadtree`, the store and the `read_memory`, `claim_task` and `write_memory` tools in
-`dira.memory`.
+(the task's own view before any), as `x` and `y` percent, into a region task's location;
+`claim_task` calls it. The geometry is in `dira.quadtree`, the store and the `read_memory`,
+`claim_task` and `write_memory` tools in `dira.memory`.
 """
 
 from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -27,10 +24,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
 
-from dira import chips, read, render
-from dira.core import Pipeline, read_json
+from dira import chips, read
+from dira.core import Pipeline
 from dira.dataset import IO_LOCK, Dataset
-from dira.memory import REVIEW_DECISIONS, Memory, Record, path_of
+from dira.memory import REASON_CHARS, Memory, Record, path_of
 from dira.quadtree import (
     QUADRANTS,
     box,
@@ -49,35 +46,60 @@ from dira.read import OUT_PX
 if TYPE_CHECKING:
     from dira.project import Project
 
-TOOLS = ("review_mistake",)
 SEARCH_VIEWS = 12
 GRID = (255, 230, 0)  # quadrant lines and digits; never confused with the red unit mark
 MARK = (255, 0, 0)
 
 
-# the cache serves every job's tool threads of the in-process unit server at once
-_LABELS: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}
+# the cache serves every job's tool threads of the in-process tool server at once
+_LABELS: dict[tuple, dict] = {}
 _CACHE_LOCK = threading.Lock()
+LABEL_READ = ["unit", "label", "dropped", "confidence", "reason", "iteration"]
 
 
-def label_arrays(project) -> tuple[np.ndarray, np.ndarray]:
-    """(units, class codes) of every label not dropped, abstentions included as -1. Read with
-    pyarrow (pandas never loads in a unit server) and cached by the file's mtime."""
+def label_table(project) -> dict[str, np.ndarray] | None:
+    """labels.parquet's columns as arrays, read once per change of the file (pyarrow: pandas
+    never loads in the tool server); None before any label."""
     path = project.root / "labels.parquet"
     if not path.exists():
-        return np.array([], dtype=int), np.array([], dtype=int)
+        return None
     key = (str(path), path.stat().st_mtime_ns)
     with _CACHE_LOCK:
         if key not in _LABELS:
             import pyarrow.parquet as pq
 
-            t = pq.read_table(path, columns=["unit", "label", "dropped"])
-            keep = ~t["dropped"].to_numpy(zero_copy_only=False).astype(bool)
-            units = t["unit"].to_numpy().astype(int)[keep]
-            labels = t["label"].to_numpy().astype(int)[keep]
+            t = pq.read_table(path, columns=LABEL_READ)
             _LABELS.clear()
-            _LABELS[key] = (units, labels)
+            _LABELS[key] = {c: t[c].to_numpy(zero_copy_only=False) for c in LABEL_READ}
         return _LABELS[key]
+
+
+def label_arrays(project) -> tuple[np.ndarray, np.ndarray]:
+    """(units, class codes) of every label not dropped, abstentions included as -1."""
+    t = label_table(project)
+    if t is None:
+        return np.array([], dtype=int), np.array([], dtype=int)
+    keep = ~t["dropped"].astype(bool)
+    return t["unit"].astype(int)[keep], t["label"].astype(int)[keep]
+
+
+def earlier_labels(project, unit: int) -> list[str]:
+    """The labels a unit holds and held, oldest first, one line each: what a labeler sees when a
+    sampler sends it back to a labeled unit."""
+    t = label_table(project)
+    if t is None:
+        return []
+    at = np.flatnonzero(t["unit"].astype(int) == int(unit))
+    at = at[np.argsort(t["iteration"][at], kind="stable")]
+    classes = project.pipeline.classes
+    out = []
+    for i in at:
+        code = int(t["label"][i])
+        name = classes[code] if 0 <= code < len(classes) else "unknown"
+        why = " ".join(str(t["reason"][i] or "").split())[:REASON_CHARS]
+        conf = t["confidence"][i] or "no confidence"
+        out.append(f"iteration {t['iteration'][i]}: {name} ({conf}) {why}".rstrip())
+    return out
 
 
 def square_of(ds: Dataset, path) -> tuple[float, float, float]:
@@ -113,13 +135,11 @@ def view_image(
     path,
     rows: Sequence[int],
     exprs: Sequence[str],
-    map_class: np.ndarray | None,
     mark: int | None,
-    title: str = "",
     data: Dataset | None = None,
 ) -> PILImage.Image:
     """The view at `path` of `data` (the pipeline's imagery by default) on the imagery's grid,
-    `mark` outlined; with `map_class` (the judge's panels) the map of the view beside it."""
+    `mark` outlined."""
     ds = pipeline.dataset
     data = ds if data is None else data
     lon, lat, width_m = square_of(ds, path)
@@ -133,26 +153,13 @@ def view_image(
         img = PILImage.fromarray(rgb)
         draw_grid(img, ub)
         tiles.append((lab if len(rows) > 1 else "", np.asarray(img)))
-    left = chips.sheet_image(tiles, OUT_PX)
-    if map_class is None:
-        return left
-    pal = render.palette(pipeline.classes, pipeline.colors)
-    cls = np.asarray(map_class[unit_grid(ds, path)]).astype(int)
-    right = PILImage.fromarray(render.colorize(cls, pal))
-    right = right.resize((OUT_PX, OUT_PX), PILImage.Resampling.NEAREST)
-    draw_grid(right, ub)
-    if right.size != left.size:  # multi-step imagery sheets are wider; keep the map square
-        canvas = PILImage.new("RGB", left.size, (255, 255, 255))
-        canvas.paste(right, (0, 0))
-        right = canvas
-    return render.panel(np.asarray(left), np.asarray(right), pipeline.classes, pal, title=title)
+    return chips.sheet_image(tiles, OUT_PX)
 
 
 class Explorer:
     """One job's spatial context: the region views a labeler reads through `read(path=...)`, the
-    latest of them the place it stands, the pin (`claim_task` with `x` and `y`) that turns a spot
-    of that view into an explore task's location, and the `review_mistake` tool. No view shows
-    the map."""
+    latest of them the place it stands, and the pin (`claim_task` with `x` and `y`) that turns a
+    spot of that view into a region task's location. No view shows the map."""
 
     def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
         self.project, self.pipeline, self.mem, self.job = project, pipeline, mem, job
@@ -223,7 +230,7 @@ class Explorer:
         grid = unit_grid(ds, q)
         mark = rec.unit if rec.unit is not None and np.isin(rec.unit, grid) else None
         exprs, rows = read.image_args(data, bands, expression, period)
-        img = view_image(self.pipeline, q, rows, exprs, None, mark, data=data)
+        img = view_image(self.pipeline, q, rows, exprs, mark, data=data)
         self.path, self.views = join(q), self.views + 1
         fx0, fy0, fx1, fy1 = box(q)
         width = (fx1 - fx0) * int(ds.side) * ds.unit_m
@@ -232,7 +239,7 @@ class Explorer:
         inside = np.isin(units, grid.ravel())
         held = Counter(self.pipeline.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
-        above = [x for x in self.mem.at(q, st) if x.kind in ("note", "judge")]
+        above = [x for x in self.mem.at(q, st) if x.kind == "note"]
         notes = [x for x in above if len(parse(x.path)) <= len(q)]
         imaged = "" if ds.valid is None else f", {imaged_share(ds, q):.0%} imaged"
         site = "your site outlined in red" if mark is not None else "your site is not in it"
@@ -250,13 +257,9 @@ class Explorer:
         return lonlat_at(self.ds, path_of(path, self.n), x, y)
 
     def locate(self, rec: Record, x: float | None, y: float | None) -> Record:
-        """Pin the held explore task `rec` at `x`, `y` percent of the latest view (the task's own
+        """Pin the held region task `rec` at `x`, `y` percent of the latest view (the task's own
         view before any was read); the located record, `read` still to be bound by the caller."""
         ds = self.ds
-        if rec.kind != "explore":
-            raise ToolError(
-                f"{rec.id} is a {rec.kind} task at unit {rec.unit}; x and y pin an explore task"
-            )
         if rec.unit is not None:
             raise ToolError(f"{rec.id} already sits at unit {rec.unit}; label it with `read`")
         if x is None or y is None or not (0 <= x <= 100 and 0 <= y <= 100):
@@ -265,6 +268,9 @@ class Explorer:
         if not path and ds.tiled:
             raise ToolError("read a view first (`read` with your task's path), then pin in it")
         unit = unit_at(ds, path_of(path or "", self.n), x, y)
+        region = parse(rec.path)
+        if parse(path_of_unit(ds, unit, self.n))[: len(region)] != region:
+            raise ToolError(f'that spot is outside your task\'s region "{rec.path}"; pin inside it')
         labeled, _ = label_arrays(self.project)
         if (labeled == unit).any():
             raise ToolError(f"unit {unit} at that spot is labeled; pick another spot")
@@ -272,73 +278,3 @@ class Explorer:
             raise ToolError(f"unit {unit} has no imagery (black); pick another spot")
         meta = self.pipeline.site(unit) | {"found_by": self.job, "x": x, "y": y}
         return self.mem.locate(rec.id, self.job, unit, path_of_unit(ds, unit, self.n), meta)
-
-    # ---- tools
-    def tools(self, bind: Callable[[int], None]) -> dict[str, Callable]:
-        return {"review_mistake": self._review_mistake(bind)}
-
-    def _review_mistake(self, bind: Callable[[int], None]) -> Callable:
-        project, pipeline, mem, job, ds, n = (
-            self.project,
-            self.pipeline,
-            self.mem,
-            self.job,
-            self.ds,
-            self.n,
-        )
-
-        def review_mistake(decision: str, reason: str) -> str:
-            """Your verdict on the review task you hold, with the `reason`. `correct`: the label
-            is wrong; answer with the right class for this location, which replaces it.
-            `defend`: the label is right, or you cannot tell; it stays, and the reply gives a new
-            unlabeled location, which your answer labels from the imagery."""
-            rec = mem.held(job)
-            if rec is None or rec.kind != "review":
-                raise ToolError("claim a review task first; review_mistake is for its holder")
-            if decision not in REVIEW_DECISIONS:
-                raise ToolError("decision must be correct or defend")
-            refill = None
-            if decision == "defend":
-                ranked = self.spare()
-                sep = float(project.k.get("min_sep_m", 0.0))
-                xy = pipeline.unit_xy if sep > 0 else None
-
-                def refill(st):
-                    taken = set(mem.by_unit(st))
-                    live = sorted(mem.live_units(st))
-                    for u in (int(u) for u in ranked if int(u) not in taken):
-                        if (
-                            xy is not None
-                            and live
-                            and (np.hypot(*(xy[live] - xy[u]).T) < sep).any()
-                        ):
-                            continue
-                        site = pipeline.site(u)  # no map class: the labeler reads the imagery
-                        return "label", u, path_of_unit(ds, u, n), site
-                    return None
-
-            rec, new = mem.review(rec.id, job, decision, reason, refill)
-            if decision == "correct":
-                return (
-                    f"{rec.id}: to correct. Your location is still unit {rec.unit}: answer with "
-                    "the right class; it replaces the label. An unknown answer keeps the label."
-                )
-            if new is None or new.unit is None:
-                return (
-                    f"{rec.id}: defended; the label stays and no new location is free. Answer "
-                    f"with the class you defend for unit {rec.unit}."
-                )
-            bind(new.unit)
-            return (
-                f"{rec.id}: defended; the label stays.\n{mem.render(new)}\nYour location is now "
-                f"unit {new.unit}, a new unlabeled location: `read` it at the lon and lat above "
-                "and label it from the imagery."
-            )
-
-        return review_mistake
-
-    def spare(self) -> list[int]:
-        """The units the sample step ranked past the batch with the pipeline's last sampler
-        (`dira.sample.spare`): where a job that defends a mistake labels instead."""
-        nx = read_json(self.project.it_dir(self.project.iteration - 1) / "next.json", {})
-        return [int(u) for u in (nx.get("spare") or {}).get("units", [])]

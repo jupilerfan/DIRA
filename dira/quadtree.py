@@ -101,11 +101,6 @@ def imaged_share(ds: Dataset, path) -> float:
     return 1.0 if ds.valid is None else float(ds.valid[unit_grid(ds, path)].mean())
 
 
-def center_unit(ds: Dataset, path) -> int:
-    g = unit_grid(ds, path)
-    return int(g[g.shape[0] // 2, g.shape[1] // 2])
-
-
 def unit_frac(side: int, unit: int) -> tuple[float, float]:
     """The unit's centre as fractions of the region (x right, y down)."""
     row, col = divmod(int(unit), side)

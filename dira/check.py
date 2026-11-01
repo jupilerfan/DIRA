@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 import traceback
+from dataclasses import replace
 
 import numpy as np
 
@@ -87,7 +88,7 @@ def _pool(pipeline: Pipeline) -> np.ndarray:
 
 
 def _view(ds: Dataset, u: int) -> tuple[tuple[float, float], float]:
-    """A wide view the judge could ask for, as a WGS84 point and a width: the whole grid, or on
+    """A wide view a labeler could ask for, as a WGS84 point and a width: the whole grid, or on
     a tiled grid twice the checked box around `u`."""
     if ds.tiled:
         return ds.center(u), 2 * CHECK_UNITS * float(ds.unit_m)
@@ -191,7 +192,7 @@ def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> 
 
 
 def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) -> None:
-    from dira.train import cross_validate, fit_model
+    from dira.train import fit_model
 
     rng = np.random.default_rng(0)
     units = rng.choice(rows, size=min(n_fake, len(rows)), replace=False)
@@ -205,15 +206,7 @@ def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) ->
     out["timings"]["fit_s"] = round(time.perf_counter() - t0, 3)
     if P.shape != (len(units), k) or not np.allclose(P.sum(1), 1.0, atol=1e-3):
         raise ValueError(f"predict_proba -> {P.shape}, rows must sum to 1 over {k} classes")
-    t0 = time.perf_counter()
-    groups = pipeline.dataset.tile_index(units)
-    cv, _ = cross_validate(pipeline.trainer, Xs, y, groups, k, seed=0, w=w)
-    out["timings"]["cv_s"] = round(time.perf_counter() - t0, 3)
-    out["trainer"] = {
-        "proba_shape": list(P.shape),
-        "cv": cv.get("f1"),
-        "degenerate": cv.get("degenerate"),
-    }
+    out["trainer"] = {"proba_shape": list(P.shape)}
 
 
 def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
@@ -247,20 +240,10 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
         raise ValueError("no sampler picked a unit")
     names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
+    before = replace(ctx, predicted_probs=None, features=None)  # the first batch, before a map
+    out["sampler"]["first"] = len(fill(pipeline.samplers, before, cand, n))
     # a sampler that needs the run (an agent, its files) picks nothing here
     out["untested"] += [name for name in names if not returned[name]]
-
-
-def _subclasses(pipeline) -> None:
-    names = [s for subs in pipeline.subclasses.values() for s in subs]
-    for parent in pipeline.subclasses:
-        if parent not in pipeline.classes:
-            raise ValueError(f"subclasses of {parent!r}: not a class")
-    for s in names:
-        if s in pipeline.classes:
-            raise ValueError(f"subclass {s!r} is already a class")
-    if len(set(names)) < len(names):
-        raise ValueError("a subclass is listed twice")
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:
@@ -280,11 +263,9 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             raise ValueError("a map needs at least two classes")
         if pipeline.colors and len(pipeline.colors) < len(pipeline.classes):
             out["warnings"].append("fewer colors than classes: the default palette fills in")
-        _subclasses(pipeline)
         out["pipeline"] = {
             "name": pipeline.name,
             "classes": pipeline.classes,
-            "subclasses": pipeline.subclasses,
             "encoder": type(pipeline.encoder).__name__,
             "trainer": type(pipeline.trainer).__name__,
             "path": str(cfg.pipeline_path),

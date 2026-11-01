@@ -6,6 +6,31 @@ All notable changes to DIRA are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- One task kind: every task is a label task at a unit or in a region, with an optional `hint`.
+  `review`, `explore`, `review_mistake`, defend and correct are gone. A labeled unit can be picked
+  again; its labeler sees the earlier labels, and the newest label wins (older labels stay in
+  labels.parquet as `dropped`).
+- `Pick(location, path, hint)`: `meta` is gone. The samplers choose the first batch too: each
+  sampler's `first(ctx, n)` runs before any map (random units with imagery by default). The seed
+  step, `seeds = True` and `judge = True` are gone.
+- The judge is no longer part of DIRA (`dira.judge`, `JUDGE.md`, `iters_per_epoch`,
+  `judge_model`, `n_panels` are gone); it is an example sampler that calls the new
+  `ctx.ask(prompt, schema, image)`, which runs one agent job for any sampler.
+- The train step fits the Trainer and predicts the map, nothing more: no cross-validation, no
+  out-of-fold mistakes (`oof.parquet`), no despeckle. Its summary is `train.json`.
+- The stop rule reads how much of the map changed: under `eps` (1%) of the units, three
+  iterations in a row, or a cap.
+- Copilot runs as `copilot -p` only, like Claude Code and Codex: the ACP session pool and its
+  process restarts are gone. A Copilot job pays the CLI's start again, about 8 s. Every CLI reaches the labelers' tools on the run's HTTP server; the
+  stdio tool server is gone.
+- DIRA keeps no model prices: the price table, the cost estimate and `budget_usd` are gone.
+  `status` and the report show tokens, and the dollar cost a CLI reports.
+- `Pipeline.subclasses`, sow's date keys (`iso_time`), the model bundle (`save_bundle`,
+  `load_bundle`, `predict_tiles`) and `Dataset.attach` left DIRA; the bundle and sow dates live
+  in a separate web client.
+
 ### Added
 
 - The assistant designs the loop with the user, part by part, and writes every part in

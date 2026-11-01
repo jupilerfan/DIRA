@@ -3,19 +3,19 @@
 
 """Fake `copilot`, `claude` and `codex` binaries for tests: one body, three wire formats.
 
-Each fake parses its CLI's real flags, records argv in the job's run dir, and plays the two roles.
-A labeler connects to the unit MCP server the flags name (Copilot `@mcp.json`, Claude
+Each fake parses its CLI's real flags, records argv in the job's run dir, and plays two roles.
+A labeler connects to the HTTP tool server the flags name (Copilot `@mcp.json`, Claude
 `--mcp-config`, Codex `-c mcp_servers.unit.*`), reads the memory, claims an open task, reads the
-table and one image, and classifies the chip by the color inside the red outline. A labeler
-granted a `review` task reviews it; with FAKE_NOTE it leaves a note; with FAKE_EXPLORE it claims
-a judge explore task, reads views of the region and pins a site at x and y of the last one. The
-judge returns a scripted score (Claude's first `Read`s the sheet). Answers travel the way each CLI
+table and one image, and classifies the chip by the color inside the red outline. With FAKE_NOTE
+it leaves a note; with FAKE_REGION it claims a region task, reads views of the region and pins
+a site at x and y of the last one. Any other prompt is a sampler's `ctx.ask` job: it answers
+FAKE_ASK (JSON; Claude first `Read`s an attached image). Answers travel the way each CLI
 delivers them: a fenced JSON block in the last message (Copilot), `structured_output` in the
 `result` event (Claude), the `-o` file (Codex).
 
 FAKE_MODE: ok | malformed | error | sleep | mcpfail | blind | noview | noschema. FAKE_429_FILE
-holds a countdown of start-time rate-limit failures. The MCP side is newline-delimited JSON-RPC
-over the server's stdio, not the `mcp` client library (0.65 s of import per call)."""
+holds a countdown of start-time rate-limit failures. The MCP side is plain JSON-RPC over HTTP,
+not the `mcp` client library (0.65 s of import per call)."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ VERSIONS = {
 }
 
 SCRIPT = r"""#!{python}
-import base64, hashlib, io, json, os, random, re, subprocess, sys, tomllib, urllib.request
+import base64, hashlib, io, json, os, random, re, sys, tomllib, urllib.request
 from pathlib import Path
 
 FLAVOR = Path(sys.argv[0]).name
@@ -49,9 +49,6 @@ DEFAULT_CLASSES = ["water", "forest", "field", "built"]
 
 mode = os.environ.get("FAKE_MODE", "ok")
 schema = None; out_file = None; image = None; mcp_spec = None; wanted = None
-IMAGE_BYTES = None  # ACP: the prompt's image block, decoded
-ACP = FLAVOR == "copilot" and "--acp" in argv  # one process, sessions over JSON-RPC on stdio
-SID = None
 if FLAVOR == "copilot":
     prompt = opt("-p")
     run_dir = Path(opt("--log-dir"))
@@ -96,35 +93,23 @@ if str(counter) != "/dev/null":
     with counter.open("a") as f:
         f.write("call\n")
 def bind(name):
-    # the per-job state: the rng seeded by the job (its run dir, or its ACP session), the role
-    # and the classes read off the prompt
+    # the per-job state: the rng seeded by the job's run dir, the role and the classes read off
+    # the prompt
     global rng, ROLE, CLASSES
     digest = hashlib.md5(name.encode()).hexdigest()[:8]
     rng = random.Random(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(digest, 16))
-    ROLE = ("labeler" if "label one location" in prompt else
-            "judge" if "You judge a map" in prompt else None)
+    ROLE = "labeler" if "label one location" in prompt else "asker"
     m = re.search(r"Classes: (.+?), or unknown", prompt)
     CLASSES = [c.strip() for c in m.group(1).split(",")] if m else DEFAULT_CLASSES
 
-if not ACP:
-    bind(run_dir.name)
+bind(run_dir.name)
 USAGE_CLAUDE = {"input_tokens": 1000, "output_tokens": 500,
                 "cache_read_input_tokens": 2000, "cache_creation_input_tokens": 4000}
 USAGE_CODEX = {"input_tokens": 3000, "cached_input_tokens": 2000, "cache_write_input_tokens": 4000,
                "output_tokens": 500, "reasoning_output_tokens": 300}
 
-OUT_LOCK = __import__("threading").Lock()
-CALL_SEQ = 0
 def emit(d):
-    with OUT_LOCK:
-        sys.stdout.write(json.dumps(d) + "\n"); sys.stdout.flush()
-
-class Done(Exception):  # ACP: the prompt's response, or a JSON-RPC error
-    pass
-
-def acp_update(update):
-    emit({"jsonrpc": "2.0", "method": "session/update",
-          "params": {"sessionId": SID, "update": update}})
+    sys.stdout.write(json.dumps(d) + "\n"); sys.stdout.flush()
 
 def usage_copilot(out_tokens):
     Path(opt("--usage-output-file")).write_text(json.dumps({"totalPremiumRequestCost": 1,
@@ -133,16 +118,12 @@ def usage_copilot(out_tokens):
         "modelMetrics": {"gpt-6-astra": {"usage": {"reasoningTokens": 300}}}}))
 
 def start():
-    if ACP:
-        return
     if FLAVOR == "codex":
         emit({"type": "thread.started", "thread_id": "fake"}); emit({"type": "turn.started"})
     elif FLAVOR == "copilot":
         emit({"type": "user.message", "data": {"content": prompt[:80]}})
 
 def servers(status):
-    if ACP:
-        return
     if FLAVOR == "copilot":
         if status == "connected":
             loaded = {"servers": [{"name": "unit", "status": status}]}
@@ -157,13 +138,6 @@ def servers(status):
               "tools": ["Read"] if image else [], "model": opt("--model", "fake")})
 
 def tool_event(tool, args):
-    global CALL_SEQ
-    if ACP:
-        CALL_SEQ += 1
-        cid = f"call_{CALL_SEQ:08x}"
-        acp_update({"sessionUpdate": "tool_call", "toolCallId": cid, "title": f"unit-{tool}",
-                    "kind": "other", "status": "pending", "rawInput": args})
-        return cid
     if FLAVOR == "copilot":
         d = {"mcpServerName": "unit", "mcpToolName": tool, "arguments": args}
         d["toolName"] = f"unit-{tool}"
@@ -178,16 +152,6 @@ def tool_event(tool, args):
 
 def finish(obj, text="Decision:\n```json\n{}\n```"):
     body = text.format(json.dumps(obj))
-    if ACP:
-        acp_update({"sessionUpdate": "agent_thought_chunk",
-                    "content": {"type": "text", "text": "fake thinking"}})
-        acp_update({"sessionUpdate": "agent_message_chunk",
-                    "content": {"type": "text", "text": body}})
-        # as Copilot reports them: the answer's tokens apart from the thought tokens; the -p
-        # fake's usage.json says the same (output 500, reasoning 300), so both transports bill alike
-        usage = {"inputTokens": 3000, "outputTokens": 500, "thoughtTokens": 300,
-                 "cachedReadTokens": 2000, "cachedWriteTokens": 4000}
-        raise Done({"result": {"stopReason": "end_turn", "usage": usage}})
     if FLAVOR == "copilot":
         emit({"type": "assistant.message", "data": {"content": body}})
         usage_copilot(500); emit({"type": "result", "exitCode": 0})
@@ -205,8 +169,6 @@ def finish(obj, text="Decision:\n```json\n{}\n```"):
     sys.exit(0)
 
 def fail_rate_limit():
-    if ACP:
-        raise Done({"error": {"code": 429, "message": "rate limit exceeded"}})
     if FLAVOR == "copilot":
         emit({"type": "session.error", "data": {"message": "rate limit"}}); usage_copilot(10)
         emit({"type": "result", "exitCode": 1})
@@ -229,7 +191,7 @@ def fail_mcp():
     finish({"label": "unknown", "confidence": "low", "reason": "The read tool is unavailable."},
            text=text)
 
-def judge_read():  # Claude sees an attached image through Read; the other CLIs attach it
+def image_read():  # Claude sees an attached image through Read; the other CLIs attach it
     if FLAVOR == "claude" and image and mcp_spec is None and mode != "noview":
         block = {"type": "tool_use", "name": "Read", "input": {"file_path": image}}
         emit({"type": "assistant", "message": {"content": [block]}})
@@ -256,60 +218,18 @@ def unwrap(msg):  # a JSON-RPC reply's result, or its error raised
         raise RuntimeError(json.dumps(msg["error"]))
     return msg["result"]
 
-class Server:  # the unit MCP server over stdio: newline-delimited JSON-RPC, no client library
-    def __init__(self, spec):
-        env = {**os.environ, **(spec.get("env") or {})}
-        cmd = [spec["command"], *spec.get("args", [])]
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=sys.stderr, env=env, text=True)
-        self.n = 0
-        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                    "clientInfo": {"name": f"fake-{FLAVOR}", "version": "0"}})
-        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-
-    def send(self, msg):
-        self.proc.stdin.write(json.dumps(msg) + "\n")
-        self.proc.stdin.flush()
-
-    def request(self, method, params):
-        self.n += 1
-        self.send({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})
-        while True:
-            line = self.proc.stdout.readline()
-            if not line:
-                raise RuntimeError("unit server closed the pipe")
-            msg = json.loads(line)
-            if msg.get("id") == self.n:  # skip notifications and anything not for us
-                return unwrap(msg)
-
-    def list_tools(self):
-        return self.request("tools/list", {})["tools"]
-
-    def call_tool(self, name, args):  # a ToolError comes back as content with isError
-        r = self.request("tools/call", {"name": name, "arguments": args})
-        return r["content"], not r.get("isError", False)
-
-    def close(self):
-        self.proc.stdin.close()
-        try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-
-class HttpServer(Server):  # the run's unit server over streamable HTTP, one token per session
+class Server:  # the run's tool server over streamable HTTP, one token per job
     def __init__(self, spec):
         self.url = spec["url"]
         self.headers = {"Content-Type": "application/json",
                         "Accept": "application/json, text/event-stream",
                         "MCP-Protocol-Version": "2025-06-18"}
-        # headers come as an ACP list [{name,value}], a Claude dict, or Codex http_headers
-        raw = spec.get("headers") or spec.get("http_headers") or []
-        pairs = raw.items() if isinstance(raw, dict) else ((h["name"], h["value"]) for h in raw)
-        for name, value in pairs:
+        # headers come as a dict: Copilot's and Claude's `headers`, Codex's `http_headers`
+        for name, value in (spec.get("headers") or spec.get("http_headers") or {}).items():
             self.headers[name] = value
         self.n = 0
         self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                    "clientInfo": {"name": "fake-acp", "version": "0"}})
+                                    "clientInfo": {"name": f"fake-{FLAVOR}", "version": "0"}})
 
     def send(self, msg):
         req = urllib.request.Request(self.url, data=json.dumps(msg).encode(), headers=self.headers)
@@ -321,26 +241,22 @@ class HttpServer(Server):  # the run's unit server over streamable HTTP, one tok
         body = self.send({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})
         return unwrap(json.loads(body))
 
-    def close(self):
-        pass
+    def list_tools(self):
+        return self.request("tools/list", {})["tools"]
 
-def connect(spec):
-    return HttpServer(spec) if "url" in spec else Server(spec)
+    def call_tool(self, name, args):  # a ToolError comes back as content with isError
+        r = self.request("tools/call", {"name": name, "arguments": args})
+        return r["content"], not r.get("isError", False)
 
 def call(s, tool, args):
-    cid = tool_event(tool, args)
+    tool_event(tool, args)
     content, ok = s.call_tool(tool, args)
     text = "\n".join(c["text"] for c in content if c["type"] == "text")
-    if ACP:
-        shown = [{"type": "content", "content": {"type": "text", "text": text[:200]}}]
-        acp_update({"sessionUpdate": "tool_call_update", "toolCallId": cid,
-                    "status": "completed" if ok else "failed", "content": shown})
     return text, [c for c in content if c["type"] == "image"], ok
 
 TASK_ID = re.compile(r"^(M\d{4,}) · ", re.M)
 GRANTED = re.compile(r"^granted (M\d{4,})", re.M)
-EXPLORE_LINE = re.compile(r"^(M\d{4,}) · explore · ", re.M)
-SERVES = re.compile(r"Your location is now unit (\d+)")
+REGION_LINE = re.compile(r"^(M\d{4,}) · label · path: ", re.M)  # a task line without a unit
 LONLAT = re.compile(r"lon: (-?[\d.]+) · lat: (-?[\d.]+)")
 
 def place(text):  # the lon and lat of the newest record line in a reply
@@ -349,7 +265,7 @@ def place(text):  # the lon and lat of the newest record line in a reply
 
 def open_ids(text):  # only task lines start with an id; the prompt carries the open tasks
     section = text.split("# Open tasks", 1)[-1]
-    return TASK_ID.findall(section), EXPLORE_LINE.findall(section)
+    return TASK_ID.findall(section), REGION_LINE.findall(section)
 
 def claim(s):
     ids, _ = open_ids(prompt)
@@ -361,7 +277,7 @@ def claim(s):
     m = GRANTED.search(text) if ok else None
     return (m.group(1), text) if m else (None, "")
 
-def explore(s):
+def region(s):
     _, ids = open_ids(prompt)
     if not ids:
         return None, "", False
@@ -369,7 +285,7 @@ def explore(s):
     m = GRANTED.search(text) if ok else None
     if m is None:
         return None, "", False
-    if m.group(1) not in ids:  # the explore task was taken: a plain site was granted instead
+    if m.group(1) not in ids:  # the region task was taken: a unit task was granted instead
         return m.group(1), text, False
     call(s, "read_memory", {})
     text, _, ok = call(s, "read", {"path": ""})
@@ -400,44 +316,31 @@ def read_site(s, listed, where):
     return imgs, texts
 
 def session():
-    s = connect(mcp_spec)
-    try:
-        listed = s.list_tools()
-        tools = {t["name"] for t in listed}
-        if wanted is not None:
-            assert wanted <= tools, (wanted, tools)
-        servers("connected")
-        task, task_text, held = None, "", False
-        if os.environ.get("FAKE_EXPLORE"):
-            task, task_text, held = explore(s)
-        if task is None and not held:
-            task, task_text = claim(s)
-        if task is None:
-            return {}
-        m = re.search(r"unit: (\d+)", task_text)  # errors depend on the site, not on the job
-        if m:
-            rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(m.group(1)))
-        where = place(task_text)
-        imgs, texts = read_site(s, listed, where)
-        review = None
-        if f"{task} · review · " in task_text:
-            seen = classify(base64.b64decode(imgs[0]["data"])) if imgs else "unknown"
-            earlier = (re.search(r"label: ([^·\n]+)", task_text) or [None, ""])[1].strip()
-            decision = "defend" if earlier == seen else "correct"
-            args = {"decision": decision, "reason": f"fake saw {seen}"}
-            text, _, ok = call(s, "review_mistake", args)
-            assert ok, text
-            review = decision
-            if SERVES.search(text):  # defended and moved: read the new site
-                imgs, texts = read_site(s, listed, place(text))
-        post = os.environ.get("FAKE_NOTE")
-        if post and (wanted is None or "write_memory" in wanted):
-            note = f"- fake note from {run_dir.name}"
-            call(s, "write_memory", {"text": note, "path": "1/2"})
-        png = base64.b64decode(imgs[0]["data"]) if imgs else None
-        return {"texts": texts, "png": png, "n_imgs": len(imgs), "task": task, "review": review}
-    finally:
-        s.close()
+    s = Server(mcp_spec)
+    listed = s.list_tools()
+    tools = {t["name"] for t in listed}
+    if wanted is not None:
+        assert wanted <= tools, (wanted, tools)
+    servers("connected")
+    task, task_text, held = None, "", False
+    if os.environ.get("FAKE_REGION"):
+        task, task_text, held = region(s)
+    if task is None and not held:
+        task, task_text = claim(s)
+    if task is None:
+        return {}
+    m = re.search(r"unit: (\d+)", task_text)  # errors depend on the site, not on the job
+    if m:
+        rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(m.group(1)))
+    where = place(task_text)
+    imgs, texts = read_site(s, listed, where)
+    post = os.environ.get("FAKE_NOTE")
+    if post and (wanted is None or "write_memory" in wanted):
+        note = f"- fake note from {run_dir.name}"
+        call(s, "write_memory", {"text": note, "path": "1/2"})
+    png = base64.b64decode(imgs[0]["data"]) if imgs else None
+    earlier = "Earlier labels at your site" in task_text
+    return {"texts": texts, "png": png, "n_imgs": len(imgs), "task": task, "again": earlier}
 
 flaky = os.environ.get("FAKE_429_FILE")  # a start-time rate limit: nothing has started yet
 if flaky and Path(flaky).exists() and int(Path(flaky).read_text() or "0") > 0:
@@ -449,13 +352,11 @@ def dispatch():
     start()
     if mode == "sleep":
         import time; time.sleep(float(os.environ.get("FAKE_SLEEP", "5")))
-        if ACP:
-            finish({"label": "unknown", "confidence": "low", "reason": "fake slept"})
         sys.exit(0)
     if mode == "error":
         fail_rate_limit()
     if mode == "malformed":
-        servers("connected"); judge_read(); finish({"label": 7})
+        servers("connected"); image_read(); finish({"label": 7})
     if mode == "mcpfail":
         fail_mcp()
     if mode == "blind":  # a valid answer without ever touching the unit server
@@ -463,103 +364,34 @@ def dispatch():
         finish({"label": CLASSES[0], "confidence": "high", "reason": "fake guessed blind"})
     role_flow()
 
-def acp_main():
-    # `copilot --acp` as the pool drives it: initialize, sessions with an HTTP unit server, one
-    # prompt per session run in turn, close
-    global prompt, image, mcp_spec, SID, IMAGE_BYTES
-    sessions = {}
-    n = 0
-    def reply(i, body): emit({"jsonrpc": "2.0", "id": i} | body)
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        m = json.loads(line)
-        method, i, p = m.get("method"), m.get("id"), m.get("params") or {}
-        if method == "initialize":
-            caps = {"mcpCapabilities": {"http": True}, "promptCapabilities": {"image": True}}
-            reply(i, {"result": {"protocolVersion": 1, "agentCapabilities": caps}})
-        elif method == "session/new":
-            n += 1
-            sid = hashlib.md5(f"{n}{os.getpid()}".encode()).hexdigest()
-            with (run_dir / "sessions.jsonl").open("a") as f:
-                f.write(json.dumps({"sessionId": sid}) + "\n")
-            delay = float(os.environ.get("FAKE_SESSION_DELAY", "0"))
-            if delay:
-                import time; time.sleep(delay)
-            sessions[sid] = {"mcp": p.get("mcpServers") or [], "config": {}}
-            reply(i, {"result": {"sessionId": sid}})
-        elif method == "session/set_config_option":
-            sessions[p["sessionId"]]["config"][p["configId"]] = p["value"]
-            reply(i, {"result": {}})
-        elif method == "session/close":
-            sessions.pop(p.get("sessionId"), None)
-            reply(i, {"result": {}})
-        elif method == "session/prompt":
-            SID = p["sessionId"]
-            sess = sessions[SID]
-            blocks = p.get("prompt") or []
-            prompt = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
-            image = any(b.get("type") == "image" for b in blocks)
-            data = next((b.get("data") for b in blocks if b.get("type") == "image"), None)
-            IMAGE_BYTES = base64.b64decode(data) if data else None
-            http = [x for x in sess["mcp"] if x.get("type") == "http" and x.get("name") == "unit"]
-            mcp_spec = http[0] if http else None
-            bind(SID)
-            (run_dir / f"prompt-{SID[:8]}.json").write_text(json.dumps(
-                {"prompt": prompt, "image": image, "mcp": mcp_spec is not None,
-                 "config": sess["config"]}))
-            try:
-                dispatch()
-                reply(i, {"error": {"code": -1, "message": "fake ended without an answer"}})
-            except Done as d:
-                reply(i, d.args[0])
-        elif i is not None:
-            reply(i, {"error": {"code": -32601, "message": f"unsupported: {method}"}})
-
 def role_flow():
-    if ROLE == "judge":
+    if ROLE == "asker":  # a sampler's `ctx.ask`: the scripted answer
         servers("connected")
-        judge_read()
-        scores = json.loads(os.environ.get("FAKE_JUDGE_SCORES", "[5, 6, 7, 7, 7, 7, 7, 7]"))
-        jc = counter.with_name("judge_calls.txt") if str(counter) != "/dev/null" else None
-        j = len(jc.read_text().splitlines()) if jc and jc.exists() else 0
-        if jc:
-            with jc.open("a") as f:
-                f.write("judge\n")
-        idx = min(j, len(scores) - 1)
-        listed = re.search(r"The views: (.*?)\. Every view", prompt)
-        paths = re.findall(r'"([1-4/]*)"', listed.group(1)) if listed else []
-        n_img = 1 if image else 0
-        finish({"score": scores[idx],
-                "improve": f"fake: label where the map speckles; saw {n_img} panels",
-                "views": [{"path": p, "note": f"fake: speckle in view {p}"} for p in paths],
-                "tasks": [{"task": "fake: find water the map misses", "path": ""}]
-                if os.environ.get("FAKE_EXPLORE") else []})
+        image_read()
+        ac = counter.with_name("ask_calls.txt") if str(counter) != "/dev/null" else None
+        if ac:
+            with ac.open("a") as f:
+                f.write("ask\n")
+        finish(json.loads(os.environ.get("FAKE_ASK", "{}")))
 
-    if ROLE != "labeler":
-        sys.stderr.write("unknown role\n"); sys.exit(2)
     got = session()
-    task, review, png = got.get("task"), got.get("review"), got.get("png")
+    task, png = got.get("task"), got.get("png")
     seen = classify(png) if png is not None else "unknown"
     err = float(os.environ.get("FAKE_ERROR", "0.1"))
     abstain = float(os.environ.get("FAKE_ABSTAIN", "0.05"))
     if task is None:
         finish({"label": "unknown", "confidence": "low", "reason": "no open task"})
-    elif review is None and rng.random() < abstain:
+    elif not got.get("again") and rng.random() < abstain:
         finish({"label": "unknown", "confidence": "low", "reason": "fake abstain"})
-    elif review is None and rng.random() < err:
+    elif not got.get("again") and rng.random() < err:
         wrong = rng.choice([c for c in CLASSES if c != seen])
         finish({"label": wrong, "confidence": "medium", "reason": "fake error"})
     else:
-        tag = f"after {review}: " if review else ""
+        tag = "again: " if got.get("again") else ""
         reason = f"{tag}fake saw {seen} in {got['n_imgs']} images; {got['texts'][0][:40]}"
         finish({"label": seen, "confidence": "high", "reason": reason})
 
-if ACP:
-    acp_main()
-else:
-    dispatch()
+dispatch()
 """
 
 
@@ -587,6 +419,6 @@ def install(
 
 
 def calls(tmp_path: Path, role: str = "") -> int:
-    """Fake CLI starts so far; `role="judge"` counts the judge's alone."""
-    p = tmp_path / ("judge_calls.txt" if role == "judge" else "calls.txt")
+    """Fake CLI starts so far; `role="ask"` counts the samplers' `ctx.ask` jobs alone."""
+    p = tmp_path / ("ask_calls.txt" if role == "ask" else "calls.txt")
     return len(p.read_text().splitlines()) if p.exists() else 0

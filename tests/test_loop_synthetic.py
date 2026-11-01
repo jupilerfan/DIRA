@@ -3,22 +3,30 @@
 
 """Two iterations end to end on the synthetic world with the fake copilot binary."""
 
+import json
 import time
 from pathlib import Path
 
 import numpy as np
 
-from dira import export, loop, sample
+from dira import export, loop
 from dira.agents.runner import read_jsonl
-from dira.core import read_json
 from dira.memory import Memory
 from dira.project import Project
 from tests.fixtures.fake_cli import calls, install
-from tests.fixtures.parts import Judge
+
+ASK = {"tasks": [{"path": "2", "hint": "find water"}]}
 
 
 def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypatch):
-    install(tmp_path, monkeypatch.setenv, FAKE_ERROR="0.15", FAKE_ABSTAIN="0.05")
+    install(
+        tmp_path,
+        monkeypatch.setenv,
+        FAKE_ERROR="0.15",
+        FAKE_ABSTAIN="0.05",
+        FAKE_ASK=json.dumps(ASK),
+        FAKE_REGION="1",
+    )
     p = synthetic_project
     t0 = time.time()
     log = loop.run(p, 2)
@@ -26,68 +34,50 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert len(log) == 2 and [r["iteration"] for r in log] == [0, 1]
     it0 = log[0]
     batch = p.k["batch_size"]
+    assert len(it0["first"]["sites"]) == batch and list(it0["first"]["tasks"]) == ["Asker"]
     assert it0["label"]["n"] == batch and it0["label"]["failed"] == 0
     assert it0["label"]["labeled"] + it0["label"]["abstained"] == batch
-    scores = [read_json(p.it_dir(t) / "judge.json")["score"] for t in (0, 1)]
-    assert scores == [5, 6]
-    cap = round(p.k["similarity_uncertainty_split"] * batch)
+    assert it0["train"]["changed"] is None and log[1]["train"]["changed"] is not None
     nx = it0["sample"]
-    assert nx["stop"] is False and nx["n_reviews"] == min(it0["train"]["n_mistakes"], cap)
-    assert len(nx["next_sites"]) == batch
-    assert log[1]["label"]["n"] == batch  # one job per task: mistakes and uncertain sites alike
+    assert nx["stop"] is False and nx["n_region"] == 1 and nx["tasks"]["Asker"]
+    assert nx["n_relabel"] == len(nx["tasks"].get("Disputed", []))
+    assert len(nx["next_sites"]) == batch - 1
     s1 = log[1]["label"]
-    to_correct = s1["reviewed"] - s1["defended"]
-    assert s1["reviewed"] == nx["n_reviews"] and s1["corrected"] <= to_correct
-    assert s1["unreviewed"] == 0 and s1["refilled"] <= s1["defended"]
-    assert s1["defended"] >= 1 and s1["refilled"] >= 1  # the sample step ranked spare sites
-    assert nx["spare"]["sampler"] == "LeastSure" and not set(nx["spare"]["units"]) & set(
-        nx["next_sites"]
-    )
-    unlabeled = (s1["defended"] - s1["refilled"]) + (to_correct - s1["corrected"])
-    assert s1["labeled"] + s1["abstained"] == batch - unlabeled
+    assert s1["n"] == batch and s1["found"] == 1  # one labeler searched the region and pinned
+    assert s1["relabeled"] == nx["n_relabel"] and s1["unlocated"] == 0
     for t in range(2):
         d = p.root / "iterations" / f"{t:03d}"
         for f in (
             "labels.parquet",
-            "cv.json",
-            "oof.parquet",
+            "train.json",
             "map_class.npy",
             "uncertainty.npy",
-            "judge.json",
             "stop.json",
             "next.json",
             "label_summary.json",
         ):
             assert (d / f).exists(), f"{t} {f}"
-        assert len(list((d / "panels").glob("panel_*.png"))) == 4
+        assert not (d / "oof.parquet").exists() and not (d / "judge.json").exists()
     m = Memory(p.root)
     st = m.state()
     open_ = m.tasks("open", st=st)
     assert p.iteration == 2 and len(open_) == batch and all(x.iteration == 2 for x in open_)
-    posted = [h for x in m.tasks(st=st) for h in x.history if not h["meta"].get("mistake")]
-    iters = [h["iteration"] for h in posted]  # a defended job's new site is not a posted task
-    assert it0["label"]["unclaimed"] == 0 and sum(t < 2 for t in iters) == 2 * batch
-    judge = [x for x in m.of_kind("judge", st) if x.path == ""]
-    assert len(judge) == 2 and "improve:" in judge[-1].text
+    assert {x.kind for x in m.records(st)} == {"brief", "note", "label"}
+    assert it0["label"]["unclaimed"] == 0
     prog = p.read_progress()
     assert prog["iterations_done"] == 2 and prog["finished"] is True
     out_dir = Path(p.meta["out_dir"])
     assert all((out_dir / f).exists() for f in export.FILES.values())
-    assert "1/judge" in (out_dir / "diagnostics.html").read_text()
+    assert '"stage": "ask"' in (out_dir / "diagnostics.html").read_text()
     assert log[1]["export"]["iteration"] == 1
     # the fake's errors are seeded by unit, so the run is deterministic: the map recovers truth
     truth = np.load(Path(p.meta["image"]).with_name("truth.npy")).reshape(-1)
     mc = np.load(p.root / "iterations" / "001" / "map_class.npy")
     assert (mc == truth).mean() > 0.6
     ledger = read_jsonl((p.root / "ledger.jsonl"))
-    assert {e["stage"] for e in ledger} == {"label", "judge"}
-    pool = p.pool()  # the run's Copilot process is replaced after every iteration (`recycle`)
-    assert pool is not None
-    pid = pool.process().pid
-    pool.recycle()
-    assert pool.process().pid != pid and not pool.killed()
+    assert {e["stage"] for e in ledger} == {"label", "ask"} and calls(tmp_path, "ask") == 2
+    assert p.tokens()["input"] > 0
     n_calls = calls(tmp_path)
-    (p.root / "iterations" / "001" / "runs" / "judge" / "result.json").unlink()
     before = p.labels()
     p2 = Project(p.root)
     p2.meta["iteration"] = 1
@@ -95,11 +85,6 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     from dira.label import label
 
     out = label(p2)  # every task due by iteration 1 is done: no new call, nothing changes
-    assert calls(tmp_path) == n_calls and out["n"] == 0 and out["corrected"] == 0
-    assert p2.labels().equals(before) and s1["corrected"] >= 1
-    n_records = len(m.state())
-    ctx = sample.context(p2)  # judge.json stands in: no new job, no second set of records
-    again = Judge().pick(ctx, p2.k["batch_size"])
-    assert again == [] and read_json(p2.it_dir(1) / "judge.json")["score"] == 6  # no tasks posted
-    assert calls(tmp_path) == n_calls and len(m.state()) == n_records
+    assert calls(tmp_path) == n_calls and out["n"] == 0
+    assert p2.labels().equals(before)
     assert wall < 90, wall

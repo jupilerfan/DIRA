@@ -10,7 +10,7 @@ import fcntl
 import json
 import os
 import shutil
-import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dira import config, memory, pipelinefile, read, spatial
+from dira import config, memory, pipelinefile, read
 from dira.agents import runner
 from dira.core import Pipeline, part_path, read_json, write_atomic
 
@@ -30,12 +30,13 @@ if TYPE_CHECKING:
 
     from dira.memory import Memory
 
-# every tool a labeler's unit server serves (`agents.unit_server`); the judge sees its panels only
-LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS, *spatial.TOOLS)
+# every tool a labeler's tool server serves (`agents.unit_server`)
+LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS)
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
 _PIPELINES: dict[tuple, Pipeline] = {}
+_ASKS_LOCK = threading.Lock()
 # drop the cached cases before interpreter teardown: a dataset's GDAL objects must not outlive
 # rasterio's own cleanup (they raise in their finalizers otherwise)
 atexit.register(_PIPELINES.clear)
@@ -45,8 +46,6 @@ atexit.register(_PIPELINES.clear)
 RESUMABLE = (
     "labelers",
     "max_iters",
-    "iters_per_epoch",
-    "budget_usd",
     "brief",
     "name",
     "continue_from",
@@ -94,6 +93,7 @@ class Project:
         self.root = Path(root)
         self.meta = json.loads((self.root / "project.json").read_text())
         self._features: Any = None
+        self._asks: dict[int, int] = {}  # the asks made so far in each iteration
 
     @classmethod
     def create(cls, root: Path, cfg: config.Config) -> Project:
@@ -161,14 +161,6 @@ class Project:
         return self.meta["constants"]
 
     @property
-    def judged(self) -> bool:
-        """A judge reviews this run's map once per epoch and posts explore tasks: the cadence is
-        on and a sampler of the pipeline says it judges (`judge = True`)."""
-        from dira.samplers import judging
-
-        return int(self.k["iters_per_epoch"]) > 0 and bool(judging(self.pipeline.samplers))
-
-    @property
     def train_tiles(self) -> list[str]:
         """The tiles a sampler draws from: every tile of one image, or on a tiled grid this
         iteration's domain."""
@@ -176,7 +168,7 @@ class Project:
 
     @property
     def tiled(self) -> bool:
-        """A run on a tiled grid: it maps, samples and judges its domain only."""
+        """A run on a tiled grid: it maps and samples its domain only."""
         return bool(self.meta.get("tiled"))
 
     def domain_tiles(self) -> list[str]:
@@ -300,8 +292,10 @@ class Project:
             yield
 
     def active_labels(self) -> pd.DataFrame:
+        """Each labeled unit's newest class: the rows the model trains on."""
         df = self.labels()
-        return df[(~df["dropped"]) & (df["label"] >= 0)]
+        df = df[(~df["dropped"]) & (df["label"] >= 0)].sort_values("iteration", kind="stable")
+        return df.drop_duplicates("unit", keep="last")
 
     def ledger(self, entry: dict) -> None:
         with (self.root / "ledger.jsonl").open("a") as f:
@@ -341,6 +335,7 @@ class Project:
             "n_tiles": self.meta.get("n_tiles"),
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
+            "tokens": self.tokens(),
             "constants": self.k,
             "out_dir": self.meta["out_dir"],
             "history": history(self),
@@ -354,26 +349,21 @@ class Project:
         return {j for e in self.ledger_entries() for j in e.get("jobs", ())}
 
     def spent_usd(self) -> float:
+        """What the CLIs reported in dollars; a CLI that reports no cost adds nothing."""
         return sum(e.get("usd") or 0.0 for e in self.ledger_entries())
 
-    def remaining_usd(self) -> float | None:
-        usd_max = self.k.get("usd_max")
-        return None if usd_max is None else max(0.0, float(usd_max) - self.spent_usd())
+    def tokens(self, iteration: int | None = None) -> dict[str, int]:
+        """The agent jobs' tokens by kind, of every iteration or of one."""
+        entries = self.ledger_entries()
+        mine = [e for e in entries if iteration is None or e.get("iteration") == iteration]
+        return runner.sum_tokens(e.get("tokens") for e in mine)
 
-    def _acp(self) -> bool:
-        """Whether jobs run as sessions of one Copilot `--acp` process, not a process each."""
-        from dira.agents import runners
-
-        k = self.k
-        return k["transport"] == "acp" and runners.get(k["runner"]).acp
-
-    def pool(self):
-        """The run's Copilot session pool (`dira.agents.acp`) when `_acp`, else None."""
-        if not self._acp():
-            return None
-        from dira.agents import acp, runners
-
-        return acp.pool_for(self, runners.get(self.k["runner"]))
+    def ledger_jobs(self, stage: str, results: dict[str, runner.Result]) -> None:
+        """One ledger line for `results` (job id to result): their cost and tokens."""
+        usd = sum(r.cost_usd or 0.0 for r in results.values())
+        tokens = runner.sum_tokens(r.tokens for r in results.values())
+        entry = {"stage": stage, "n": len(results), "usd": round(usd, 4), "tokens": tokens}
+        self.ledger(entry | {"jobs": sorted(results)})
 
     def mapped(self) -> list[tuple[int, Path]]:
         """The iterations whose map is on disk."""
@@ -389,27 +379,11 @@ class Project:
             for _, d in self.mapped()[: -self.k["keep_maps"]]:
                 domain.drop(d)
 
-    def recycle(self) -> None:
-        """Drop this iteration's Copilot process; the next one starts fresh (`acp.Pool.recycle`)."""
-        if not self._acp():
-            return
-        from dira.agents import acp
-
-        pool = acp.pool_of(self)
-        if pool is not None:
-            pool.recycle()
-
     def warm(self) -> None:
-        """Start what the first iteration's jobs would otherwise wait for: the pool's process and
-        first sessions, or the HTTP unit server the CLI jobs share, off the iteration's critical
-        path."""
-        from dira.agents import runners, unit_http
+        """Start the HTTP tool server the jobs share, off the first iteration's critical path."""
+        from dira.agents import unit_http
 
-        pool = self.pool()
-        if pool is not None:
-            pool.warm()
-        elif runners.get(self.k["runner"]).http_unit:
-            unit_http.server_for(self)
+        unit_http.server_for(self)
 
     def run(self, job: runner.Job, model: str | None = None) -> runner.Result:
         from contextlib import nullcontext
@@ -417,9 +391,8 @@ class Project:
         from dira.agents import runners, unit_http
 
         k = self.k
-        pool = self.pool()
-        bound = nullcontext()  # a CLI job on the shared HTTP server binds its token for its life
-        if pool is None and job.mcp is not None and job.mcp.url is not None:
+        bound = nullcontext()  # a job on the shared HTTP server binds its token for its life
+        if job.mcp is not None:
             srv = unit_http.server_for(self)  # restarted since the job was built: its new port
             job.mcp = replace(job.mcp, url=srv.url)
             token = dict(job.mcp.headers)[unit_http.HEADER]
@@ -431,31 +404,7 @@ class Project:
                 model=model or k["model"],
                 effort=k["effort"],
                 timeout_s=k["timeout_s"],
-                attempt_fn=None if pool is None else pool.attempt,
             )
-
-    def unit_mcp(self, run_dir: Path, unit: int | None = None) -> runner.McpSpec:
-        args = ["-P", "-m", "dira.agents.unit_server", "--project", str(self.root.resolve())]
-        args += ["--run-dir", str(run_dir.resolve())]
-        if unit is not None:
-            args += ["--unit", str(unit)]
-        return runner.McpSpec(command=sys.executable, args=tuple(args))
-
-    def unit_job_mcp(self, run_dir: Path) -> runner.McpSpec | None:
-        """A labeler's unit server: None when the Copilot session pool attaches it, the run's
-        shared HTTP server (named by a per-job header) when the runner reaches it, else a stdio
-        server launched per job."""
-        from dira.agents import runners, unit_http
-
-        if self._acp():
-            return None  # the pool binds the HTTP server per session
-        if runners.get(self.k["runner"]).http_unit:
-            import uuid
-
-            srv = unit_http.server_for(self)
-            headers = ((unit_http.HEADER, uuid.uuid4().hex),)
-            return runner.McpSpec(url=srv.url, headers=headers)
-        return self.unit_mcp(run_dir)
 
     def unit_job(
         self,
@@ -466,9 +415,30 @@ class Project:
         image: Path | None = None,
     ) -> runner.Job:
         """One sub-agent job; the run dir's name is its id in the memory. A labeler gets
-        `LABELER_TOOLS` (its `read` bound by its claim); the judge gets its one `image`."""
-        mcp = self.unit_job_mcp(run_dir) if tools else None
+        `LABELER_TOOLS` on the run's HTTP tool server, named by a per-job header (its `read`
+        bound by its claim); a job without tools can get one `image`."""
+        mcp = None
+        if tools:
+            import uuid
+
+            from dira.agents import unit_http
+
+            headers = ((unit_http.HEADER, uuid.uuid4().hex),)
+            mcp = runner.McpSpec(url=unit_http.server_for(self).url, headers=headers)
         return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
+
+    def ask(self, prompt: str, schema: dict, image: Path | None = None) -> dict | None:
+        """One agent job without tools on the run's CLI, for a sampler (`SampleContext.ask`):
+        the answer shaped by `schema`, or None when the job failed. Its cost and tokens go to
+        the ledger."""
+        t = self.iteration
+        with _ASKS_LOCK:  # the n-th ask of an iteration keeps its name: a resume reuses it
+            n = self._asks[t] = self._asks.get(t, -1) + 1
+        run_dir = self.it_dir() / "runs" / "ask" / f"a{t}_{n:02d}"
+        res = self.run(self.unit_job(prompt, run_dir, schema, image=image))
+        if run_dir.name not in self.accounted_jobs():
+            self.ledger_jobs("ask", {run_dir.name: res})
+        return res.data if res.ok else None
 
     def rng(self, salt: int = 0, t: int | None = None) -> np.random.Generator:
         it = self.iteration if t is None else int(t)

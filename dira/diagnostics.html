@@ -46,11 +46,6 @@ h4{margin:16px 0 4px;font-size:13px;color:var(--ink2)}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:radial-gradient(circle at 50% 50%,var(--c) 0,var(--c) 45%,transparent 100%)}
 .stk{display:inline-block;width:11px;height:11px;border-radius:2px 2px 4px 2px;background:var(--c);transform:rotate(-8deg);box-shadow:0 1px 2px rgba(0,0,0,.25)}
 #legend .dot{width:12px;height:12px}
-.verdict{padding:10px 12px;cursor:pointer;display:none}
-.verdict .hero{font-size:22px;font-weight:600;line-height:1}
-.verdict .hero small{font-size:12px;color:var(--mute);font-weight:400;margin-left:4px}
-.verdict p{margin:6px 0 0;font-size:12.5px;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.verdict:hover p{-webkit-line-clamp:unset}
 #agents{padding:8px 10px 10px;font-size:12px;display:none;flex-direction:column;gap:2px;max-height:260px;overflow-y:auto}
 #agents button.on{background:var(--bg2)}
 #agents button b{color:var(--ink);font-weight:600;font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
@@ -137,7 +132,6 @@ rect.span:hover{stroke:#000;stroke-width:1.2}
       <div id="tip" hidden></div>
     </div>
     <div class="side">
-      <div id="verdict" class="verdict glass"></div>
       <div id="agents" class="glass"></div>
       <div id="legend" class="glass"></div>
       <div id="classes"></div>
@@ -175,30 +169,24 @@ if (typeof L === 'undefined') {
   return;
 }
 // every kind of record, in legend order, on a flat palette of five colors
-const C = {unsure: '#1e8bff', pick: '#9a9a96', wrong: '#e5322d', note: '#f5a300', judge: '#8b5cf6', doc: '#3d3d3b'};
+const C = {unsure: '#1e8bff', pick: '#9a9a96', note: '#f5a300', doc: '#3d3d3b'};
 const KIND = {
   label:     {act: 'Label',     c: C.unsure, g: '?'},
-  review:    {act: 'Review',    c: C.wrong,  g: '!'},
   note:      {act: 'Note',      c: C.note,   g: '✎'},
-  judge:     {act: 'Finding',   c: C.judge,  g: '★'},
-  explore:   {act: 'Explore',   c: C.judge,  g: '◎'},
   brief:     {act: 'Brief',     c: C.doc,    g: '☰'},
 };
 const SEEN = new Set();
 for (const e of D.events) if (e.kind) { SEEN.add(e.kind); KIND[e.kind] ??= {act: e.kind, c: C.pick, g: '·'}; }
 const KINDS = Object.keys(KIND);
-const TASKS = new Set(D.task_kinds);
+const TASKS = new Set(['label']);
 const COLOR = Object.fromEntries(KINDS.map(k => [k, KIND[k].c]));
 const RGB = Object.fromEntries(KINDS.map(k => [k, [1, 3, 5].map(i => parseInt(COLOR[k].slice(i, i + 2), 16))]));
 const rgba = (k, a) => `rgba(${RGB[k][0]},${RGB[k][1]},${RGB[k][2]},${a})`;
-const BASE_R = {label: 9.5, explore: 11, review: 10};
+const BASE_R = {label: 9.5};
 const STICKER = 26;  // px at the fitted zoom
 const REC = Object.fromEntries(D.records.map(r => [r.id, r]));
 const EV_OF = {};
 for (const e of D.events) (EV_OF[e.id] ??= []).push(e);
-const moved = e => e.next;  // the task a defended review moved its holder to
-const defense = e => e.op === 'review' && moved(e);
-const fixing = d => d === 'correct';
 const LAST_IT = D.events.reduce((m, e) => Math.max(m, e.it), 0);
 const PRESENT = KINDS.filter(k => SEEN.has(k) && k !== 'brief');  // the brief has its own legend row
 const clock = t => new Date(t * 1000).toISOString().slice(11, 19);
@@ -206,7 +194,6 @@ const secs = s => s == null ? '' : s >= 60 ? `${Math.floor(s / 60)} min ${Math.r
 const usd = x => x ? `$${x.toFixed(2)}` : '';
 const hash32 = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
 const labelOf = t => /^label: /.test(t || '') ? t.slice(7).split('.')[0] : null;
-const VERDICT = /^score \d+\/10\.?\s*(?:improve:)?\s*/;  // the judge's summary line; its score rides on the record
 const ID = /^M\d{4}$/;
 
 /* ---------- geometry: the region's corners (WGS84, or a unit square without geography) */
@@ -368,7 +355,7 @@ function stickerPath(ctx, S) {
 }
 function drawSticker(ctx, k) {
   const s = k.s, lit = s.id === selected || s.id === hover, fresh = s.it === cur, S = lit ? stickerPx * 1.12 : stickerPx;
-  const glyph = REC[s.id].score ?? KIND[s.kind].g;
+  const glyph = KIND[s.kind].g;
   ctx.save(); ctx.translate(k.x, k.y); ctx.rotate(k.rot);
   ctx.globalAlpha = (fresh ? 1 : 0.78) * (s.status === 'open' ? 0.8 : 1);
   ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = lit ? 12 : 6; ctx.shadowOffsetY = 2;
@@ -470,7 +457,7 @@ function drawGrid(ctx, size) {
   }
 }
 
-/* ---------- panel: scrubber, phase, verdict, the iteration's agents, the legend */
+/* ---------- panel: scrubber, phase, the iteration's agents, the legend */
 function show(k) { cur = k; refresh(); }
 const ITS = [];
 for (let k = 0; k <= LAST_IT; k++) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => show(k); $('#its').appendChild(b); ITS.push(b); }
@@ -487,16 +474,12 @@ function renderPanel() {
   const evs = D.events.filter(e => e.it === cur);
   const last = evs[evs.length - 1];
   $('#phase').textContent = `iteration ${cur}` + (last ? ` · ${clock(evs[0].t)} → ${clock(last.t)} UTC · ${evs.length} events` : '');
-  const v = D.records.find(r => r.kind === 'judge' && r.path === '' && EV_OF[r.id][0].it === cur && st.has(r.id));
-  const vd = $('#verdict');
-  vd.style.display = v ? 'block' : 'none';
-  if (v) { vd.dataset.id = v.id; vd.innerHTML = `<div class="hero">${esc(v.score ?? '?')}<small>/ 10 · judge</small></div><p>${esc(v.text.replace(VERDICT, ''))}</p>`; }
   const keys = (JOBS_AT[cur] || []).slice().sort();
   const ag = $('#agents');
   ag.style.display = keys.length ? 'flex' : 'none';
   ag.innerHTML = `<div class="t">Agents of iteration ${cur} <span class="small">· ${keys.length}</span></div>` + keys.map(key => {
     const j = D.jobs[key], a = j.answer || {};
-    const what = j.stage === 'judge' ? `judge · score ${esc(a.score ?? '?')}` : a.label ? `${sw(a.label)}${esc(a.label)} <span class="small">${esc(a.confidence || '')}</span>` : `<span class="${j.ok ? 'small' : 'bad'}">${j.ok ? 'no label' : 'failed'}</span>`;
+    const what = j.stage === 'ask' ? 'sampler job' : a.label ? `${sw(a.label)}${esc(a.label)} <span class="small">${esc(a.confidence || '')}</span>` : `<span class="${j.ok ? 'small' : 'bad'}">${j.ok ? 'no label' : 'failed'}</span>`;
     return `<button data-job="${esc(key)}"><b>${esc(key)}</b><span>${what}</span><span class="r">${secs(j.wall_s)}</span></button>`;
   }).join('');
   markJob();
@@ -511,7 +494,6 @@ $('#legend').addEventListener('click', e => {
   rebuild();
 });
 $('#agents').addEventListener('click', e => { const b = e.target.closest('[data-job]'); if (b) openJob(b.dataset.job); });
-$('#verdict').onclick = () => open($('#verdict').dataset.id);
 document.addEventListener('keydown', e => {
   if (e.target.closest('input,textarea')) return;
   if (e.key === 'ArrowRight' && cur < LAST_IT) show(cur + 1);
@@ -555,7 +537,7 @@ let cid = 0;
 const clamp = (html, long) => long ? `<div class="clamp" id="c-${++cid}">${html}</div><button class="more" data-more="c-${cid}">more</button>` : html;
 const para = t => esc(t).replace(/\n{2,}/g, '</p><p>').replace(/\n/g, '<br>');
 const kindTag = k => `<span class="tag k" style="background:${COLOR[k]}">${esc(KIND[k].act)}</span>`;
-const roleOf = j => j.stage === 'judge' ? 'judge' : 'labeler';
+const roleOf = j => j.stage === 'ask' ? 'sampler job' : 'labeler';
 const statusTag = j => j.ok ? '<span class="tag ok">ok</span>' : '<span class="tag warn">failed</span>';
 const header = (chips, title, sub) => `<button class="close" aria-label="close">×</button><div class="chips">${chips}</div><div class="title">${title}</div><div class="small">${sub}</div>`;
 const markJob = () => { for (const b of $$('#agents [data-job]')) b.classList.toggle('on', b.dataset.job === selectedJob); };
@@ -580,8 +562,6 @@ function open(id) {
   if (opened.length > 1) parts.push(`<div class="small">openings: ${opened.map(o => `${esc(KIND[o.kind].act)} (iteration ${o.it})`).join(' → ')}</div>`);
   const here = r.path === '' ? [] : D.records.filter(x => x.id !== id && x.path === r.path && st.has(x.id));
   if (here.length) parts.push(`<div class="small" style="margin-top:8px">also at ${esc(r.path)}</div><div class="here">${here.map(x => link(x.id)).join('')}</div>`);
-  const sims = EV_OF[id].filter(defense).map(moved);
-  if (sims.length) parts.push(`<div class="small" style="margin-top:8px">labeled after the defense: ${sims.map(link).join(' ')}</div>`);
   parts.push('<h4>timeline</h4>');
   const seen = new Set();
   for (const e of EV_OF[id]) {
@@ -614,9 +594,8 @@ function evCard(e) {
   let body = '';
   if (e.op === 'claim') body = esc(e.reason || '');
   else if (e.op === 'done') { const l = labelOf(e.text); body = l ? `<b>${sw(l)}${esc(l)}</b>${esc(e.text.slice(e.text.indexOf('.') + 1))}` : esc(e.text || ''); }
-  else if (e.op === 'review') body = `<span class="tag ${fixing(e.decision) ? 'warn' : 'ok'}">${esc(e.decision)}</span>${esc(e.reason || '')}${moved(e) ? `<div class="small" style="margin-top:4px">then labeled ${link(moved(e))}</div>` : ''}`;
   else if (e.op === 'locate') body = `${esc(m.where ? 'at the ' + m.where + ' of view ' + e.path : 'placed at ' + e.path)}${m.reason ? '<div>' + esc(m.reason) + '</div>' : ''}`;
-  else if (e.op === 'reopen') body = `came back as <b>${esc(KIND[e.kind].act)}</b> for iteration ${e.it}${m.label ? `: labeled ${sw(m.label)}${esc(m.label)}, model says ${sw(m.model)}${esc(m.model)} (${Number(m.oof_confidence).toFixed(2)})` : ''}`;
+  else if (e.op === 'reopen') body = `came back as <b>${esc(KIND[e.kind].act)}</b> for iteration ${e.it}${m.hint ? `: ${esc(m.hint)}` : ''}`;
   else if (e.op === 'add') body = TASKS.has(e.kind) ? `posted as <b>${esc(KIND[e.kind].act)}</b>${e.path ? ' at ' + esc(e.path) : ''}` : `filed at ${esc(e.path || 'the whole region')}`;
   else if (e.op === 'release') body = 'released: the holder failed';
   const actor = e.job && D.jobs[e.job] ? `<button class="tag" data-job="${esc(e.job)}">${esc(who)}</button>` : esc(who);
@@ -625,20 +604,15 @@ function evCard(e) {
 function session(key, r) {
   const j = D.jobs[key], ev = EV_OF[r.id].filter(x => x.job === key);
   const mine = new Set(ev.map(x => x.step));  // the calls that wrote this record
-  // a defense moves the agent to a new site: the mistake's session ends at the review call and the new task's starts there
-  const left = ev.find(x => defense(x) && x.step != null);
-  const born = ev.find(x => x.op === 'add' && x.step != null);  // a labeler opens a task only by defending a mistake
-  const lo = born ? born.step : 0, hi = left ? left.step + 1 : j.steps.length;
-  const steps = j.steps.slice(lo, hi).map((s, i) => stepCard(s, mine.has(lo + i), r.kind)).join('');
-  const foot = [secs(j.wall_s), usd(j.usd), j.model, left ? 'up to the defense' : born ? 'from the defense on' : ''].filter(Boolean).join(' · ');
-  return `<details class="sess"><summary>agent <b>${esc(key)}</b> · ${roleOf(j)} ${statusTag(j)}${!j.ok && j.note ? ' ' + esc(j.note) : ''}<span class="small"> · ${esc(foot)}</span> · <button class="tag" data-job="${esc(key)}">open</button></summary>${steps || '<div class="small" style="padding:8px 0">no stream or tool log</div>'}${j.answer && !left ? answerCard(j) : ''}</details>`;
+  const steps = j.steps.map((s, i) => stepCard(s, mine.has(i), r.kind)).join('');
+  const foot = [secs(j.wall_s), usd(j.usd), j.model].filter(Boolean).join(' · ');
+  return `<details class="sess"><summary>agent <b>${esc(key)}</b> · ${roleOf(j)} ${statusTag(j)}${!j.ok && j.note ? ' ' + esc(j.note) : ''}<span class="small"> · ${esc(foot)}</span> · <button class="tag" data-job="${esc(key)}">open</button></summary>${steps || '<div class="small" style="padding:8px 0">no stream or tool log</div>'}${j.answer ? answerCard(j) : ''}</details>`;
 }
 const TOOL = {  // name -> (args) -> [head, body]: the labeler tools whose arguments tell the story
   read_memory: a => [a.path ? `view ${esc(a.path)}` : [a.kind, a.creator, a.id].filter(Boolean).map(esc).join(' · ') || 'digest', ''],
   claim_task: a => [(a.tasks || []).map(esc).join(', ') || (a.x != null ? `pin at ${a.x}%, ${a.y}%` : ''), ''],
   read: a => [[a.bands ? [].concat(a.bands).join(', ') : 'true color', a.buffer ? `${a.buffer} m` : '', a.path ? `view ${a.path}` : '', a.expression || '', a.stat || ''].filter(Boolean).map(esc).join(' · '), ''],
   write_memory: a => [a.path ? `view ${esc(a.path)}` : 'whole region', `<div>${esc(a.text || '')}</div>`],
-  review_mistake: a => ['', `<div><span class="tag ${fixing(a.decision) ? 'warn' : 'ok'}">${esc(a.decision)}</span>${esc(a.reason || '')}</div>`],
 };
 function stepCard(s, mine, kind) {
   if (s.k === 'think') return s.opaque ? `<div class="card think"><span class="small">reasoning kept private by the model</span></div>` : `<div class="card think"><div class="ch">reasoning</div>${clamp(`<div>${para(s.text)}</div>`, (s.text || '').length > 500)}</div>`;
@@ -655,8 +629,8 @@ function stepCard(s, mine, kind) {
 }
 function answerCard(j) {
   const a = j.answer;
-  if (j.stage !== 'judge') return `<div class="card answer"><div class="ch">answer</div><div>${sw(a.label)}<b>${esc(a.label)}</b> <span class="tag">${esc(a.confidence)}</span></div>${a.reason ? `<p style="margin:4px 0 0">${esc(a.reason)}</p>` : ''}</div>`;
-  return `<div class="card answer"><div class="ch">score</div><div style="font-size:22px;font-weight:600">${esc(a.score)}<span class="small"> / 10</span></div><p style="margin:4px 0 0">${esc(a.improve || a.notes || '')}</p></div>`;
+  if (a.label !== undefined) return `<div class="card answer"><div class="ch">answer</div><div>${sw(a.label)}<b>${esc(a.label)}</b> <span class="tag">${esc(a.confidence)}</span></div>${a.reason ? `<p style="margin:4px 0 0">${esc(a.reason)}</p>` : ''}</div>`;
+  return `<div class="card answer"><div class="ch">answer</div><pre>${esc(JSON.stringify(a, null, 1))}</pre></div>`;
 }
 function imgs(list) { return `<div class="imgs">${list.map(i => `<div><a href="${esc(i.src)}" target="_blank" rel="noopener"><img src="${esc(i.src)}" loading="lazy" alt=""></a><div class="cap">${esc(i.cap)}</div></div>`).join('')}</div>`; }
 drawer.addEventListener('click', e => {
@@ -677,7 +651,7 @@ if (H.id && REC[H.id]) open(H.id); else if (H.job && D.jobs[H.job]) openJob(H.jo
 (function profile() {
   const P = D.profile, K = D.constants || {};
   const COLORS = {boot: '#b8b8b8', model: '#4c78a8', tool: '#59a14f', exit: '#8c8c8c', job: '#eeeeee',
-    seed: '#9c755f', label: '#4c78a8', features: '#f28e2b', train: '#f28e2b', judge: '#e15759', sample: '#bab0ab', next: '#bab0ab'};
+    first: '#9c755f', label: '#4c78a8', features: '#f28e2b', train: '#f28e2b', sample: '#bab0ab', next: '#bab0ab'};
   const JOBCATS = ['boot', 'model', 'tool', 'exit'];
   const fmt = s => s >= 100 ? s.toFixed(0) + ' s' : s >= 10 ? s.toFixed(1) + ' s' : s.toFixed(2) + ' s';
   const pct = (a, b) => b > 0 ? (100 * a / b).toFixed(0) + '%' : '';
@@ -689,7 +663,7 @@ if (H.id && REC[H.id]) open(H.id); else if (H.job && D.jobs[H.job]) openJob(H.jo
   const segs = spans.filter(s => s.lane !== 'head' && s.cat !== 'job');
   const total = P.t1 - P.t0;
   $('#psub').textContent = spans.length
-    ? `${fmt(total)} wall, ${jobSpans.length} agent jobs · runner ${K.runner} · labelers ${K.model} · judge ${K.judge_model} · workers ${K.workers} · batch ${K.batch_size}`
+    ? `${fmt(total)} wall, ${jobSpans.length} agent jobs · runner ${K.runner} · model ${K.model} · workers ${K.workers} · batch ${K.batch_size}`
     : 'no timings yet: the profile fills in once the first stage finishes';
 
   const byStage = {};
@@ -715,7 +689,7 @@ if (H.id && REC[H.id]) open(H.id); else if (H.job && D.jobs[H.job]) openJob(H.jo
       <td class="n">${r.inner ? fmt(r.pre) : ''}</td><td class="n">${r.inner ? fmt(r.inner) : ''}</td><td class="n">${r.inner ? fmt(r.post) : ''}</td></tr>`).join('');
 
   const catRows = [];
-  for (const stage of ['label', 'judge']) {
+  for (const stage of ['label', 'ask']) {
     const js = jobSpans.filter(j => j.stage === stage);
     if (!js.length) continue;
     const longest = js.reduce((a, b) => dur(b) > dur(a) ? b : a);

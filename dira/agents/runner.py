@@ -6,8 +6,8 @@
 Every job owns a run directory: prompt.md, the runner's config files, cc.jsonl, cc.err,
 result.json. A finished result.json is never rerun. The CLI runs from an empty scratch cwd
 outside any repository so it loads no workspace instructions or MCP servers; every path on its
-command line is absolute. A labeler whose unit server never logged a call has answered blind, and
-that answer is never a label.
+command line is absolute. A labeler whose tool server never logged a call has answered blind,
+and that answer is never a label. A job's cost is what its CLI reports; DIRA keeps no prices.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,25 +31,6 @@ if TYPE_CHECKING:
     from dira.agents.runners.base import Runner
 
 MCP_NAME = "unit"
-# USD per million tokens: (input, output, cache read, cache write); reasoning is part of output.
-# Public list prices read on PRICE_DATE (OpenAI: developers.openai.com/api/docs/pricing;
-# Anthropic: platform.claude.com/docs/en/about-claude/pricing, 5-minute cache writes). A model
-# missing here runs with cost None. Prompts past a long-context threshold (Claude Haiku 5.5: 100K
-# tokens; GPT: 272K) pay more; these are the short-prompt prices.
-PRICE_DATE = "2026-10-19"
-PRICES_PER_M: dict[str, tuple[float, float, float, float]] = {
-    "gpt-6-astra": (10.0, 50.0, 1.0, 12.5),
-    "gpt-6.1-sol": (2.0, 10.0, 0.1, 2.5),
-    "gpt-6-luna": (0.1, 0.5, 0.01, 0.125),
-    "gpt-5.6-sol": (4.0, 20.0, 0.4, 5.0),
-    "gpt-5.6-luna": (0.2, 1.2, 0.02, 0.25),
-    "claude-opus-5.5": (4.0, 20.0, 0.2, 5.0),
-    "claude-sonnet-5.5": (2.0, 10.0, 0.1, 2.5),
-    "claude-haiku-5.5": (0.1, 0.5, 0.01, 0.125),
-    "claude-opus-5": (5.0, 25.0, 0.5, 6.25),
-    "claude-sonnet-5": (2.0, 10.0, 0.2, 2.5),
-}
-ALIASES = {"opus": "claude-opus-5", "sonnet": "claude-sonnet-5"}  # the Claude CLI's short names
 TOKEN_KEYS = ("input", "output", "cache_read", "cache_write", "reasoning")
 RETRYABLE = ("rate", "overloaded", "529", "No such tool", "429", "too many requests")
 # CLIs list models at startup; ~100 simultaneous starts get 429 there. Back off and retry.
@@ -66,13 +46,10 @@ _DECODER = json.JSONDecoder()
 
 @dataclass(frozen=True)
 class McpSpec:
-    """The per-job unit server as a CLI-neutral spec; each runner writes its own config format.
-    A `url` (with `headers`) is a streamable-HTTP server the run shares; otherwise `command` and
-    `args` launch a stdio server for the job."""
+    """A job's tool server: the run's streamable-HTTP server at `url`, the job named by
+    `headers`; each runner writes it in its own config format."""
 
-    command: str = ""
-    args: tuple[str, ...] = ()
-    url: str | None = None
+    url: str
     headers: tuple[tuple[str, str], ...] = ()
 
 
@@ -83,14 +60,14 @@ class Job:
     schema: dict
     mcp: McpSpec | None = None
     tools: tuple[str, ...] = ()
-    image: Path | None = None  # the judge's one sheet
+    image: Path | None = None  # one image the agent reads, for a job without tools
 
 
 @dataclass
 class Result:
     ok: bool
     data: dict | None
-    cost_usd: float | None = None  # None: the CLI reported no price and the model has no row
+    cost_usd: float | None = None  # None: the CLI reported no cost
     premium_requests: int = 0
     tokens: dict = field(default_factory=lambda: dict.fromkeys(TOKEN_KEYS, 0))
     wall_s: float = 0.0
@@ -100,7 +77,6 @@ class Result:
     t_end: float = 0.0
     runner: str = ""
     model: str = ""
-    price_date: str = ""  # the PRICE_DATE the table price was read on; "" for older results
 
 
 @dataclass
@@ -135,6 +111,15 @@ def cached_result(run_dir: Path) -> Result | None:
     return None
 
 
+def sum_tokens(counts) -> dict[str, int]:
+    """Token counts added up by kind (input, output, cache reads and writes, reasoning)."""
+    out = dict.fromkeys(TOKEN_KEYS, 0)
+    for c in counts:
+        for k, v in (c or {}).items():
+            out[k] = out.get(k, 0) + int(v or 0)
+    return out
+
+
 def read_jsonl(path: Path) -> list[dict]:
     out: list[dict] = []
     if not path.exists():
@@ -167,19 +152,6 @@ def last_json_object(text: str) -> dict | None:
             return obj
         i = text.rfind("{", 0, i)
     return None
-
-
-def priced_model(model: str | None) -> str:
-    """The price table's name for a model: lower case, a CLI alias resolved."""
-    m = str(model or "").strip().lower()
-    return ALIASES.get(m, m)
-
-
-def price(tokens: dict, model: str | None) -> float | None:
-    rates = PRICES_PER_M.get(priced_model(model))
-    if rates is None:
-        return None
-    return sum(tokens.get(k, 0) * r for k, r in zip(TOKEN_KEYS[:4], rates)) / 1e6
 
 
 def retryable_text(*texts: str) -> bool:
@@ -257,9 +229,6 @@ def kill_live(grace_s: float = 5.0) -> None:
         LIVE.discard(pgid)
 
 
-Attempt = Callable[[Job, "Runner", str | None, str, float, str], tuple[int, str]]
-
-
 def cli_attempt(
     job: Job, runner: Runner, model: str | None, effort: str, timeout_s: float, suffix: str
 ) -> tuple[int, str]:
@@ -283,11 +252,9 @@ def run_job(
     effort: str = "high",
     timeout_s: float = 600,
     max_attempts: int = 2,
-    attempt_fn: Attempt | None = None,
 ) -> Result:
-    """`attempt_fn` runs one try (default: a CLI process per try, `cli_attempt`; a session of a
-    long-lived process, `acp.Pool.attempt`); the retry ladder, the answer's schema check and the
-    evidence rule are the same either way."""
+    """Run `job` as one CLI process per try (`cli_attempt`), with retries, the answer's schema
+    check and the evidence rule."""
     model = model or runner.default_model
     job.run_dir = Path(job.run_dir).resolve()
     if job.image is not None:
@@ -297,11 +264,9 @@ def run_job(
         return cached
     job.run_dir.mkdir(parents=True, exist_ok=True)
     (job.run_dir / "prompt.md").write_text(runner.prompt(job))
-    if attempt_fn is None:
-        runner.prepare(job)  # the CLI's config files: a session reads none of them
+    runner.prepare(job)  # the CLI's config files
     t0 = time.time()
     res = Result(ok=False, data=None, t_start=round(t0, 3), runner=runner.name, model=model or "")
-    res.price_date = PRICE_DATE
     limit = max_attempts
     attempt = 0
     while attempt < limit:
@@ -309,13 +274,13 @@ def run_job(
         res.attempts = attempt
         suffix = "" if attempt == 1 else f".attempt{attempt}"
         before = tool_lines(job.run_dir)
-        code, stderr = (attempt_fn or cli_attempt)(job, runner, model, effort, timeout_s, suffix)
+        code, stderr = cli_attempt(job, runner, model, effort, timeout_s, suffix)
         if stderr == "killed":
             res.note = "stopped"
             break
         events = read_jsonl(job.run_dir / f"cc{suffix}.jsonl")
         p = runner.parse(job, code, stderr, events, model)
-        res.tokens = {k: res.tokens.get(k, 0) + int(p.tokens.get(k, 0) or 0) for k in TOKEN_KEYS}
+        res.tokens = sum_tokens([res.tokens, p.tokens])
         res.premium_requests += p.premium_requests
         if p.cost_usd is not None:
             res.cost_usd = (res.cost_usd or 0.0) + p.cost_usd
@@ -324,11 +289,11 @@ def run_job(
             data = last_json_object(p.text)
         failed = p.tool_failure
         if not failed and job.tools and tool_lines(job.run_dir) == before:
-            failed = "no call reached the unit server"
+            failed = "no call reached the tool server"
         if failed:
             # The agent answered without ever seeing the site; never accept that as a label.
             # Startup contention causes this, so allow one more try than other failures get.
-            res.note = f"unit server: {failed}"[:300]
+            res.note = f"tool server: {failed}"[:300]
             data = None
             limit = max(limit, max_attempts + 1)
         elif data is not None:

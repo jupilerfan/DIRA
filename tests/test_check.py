@@ -16,7 +16,7 @@ PARTS = (
     PIPELINE
     + """
 from dira import Pipeline  # noqa: E402
-from tests.fixtures.parts import Disputed, Forest, Judge, LeastSure, UnitMeans, World  # noqa: E402
+from tests.fixtures.parts import Asker, Disputed, Forest, LeastSure, UnitMeans, World  # noqa: E402
 
 
 def build(cfg):
@@ -25,11 +25,10 @@ def build(cfg):
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
-        subclasses=dict(p.get("subclasses", {})),
         datasets=[data],
         encoder=UnitMeans(data),
         trainer=Forest(),
-        samplers=[Judge(), Disputed(), LeastSure()],
+        samplers=[Asker(), Disputed(), LeastSure()],
     )
 """
 )
@@ -41,10 +40,10 @@ def test_the_test_pipeline_passes(project_dir):
     assert out["dataset"]["side"] == 64 and out["dataset"]["n_tiles"] == 16
     assert out["encoder"]["shape"] == [64 * 64, 3] and out["encoder"]["nan_share"] == 0.0
     assert out["trainer"]["proba_shape"] == [40, 4]
-    assert out["sampler"]["names"] == ["Judge", "Disputed", "LeastSure"]
+    assert out["sampler"]["names"] == ["Asker", "Disputed", "LeastSure"]
     assert 1 <= out["sampler"]["picked"] <= out["sampler"]["asked"] == 10
-    assert out["untested"] == ["labelers", "Judge", "Disputed"]  # they need the live run
-    assert {"read_s", "view_s", "encode_s", "fit_s", "cv_s"} <= out["timings"].keys()
+    assert out["untested"] == ["labelers", "Asker", "Disputed"]  # they need the live run
+    assert {"read_s", "view_s", "encode_s", "fit_s"} <= out["timings"].keys()
     assert out["timings"]["read_s"] < 0.5
 
 
@@ -104,33 +103,22 @@ class Random(dira.Sampler):
 
 def test_a_fixed_site_list_anywhere_on_the_grid_passes(project_dir):
     cfg = project_dir
-    src = PARTS.replace("samplers=[Judge(), Disputed(), LeastSure()]", "samplers=[Listed()]")
+    src = PARTS.replace("samplers=[Asker(), Disputed(), LeastSure()]", "samplers=[Listed()]")
     src += """
 
 import dira.samplers  # noqa: E402
 
 
 class Listed(dira.Sampler):
-    seeds = True
-
-    def pick(self, ctx, n):
+    def first(self, ctx, n):
         return [dira.samplers.Pick(u) for u in (64 * 64 - 1, 64 * 64 - 70)]  # the last tile
+
+    pick = first
 """
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
     assert out["ok"], out["errors"]
-    assert out["sampler"]["picked"] == 2
-
-
-def test_subclasses_must_hang_off_a_class(tmp_path, world):
-    from tests.conftest import make_project_dir
-
-    cfg = make_project_dir(tmp_path / "a", world, subclasses={"meadow": ["hay"]})
-    out = check.check(cfg)
-    assert not out["ok"] and "subclasses of 'meadow': not a class" in out["errors"][0]
-    cfg = make_project_dir(tmp_path / "b", world, subclasses={"field": ["hay", "water"]})
-    out = check.check(cfg)
-    assert not out["ok"] and "subclass 'water' is already a class" in out["errors"][0]
+    assert out["sampler"]["picked"] == 2 and out["sampler"]["first"] == 2
 
 
 @pytest.mark.parametrize("parent", [dira.Encoder, dira.Trainer, dira.Sampler])

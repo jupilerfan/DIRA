@@ -43,7 +43,6 @@ def build(cfg) -> Pipeline:
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
-        subclasses=dict(p.get("subclasses", {})),
         datasets=[data],
         encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
         trainer=RandomForestTrainer(n_estimators=300),

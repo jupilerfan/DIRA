@@ -1,22 +1,24 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Parallel labeling: one headless sub-agent per open task due this iteration; each claims one
-label task in the spatial memory and answers with a class. The newest label at a unit wins; the
-unit's earlier labels stay in labels.parquet as history (`dropped`)."""
+"""Parallel labeling: one headless sub-agent per open task due this iteration; the harness
+claims each job's task in the spatial memory and gives it in the prompt, and the job answers with a
+class. The newest label at a unit wins; the unit's earlier labels stay in labels.parquet as
+history (`dropped`)."""
 
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 
 import pandas as pd
 
-from dira import memory, meta
+from dira import memory, meta, spatial
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.memory import Memory
-from dira.project import LABEL_COLUMNS, LABELER_TOOLS, Project
+from dira.project import LABEL_COLUMNS, LABELER_TOOLS, PIN, Project
 
 
 def import_run(project: Project, donor: Path) -> dict:
@@ -62,8 +64,8 @@ def import_run(project: Project, donor: Path) -> dict:
 def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Result]:
     """Finished jobs of an interrupted run are reused until the ledger accounts for them (a
     task marked done before its label and cost were written is ingested again), stale claims
-    released; then one fresh job per open task due by this iteration, each briefed in its
-    prompt."""
+    released; then one fresh job per open task due by this iteration, the task claimed for it and
+    given in its prompt. Only a job with a region task gets `pin`."""
     results: dict[str, runner.Result] = {}
     t, accounted = project.iteration, project.accounted_jobs()
     for rec in mem.tasks("claimed", "done", st=mem.state()):
@@ -79,11 +81,15 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
     due = [x for x in mem.tasks("open", st=st) if x.iteration <= t]
     start = len(list(run_root.glob("j*"))) if run_root.exists() else 0  # job ids: j<t>_<n>
     jobs = []
+    earlier = functools.partial(spatial.earlier_labels, project)
     for i, rec in enumerate(due, start):
         job = f"j{t}_{i:02d}"
-        briefing = "\n".join(memory.briefing(mem, job, st))
-        prompt = prompts.labeler(pipeline, briefing)
-        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, LABELER_TOOLS))
+        rec = mem.claim(rec.id, job)
+        region = rec.unit is None
+        briefing = "\n".join(memory.briefing(mem, job, pipeline.dataset, earlier))
+        prompt = prompts.labeler(pipeline, briefing, region)
+        tools = LABELER_TOOLS if region else tuple(x for x in LABELER_TOOLS if x != PIN)
+        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, tools))
     if jobs:
         results |= fan_out(jobs, workers=int(project.k["workers"]), run=project.run)
     return results
@@ -97,16 +103,15 @@ def label(project: Project) -> dict:
     claims = mem.claims()
     codes = pipeline.codes()
     rows = []
-    n = dict.fromkeys(("failed", "unclaimed", "unlocated"), 0)
+    n = dict.fromkeys(("failed", "unlocated"), 0)
     for job, res in results.items():
         rec = claims.get(job)
-        if not res.ok:
-            n["failed"] += 1  # the task stays open and is offered again
-            if rec is not None and rec.status == "claimed":
-                mem.release(rec.id)
-            continue
         if rec is None:
-            n["unclaimed"] += 1  # answered without a claim: no unit to attach the label to
+            continue  # never: the harness claims a task for every job it starts
+        if not res.ok:
+            n["failed"] += 1  # the task goes back to open for the next iteration
+            if rec.status == "claimed":
+                mem.release(rec.id)
             continue
         if rec.status == "open":
             continue  # reopened for a later iteration since this job finished: nothing to attach

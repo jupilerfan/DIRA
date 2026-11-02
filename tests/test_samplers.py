@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dira import sample
+from dira import loop, sample
 from dira.memory import Memory
 from dira.project import LABEL_COLUMNS
 from dira.samplers import Pick, SampleContext, Sampler, fill
@@ -149,13 +149,13 @@ def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_pro
     fabricate(p, n_mistakes=0, units=sites[:batch])
     for x in first:  # labeled: no longer queued
         m = Memory(p.root)
-        m.pick([x.id], "j0")
+        m.claim(x.id, "j0")
         m.done(x.id, "j0", "label: water (high).")
     res = sample.sample(p)
     assert res["new_sites"] == sites[batch:] and list(res["tasks"]) == ["Listed"]
 
 
-def test_a_stopping_iteration_asks_no_sampler(synthetic_project):
+def test_a_stopping_iteration_asks_no_sampler(synthetic_project, monkeypatch):
     class Costly(Sampler):
         def pick(self, ctx, n):
             raise AssertionError("asked on a stopping iteration")
@@ -164,5 +164,7 @@ def test_a_stopping_iteration_asks_no_sampler(synthetic_project):
     p.pipeline.samplers = [Costly()]
     fabricate(p, n_mistakes=0)
     p.meta["constants"]["n_max"] = 1  # the label cap is reached
-    res = sample.sample(p)
-    assert res["stop"] and "label budget" in res["reason"]
+    monkeypatch.setattr(loop, "label", lambda project: {})
+    out = loop.iterate(p)
+    assert out["stop"]["stop"] and "label budget" in out["stop"]["reason"]
+    assert "sample" not in out and (p.it_dir(0) / "stop.json").exists()

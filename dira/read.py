@@ -49,8 +49,8 @@ def near(a: tuple[float, float], b: tuple[float, float], m: float) -> bool:
 
 
 class Places:
-    """Where one job's `read` may go, its allow list. The site (the held task's unit, set by a
-    claim or a pin) takes every dataset; any other point takes every dataset that is
+    """Where one job's `read` may go, its allow list. The site (the held task's unit, set at
+    the job's start or by a pin) takes every dataset; any other point takes every dataset that is
     not `site_only`. A point within one unit of the site reads the site."""
 
     def __init__(self, ds: Dataset):
@@ -72,7 +72,7 @@ class Places:
 
     def where(self, d: Dataset) -> str:
         if self.center is None:
-            return "no place to read yet: claim a task with `claim_task` first"
+            return "no site yet: read views with a path, then `pin` your site"
         lon, lat = self.center
         return f"read {d.name} at your site, lon {lon:.5f}, lat {lat:.5f}"
 
@@ -106,7 +106,7 @@ def describe(
     site = (
         f"your site, lon {ll[0]:.5f}, lat {ll[1]:.5f}"
         if ll is not None
-        else "your site, the lon and lat `claim_task` gives"
+        else "your site, the lon and lat your task gives"
     )
     every = " (or a `path`, below)" if view_doc else ""
     lines.append(

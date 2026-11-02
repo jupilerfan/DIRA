@@ -37,15 +37,15 @@ def text(result) -> str:
 
 def test_header_routes_each_call_to_its_job(server, synthetic_project, tmp_path):
     p = synthetic_project
-    tid = Memory(p.root).add("label", "", "system", 0, unit=5)
+    m = Memory(p.root)
+    tid = m.add("label", "", "system", 0, unit=5)
+    m.claim(tid, "ja")  # the harness claims before the job starts; the job's id is its run dir's
     names = {t["name"] for t in post(server, "any", "tools/list", {})["tools"]}
-    assert names == {"read", "read_memory", "claim_task", "write_memory"}
+    assert names == {"read", "read_memory", "pin", "write_memory"}
     server.bind("a", tmp_path / "ja")
     server.bind("b", tmp_path / "jb")
-    granted = post(server, "a", "tools/call", {"name": "claim_task", "arguments": {"tasks": [tid]}})
-    assert not granted["isError"] and f"granted {tid}" in text(granted)
     unbound = post(server, "b", "tools/call", {"name": "read", "arguments": {}})
-    assert unbound["isError"] and "claim a task" in text(unbound)
+    assert unbound["isError"] and "no site yet" in text(unbound)
     lon, lat = p.pipeline.dataset.center(5)
     at_site = {"name": "read", "arguments": {"lon": lon, "lat": lat}}
     table = post(server, "a", "tools/call", at_site)
@@ -53,9 +53,7 @@ def test_header_routes_each_call_to_its_job(server, synthetic_project, tmp_path)
     nobody = post(server, "zzz", "tools/call", {"name": "read", "arguments": {}})
     assert nobody["isError"] and "bound to no job" in text(nobody)
     logged = lambda d: [json.loads(x)["tool"] for x in (d / "tools.jsonl").read_text().splitlines()]  # noqa: E731
-    assert logged(tmp_path / "ja") == ["claim_task", "read"] and logged(tmp_path / "jb") == ["read"]
-    held = Memory(p.root).held("ja")  # the job's id is its run dir's name
-    assert held is not None and held.id == tid
+    assert logged(tmp_path / "ja") == ["read"] and logged(tmp_path / "jb") == ["read"]
     server.unbind("a")
     gone = post(server, "a", "tools/call", {"name": "read", "arguments": {}})
     assert gone["isError"] and "bound to no job" in text(gone)

@@ -294,9 +294,12 @@ def test_tiled_loop_iteration_with_fake_agents(image, tmp_path, monkeypatch):
         units = np.load(d / domain.DOMAIN)
         summary = json.loads((d / "train.json").read_text())
         assert summary["domain_units"] == len(units) > 0
-        nxt = json.loads((d / "next.json").read_text())
-        fresh = np.array(nxt.get("uncertain", []), dtype=np.int64)  # the last one stops
-        assert np.isin(fresh, units).all()
+        if t == 0:  # the last iteration stops at max_iters and samples nothing
+            nxt = json.loads((d / "next.json").read_text())
+            assert np.isin(np.array(nxt["new_sites"], dtype=np.int64), units).all()
+        else:
+            assert json.loads((d / "stop.json").read_text())["stop"]
+            assert not (d / "next.json").exists()
         assert sorted(mapped(d)) == sorted(ds.tile_ids())  # max_tiles 0: all
         assert len(units) == len(ds.units_of_tiles(ds.tile_ids()))
     out = Path(p.meta["out_dir"])

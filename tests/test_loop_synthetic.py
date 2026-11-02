@@ -25,7 +25,6 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
         FAKE_ERROR="0.15",
         FAKE_ABSTAIN="0.05",
         FAKE_ASK=json.dumps(ASK),
-        FAKE_REGION="1",
     )
     p = synthetic_project
     t0 = time.time()
@@ -39,7 +38,7 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert it0["label"]["labeled"] + it0["label"]["abstained"] == batch
     assert it0["train"]["changed"] is None and log[1]["train"]["changed"] is not None
     nx = it0["sample"]
-    assert nx["stop"] is False and nx["n_region"] == 1 and nx["tasks"]["Asker"]
+    assert not it0["stop"]["stop"] and nx["n_region"] == 1 and nx["tasks"]["Asker"]
     assert nx["n_relabel"] == len(nx["tasks"].get("Disputed", []))
     assert len(nx["next_sites"]) == batch - 1
     s1 = log[1]["label"]
@@ -63,7 +62,6 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     open_ = m.tasks("open", st=st)
     assert p.iteration == 2 and len(open_) == batch and all(x.iteration == 2 for x in open_)
     assert {x.kind for x in m.records(st)} == {"brief", "note", "label"}
-    assert it0["label"]["unclaimed"] == 0
     prog = p.read_progress()
     assert prog["iterations_done"] == 2 and prog["finished"] is True
     out_dir = Path(p.meta["out_dir"])

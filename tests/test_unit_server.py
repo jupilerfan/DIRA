@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""A job's tools on the run's HTTP server: `read` bound by a claim plus the memory tools, through
-the MCP client library."""
+"""A job's tools on the run's HTTP server: `read` bound to the site of the task the harness claimed
+for the job, plus the memory tools, through the MCP client library."""
 
 import asyncio
 import base64
@@ -51,7 +51,7 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     tid = Memory(synthetic_project.root).add("label", "", "system", 0, unit=2000)
-    Memory(synthetic_project.root).pick([tid], run_dir.name)  # the job holds unit 2000
+    Memory(synthetic_project.root).claim(tid, run_dir.name)  # the job holds unit 2000
     env = _job(synthetic_project, run_dir)
 
     lon, lat = synthetic_project.pipeline.dataset.center(2000)
@@ -84,44 +84,35 @@ def test_memory_tools_over_http(synthetic_project, tmp_path):
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
     rb.mkdir()
+    m.claim(t1, ra.name)
+    m.claim(t2, rb.name)
     env_a, env_b = (_job(p, d) for d in (ra, rb))
     lon, lat = p.pipeline.dataset.center(7)
 
     async def fa(s):
         early = await s.call_tool("read", {})  # no place: lon and lat are required
         idx = await s.call_tool("read_memory", {})
-        c = await s.call_tool("claim_task", {"tasks": [t1]})
         rd = await s.call_tool("read", {"lon": lon, "lat": lat})
-        return early, idx, c, rd
+        return early, idx, rd
 
-    early, idx, c, rd = _call(env_a, fa)
-    assert early.is_error and "`claim_task`" in _text(early)
-    assert f"\n{t1} · label · unit: 7 · tile: r0c0" in _text(idx)
-    assert "claim with `claim_task`, ids in order of preference" in _text(idx)
-    assert not c.is_error and "unit: 7" in _text(c) and not rd.is_error
-    assert _text(c).startswith(f"granted {t1}\n# {t1} ")
+    early, idx, rd = _call(env_a, fa)
+    assert early.is_error and "give a place" in _text(early)
+    assert f"# Your task\n{t1} · label · unit: 7 · tile: r0c0" in _text(idx)
+    assert t2 not in _text(idx) and not rd.is_error  # only the job's own task
 
     async def fb(s):
-        bad = await s.call_tool("claim_task", {"tasks": [t1, t2]})
-        ok = await s.call_tool("claim_task", {"tasks": [t2]})
         post = await s.call_tool(
             "write_memory", {"text": "- shadows are still canopy", "path": "1"}
         )
         long = await s.call_tool("write_memory", {"text": " ".join(["w"] * 200), "path": "1"})
-        return bad, ok, post, long
+        return post, long
 
-    bad, ok, post, long = _call(env_b, fb)
-    assert not bad.is_error and _text(bad).startswith(f"granted {t2}; {t1} was taken\n")
-    assert not ok.is_error and _text(ok).startswith(f"granted {t2}; you already hold")
+    post, long = _call(env_b, fb)
     assert not post.is_error and not long.is_error  # a note has no length limit
-    st = m.state()
-    assert st[t1].by == "j0_00" and st[t2].by == "j0_01"
-    assert all("reason" not in e for e in st[t2].events if e["op"] == "claim")
     assert _text(post) == 'noted at "1"'
     memo = min(m.notes(), key=lambda x: x.id)
     assert memo.creator == "j0_01" and memo.text == "- shadows are still canopy"
-    assert st[t1].jobs == ["j0_00"] and st[t2].jobs == ["j0_01"]
-    assert _tools(ra) == ["read", "read_memory", "claim_task", "read"]
+    assert _tools(ra) == ["read", "read_memory", "read"]
     assert not read_jsonl(ra / "tools.jsonl")[0]["ok"]
 
 
@@ -139,15 +130,15 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
     rb.mkdir()
+    m.claim(g1, ra.name)
+    m.claim(g2, rb.name)
     env_a, env_b = (_job(p, d) for d in (ra, rb))
     lon, lat = p.pipeline.dataset.center(260)
 
     async def fa(s):
         out = {}
-        out["locked"] = await s.call_tool("read", {"path": ""})
-        await s.call_tool("claim_task", {"tasks": [g1]})
         out["view"] = await s.call_tool("read", {"path": ""})
-        out["half"] = await s.call_tool("claim_task", {"tasks": [g1], "x": 50.0})
+        out["off"] = await s.call_tool("pin", {"x": 50.0, "y": 150.0})
         await s.call_tool("read", {"path": "2/2/2"})
         out["note"] = await s.call_tool(
             "write_memory", {"text": "bright bare patch", "path": "2/2/2"}
@@ -155,9 +146,9 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
         out["memo"] = await s.call_tool("read_memory", {})
         out["scoped"] = await s.call_tool("read_memory", {"path": "2/2"})
         out["leaf"] = await s.call_tool("read", {"path": "1/1/1"})
-        out["pin"] = await s.call_tool("claim_task", {"tasks": [g1], "x": 50.0, "y": 50.0})
+        out["pin"] = await s.call_tool("pin", {"x": 50.0, "y": 50.0})
         out["chip"] = await s.call_tool("read", {"lon": lon, "lat": lat})
-        out["again"] = await s.call_tool("claim_task", {"tasks": [g1], "x": 10.0, "y": 10.0})
+        out["again"] = await s.call_tool("pin", {"x": 10.0, "y": 10.0})
         out["spot"] = await s.call_tool("read", {"path": "1/1/1", "x": 50.0, "y": 50.0})
         out["no_place"] = await s.call_tool("read", {})
         for _ in range(9):
@@ -166,15 +157,13 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
         return out
 
     a = _call(env_a, fa)
-    assert a["locked"].is_error and "claim a task first" in _text(a["locked"])
     view = a["view"]
     assert not view.is_error and [c.type for c in view.content] == ["text", "image"]
     assert _text(view).startswith("zoom 0 of 3") and "with this path and x and y" in _text(view)
-    assert a["half"].is_error and "both x and y" in _text(a["half"])
+    assert a["off"].is_error and "both x and y" in _text(a["off"])
     assert not a["note"].is_error and _text(a["note"]) == 'noted at "2/2/2"'
     memo = _text(a["memo"])
-    assert f"# You hold {g1}; no location yet\nhint: find water" in memo
-    assert "`read` with a `path` shows a view" in memo
+    assert f"# Your task\n{g1} · label · path: whole · hint: find water\nNo site yet." in memo
     assert "2/2/2 · j0_00 · iteration 0 · bright bare patch" in memo
     scoped = _text(a["scoped"])
     # brief, two region tasks, note
@@ -182,8 +171,8 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
     assert scoped.rstrip().endswith("2/2/2 · j0_00 · iteration 0 · bright bare patch")
     assert "zoom 3 of 3" in _text(a["leaf"])
     pin = _text(a["pin"])
-    assert not a["pin"].is_error and pin.startswith(f"granted {g1}; you already hold")
-    assert "unit: 260" in pin and "path 1/1/1" in pin and "found by: j0_00" in pin
+    assert not a["pin"].is_error and pin.startswith(f"pinned {g1}\n# {g1} · label · path 1/1/1")
+    assert "unit: 260" in pin and "found by: j0_00" in pin
     assert pin.endswith(
         f'Your site: unit 260, lon {lon:.5f}, lat {lat:.5f}. Your view: path "1/1/1".'
     )
@@ -195,9 +184,8 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
     assert not a["more"].is_error and a["over"].is_error and "12 views" in _text(a["over"])
 
     async def fb(s):
-        await s.call_tool("claim_task", {"tasks": [g2]})
         await s.call_tool("read", {"path": "1/1/1"})
-        return await s.call_tool("claim_task", {"tasks": [g2], "x": 50.0, "y": 50.0})
+        return await s.call_tool("pin", {"x": 50.0, "y": 50.0})
 
     taken = _call(env_b, fb)
     assert taken.is_error and "already has task" in _text(taken)  # unit 260 is taken
@@ -206,8 +194,7 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
     assert st[g1].path == "1/1/1" and st[g1].meta["hint"] == "find water"
     assert st[g1].meta["found_by"] == "j0_00" and st[g1].meta["x"] == 50.0
     assert st[g2].unit is None and len(m.notes()) == 1
-    head = ["read", "claim_task", "read", "claim_task", "read", "write_memory"]
-    head += ["read_memory", "read_memory", "read", "claim_task", "read", "claim_task"]
-    assert _tools(ra)[:12] == head
+    head = ["read", "pin", "read", "write_memory", "read_memory", "read_memory", "read", "pin"]
+    assert _tools(ra)[:10] == [*head, "read", "pin"]
     recs = read_jsonl(ra / "tools.jsonl")
-    assert recs[0]["args"]["path"] == "" and not recs[0]["ok"] and recs[2]["n_images"] == 1
+    assert recs[0]["args"]["path"] == "" and recs[0]["ok"] and recs[0]["n_images"] == 1

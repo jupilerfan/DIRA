@@ -133,7 +133,7 @@ def build(cfg) -> dira.Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. A claimed task gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; no view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. DIRA assigns each labeler job one task, and the prompt gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; a region task has no site yet, and its labeler moves through views inside the region and places one with `pin`. No view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery.
 
 For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` writes those COGs.
 
@@ -190,7 +190,7 @@ dollars only where the CLI reports it (Claude Code does).
 ## Security
 
 DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools,
-`read`, `claim_task`, `read_memory` and the others in the tables above, plus the CLI's web
+`read`, `read_memory`, `pin` and the others in the tables above, plus the CLI's web
 search and page fetch. DIRA's tool server serves its tools over HTTP on `127.0.0.1`, with a
 token for each job. No job gets a shell or file edits:
 

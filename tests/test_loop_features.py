@@ -12,7 +12,7 @@ from dira.memory import Memory
 from tests.fixtures.fake_cli import install
 from tests.fixtures.synthetic_project import project
 
-MEMORY = {"unit-read", "unit-read_memory", "unit-claim_task", "unit-write_memory"}
+MEMORY = {"unit-read", "unit-read_memory", "unit-write_memory"}
 ASK = {"tasks": [{"path": "", "hint": "find water the map misses"}]}
 
 
@@ -22,7 +22,6 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         monkeypatch.setenv,
         FAKE_ERROR="0.3",
         FAKE_NOTE="1",
-        FAKE_REGION="1",
         FAKE_ASK=json.dumps(ASK),
     )
     p = project(tmp_path, world, labelers=8)
@@ -31,17 +30,21 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     it, it1 = p.root / "iterations" / "000", p.root / "iterations" / "001"
     assert log[0]["label"]["failed"] == 0 and log[0]["label"]["notes"] >= 1
     assert log[0]["label"]["found"] == 0 and log[1]["label"]["found"] == 1
-    assert all(lg["label"]["unclaimed"] == 0 and lg["label"]["unlocated"] == 0 for lg in log)
+    assert all(lg["label"]["unlocated"] == 0 for lg in log)
     assert len(log[0]["first"]["sites"]) == k["batch_size"] and "first" not in log[1]
     explorers, again = [], []
     for d in sorted((it1 / "runs" / "label").glob("*")):
         recs = read_jsonl(d / "tools.jsonl")
         tools = [r["tool"] for r in recs]
         views = [r for r in recs if r["tool"] == "read" and r["args"].get("path") is not None]
-        if tools.count("claim_task") == 2:  # a region task claimed, then pinned at x and y
+        avail = json.loads((d / "argv.json").read_text())
+        prompt = (d / "prompt.md").read_text()
+        if "pin" in tools:  # a region task, pinned at x and y
             explorers.append(d.name)
-            assert tools[:3] == ["claim_task", "read_memory", "read"]  # briefed by the prompt
-            assert len(views) == 4 and "write_memory" in tools
+            assert tools[:2] == ["read_memory", "read"] and "unit-pin" in avail
+            assert len(views) == 4 and "write_memory" in tools and "`pin`" in prompt
+        else:
+            assert "unit-pin" not in avail and "`pin`" not in prompt
         if json.loads((d / "result.json").read_text())["data"]["reason"].startswith("again:"):
             again.append(d.name)  # the claim showed the unit's earlier labels
     assert len(explorers) == 1
@@ -57,13 +60,14 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         tools = read_jsonl((d / "tools.jsonl"))
         read = [r for r in tools if r["tool"] == "read"]
         assert [r["n_images"] for r in read] == [0, 1]
-        assert [r["tool"] for r in tools[:2]] == ["claim_task", "read"]  # no read_memory first
+        assert [r["tool"] for r in tools[:2]] == ["read", "read"]  # the task is in the prompt
         argv = json.loads((d / "argv.json").read_text())  # one `copilot -p` process per job
         avail = argv[argv.index("--available-tools") + 1 :]
         assert MEMORY <= set(avail) and {"web_search", "web_fetch"} <= set(avail)
+        assert "unit-pin" not in avail  # a unit task has its site
         assert "--allow-all-urls" in argv and "--acp" not in argv
         prompt = (d / "prompt.md").read_text()
-        assert "# Open tasks" in prompt and "# Brief" in prompt and "Judge" not in prompt
+        assert "# Your task\nM" in prompt and "# Brief" in prompt and "Judge" not in prompt
         assert "search and fetch the web" in prompt
     (ask,) = sorted((it / "runs" / "ask").glob("a*"))  # the asker's one job, without tools
     assert "--additional-mcp-config" not in json.loads((ask / "argv.json").read_text())
@@ -91,4 +95,4 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     assert {x.creator for x in regions} == {"Asker"}
     assert regions[0].events[-1]["text"].startswith("label: ") and regions[0].path.count("/") == 2
     assert regions[1].status == "open" and regions[1].iteration == 2  # the asker's next task
-    assert nx0["min_sep_m"] == 140.0 and nx0["stop"] is False
+    assert nx0["min_sep_m"] == 140.0 and not log[0]["stop"]["stop"]

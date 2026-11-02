@@ -9,16 +9,16 @@ claimed, done: at a unit, or in a region where the labeler pins a unit. A task's
 sampler that posted it, and its `iteration` is the one that labels it. A record is its events:
 the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`, `locate` and
 `done`; kind, meta, status and holder are read off them. Every write replays the log under an
-exclusive lock, checks, then appends, so a claim is atomic across the tool server's threads and
-the harness. The `read_memory`, `claim_task` and `write_memory` tools are built here; the region
-views behind `read(path=...)` and the x/y pin of `claim_task` live in `dira.spatial`.
+exclusive lock, checks, then appends, so a write is atomic across the tool server's threads and
+the harness. The harness claims each task for the job it starts. The `read_memory`, `pin` and
+`write_memory` tools are built here; the region views behind `read(path=...)` and the x/y pin of
+`pin` live in `dira.spatial`.
 """
 
 from __future__ import annotations
 
 import fcntl
 import json
-import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,8 +33,7 @@ TASK = "label"
 KINDS = ("brief", "note", TASK)
 OPENINGS = ("add", "reopen")
 OPS = (*OPENINGS, "claim", "release", "locate", "done", "edit", "retract")
-TOOLS = ("read_memory", "claim_task", "write_memory")
-MAX_PREFERENCES = 5
+TOOLS = ("read_memory", "pin", "write_memory")
 DIGEST_NOTES = 30  # newest notes shown by the plain `read_memory()` call
 DIGEST_LINES = 60  # records shown by a scoped `read_memory(path=...)` call
 REASON_CHARS = 160  # of an earlier label's reason
@@ -247,6 +246,19 @@ class Memory:
     def done(self, id: str, by: str, text: str = "") -> None:
         self._mutate(lambda st: [{"op": "done", "id": id, "by": by, "text": text}])
 
+    def claim(self, id: str, by: str) -> Record:
+        """Give the open task `id` to the job `by`, which holds no other."""
+
+        def go(st):
+            rec = st.get(id)
+            if rec is None or not rec.task or rec.status != "open":
+                raise ValueError(f"{id} is not an open task")
+            if self.held(by, st) is not None:
+                raise ValueError(f"{by} already holds a task")
+            return [{"op": "claim", "id": id, "by": by}]
+
+        return self._mutate(go)[0][id]
+
     def release(self, id: str) -> None:
         def go(st):
             return [{"op": "release", "id": id}] if st[id].status == "claimed" else []
@@ -332,46 +344,7 @@ class Memory:
     def unit_of_jobs(self, st: dict[str, Record] | None = None) -> dict[str, int]:
         return {j: int(x.unit) for j, x in self.claims(st).items() if x.unit is not None}
 
-    def order(self, job: str, st: dict[str, Record] | None = None) -> list[Record]:
-        """The open tasks as one job sees them: shuffled by job id (concurrent jobs rank from
-        different orders, a rerun sees the same), region tasks last."""
-        open_ = self.tasks("open", st=st)
-        random.Random(job).shuffle(open_)  # nosec B311
-        return sorted(open_, key=lambda x: x.unit is None)
-
     # ---- agent side
-    def pick(self, tasks: list[str] | None, by: str) -> tuple[Record, str]:
-        """Grant the first open task of `tasks` (ids in order of preference); with none of them
-        open, the first of the job's own order. One claim turn always lands a task."""
-        wanted = list(dict.fromkeys(str(t).strip() for t in tasks or []))[:MAX_PREFERENCES]
-
-        def go(st):
-            if self.held(by, st) is not None:
-                return []
-            open_ids = {x.id for x in self.tasks("open", st=st)}
-            tid = next((t for t in wanted if t in open_ids), None)
-            if tid is None:
-                order = self.order(by, st)
-                if not order:
-                    taken = [t for t in wanted if t in st]
-                    raise ToolError(f"no open task: {', '.join(taken) or 'none listed'} taken")
-                tid = order[0].id
-            return [{"op": "claim", "id": tid, "by": by}]
-
-        st, written = self._mutate(go)
-        mine = self.held(by, st)
-        if mine is None:
-            raise ToolError(f"{by} holds nothing after claiming")  # never: go() claimed or held
-        if not written:
-            return mine, f"you already hold {mine.id}"
-        before = wanted[: wanted.index(mine.id)] if mine.id in wanted else wanted
-        taken = [t for t in before if t in st]
-        note = f"{', '.join(taken)} {'was' if len(taken) == 1 else 'were'} taken" if taken else ""
-        if mine.id not in wanted:
-            fallback = "none of your choices was open, so the first open task is yours"
-            note = f"{note}; {fallback}" if note else fallback
-        return mine, note
-
     def locate(self, id: str, by: str, unit: int, path: str, meta: dict) -> Record:
         def go(st):
             rec = st.get(id)
@@ -418,15 +391,38 @@ class Memory:
         return "\n".join(lines)
 
 
-def briefing(mem: Memory, job: str, st: dict[str, Record] | None = None) -> list[str]:
-    """What a labeler's prompt carries and the digest refreshes: the brief and the open tasks in
-    this job's order."""
+def where(rec: Record, ds, earlier: Callable[[int], list[str]]) -> str:
+    """The task's site and view as the labeler reads them, with the site's earlier labels."""
+    view = f'path "{rec.path}"' if rec.path else 'path "" (the whole region)'
+    if rec.unit is None:
+        return f"No site yet. Your view: {view}; `read` it, then `pin` a spot with x and y."
+    ll = ds.lonlat(int(rec.unit))
+    site = f"unit {rec.unit}"
+    if ll is not None:
+        site += f", lon {ll[0]:.5f}, lat {ll[1]:.5f}"
+    out = f"Your site: {site}. Your view: {view}."
+    before = earlier(int(rec.unit))
+    if before:
+        out += "\nEarlier labels at your site, oldest first; decide from the imagery:\n"
+        out += "\n".join(before)
+    return out
+
+
+def briefing(
+    mem: Memory,
+    job: str,
+    ds,
+    earlier: Callable[[int], list[str]],
+    st: dict[str, Record] | None = None,
+) -> list[str]:
+    """What a labeler's prompt carries and the digest refreshes: the brief and the job's task."""
     st = mem.state() if st is None else st
     brief = mem.brief(st)
     out = ["# Brief", (brief.text.strip() if brief else "No brief: work from the imagery.")]
-    open_ = mem.order(job, st)
-    out.append(f"# Open tasks ({len(open_)}); claim with `claim_task`, ids in order of preference")
-    return out + [mem.line(x) for x in open_]
+    rec = mem.held(job, st)
+    if rec is None:
+        return out + ["# Your task", "none: you hold no task"]
+    return out + ["# Your task", mem.line(rec), where(rec, ds, earlier)]
 
 
 def tools(
@@ -448,24 +444,11 @@ def tools(
 
     def digest(st: dict[str, Record]) -> str:
         """The plain `read_memory()` reply: the prompt's briefing refreshed, plus the label
-        census, the held task and the newest notes."""
-        out = briefing(mem, job, st)
+        census and the newest notes."""
+        out = briefing(mem, job, ds, earlier, st)
         units, codes = labels()
         out.append(f"# Labels by zoom-{CENSUS_ZOOM} view (paths of {CENSUS_ZOOM} digits)")
         out += census(ds, units, codes, classes)
-        held = mem.held(job, st)
-        if held is not None:
-            where = (
-                f"`read` serves unit {held.unit}" if held.unit is not None else "no location yet"
-            )
-            out.append(f"# You hold {held.id}; {where}")
-            if held.meta.get("hint"):
-                out.append(f"hint: {held.meta['hint']}")
-            if held.unit is None:
-                out.append(
-                    "`read` with a `path` shows a view of the region; `claim_task` with `x` "
-                    "and `y`, percent of the latest view, pins your location."
-                )
         notes = mem.notes(st)
         newest = sorted(notes, key=lambda x: x.id)[-DIGEST_NOTES:]
         older = len(notes) - len(newest)
@@ -504,44 +487,23 @@ def tools(
 
     read_memory.__doc__ = (
         "The shared spatial memory, for when your prompt is not enough. Plain: the prompt's "
-        "brief and open tasks refreshed, plus the labels each zoom-2 view holds and the newest "
+        "brief and your task refreshed, plus the labels each zoom-2 view holds and the newest "
         "notes. `path`: every record at that view, above it and inside it (notes, tasks). "
         f"`kind` ({', '.join(KINDS)}) and `creator` (system, a sampler or a job id) filter. "
         "`id`: one record in full with its history."
     )
 
-    def claim_task(
-        tasks: list[str] | None = None, x: float | None = None, y: float | None = None
-    ) -> str:
-        """Claim one task: up to five open task ids in order of preference. The first still open
-        is yours; if all are taken, the first open task is. The reply names the granted task, the
-        lon and lat of its site, its view path and any earlier labels at the site: `read` the
-        site at that lon and lat, or the view with that path. A region task has no site: move
-        through views with `read` and a `path`, then call again with `x` and `y`, percent from
-        the left and top of the latest view (the task's view before any), to pin your site
-        there; the reply gives its lon and lat."""
-        rec, note = mem.pick(tasks, job)
-        if x is not None or y is not None:
-            rec = locate(rec, x, y)
+    def pin(x: float, y: float) -> str:
+        """Pin your region task's site at `x` and `y`, percent from the left and top of the latest
+        view you read (the task's view before any); the pin must fall inside the region. The
+        reply gives the site's lon and lat: label the site there."""
+        rec = mem.held(job)
+        if rec is None:
+            raise ToolError("you hold no task")
+        rec = locate(rec, x, y)
         if rec.unit is not None:
             bind(int(rec.unit))
-        head = f"granted {rec.id}" + (f"; {note}" if note else "")
-        return head + "\n" + mem.render(rec) + "\n" + where(rec)
-
-    def where(rec: Record) -> str:
-        view = f'path "{rec.path}"' if rec.path else 'path "" (the whole region)'
-        if rec.unit is None:
-            return f"No site yet. Your view: {view}; `read` it, then pin a spot with x and y."
-        ll = ds.lonlat(int(rec.unit))
-        site = f"unit {rec.unit}"
-        if ll is not None:
-            site += f", lon {ll[0]:.5f}, lat {ll[1]:.5f}"
-        out = f"Your site: {site}. Your view: {view}."
-        before = earlier(int(rec.unit))
-        if before:
-            out += "\nEarlier labels at your site, oldest first; decide from the imagery:\n"
-            out += "\n".join(before)
-        return out
+        return f"pinned {rec.id}\n" + mem.render(rec) + "\n" + where(rec, ds, earlier)
 
     def write_memory(text: str, path: str) -> str:
         """Leave a note for the agents after you: a rule, a test or a view that helps them label
@@ -554,4 +516,4 @@ def tools(
         mem.add("note", path, job, iteration, " ".join(words))
         return f'noted at "{path or "whole"}"'
 
-    return {"read_memory": read_memory, "claim_task": claim_task, "write_memory": write_memory}
+    return {"read_memory": read_memory, "pin": pin, "write_memory": write_memory}

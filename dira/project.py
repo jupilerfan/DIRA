@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 # every tool a labeler's tool server serves (`agents.unit_server`)
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS)
+PIN = "pin"  # a region task's tool: a job with a unit task goes without it
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
@@ -309,10 +310,13 @@ class Project:
 
     def progress(self, **fields: Any) -> dict:
         """Merge `fields` into progress.json, the file `status` polls; counts the finished
-        iterations (those with a next.json) every time."""
+        iterations (those that sampled, or whose stop check stopped the run) every time."""
         cur = self.read_progress()
         cur |= fields
-        cur["iterations_done"] = len(list((self.root / "iterations").glob("*/next.json")))
+        its = self.root / "iterations"
+        done = {f.parent for f in its.glob("*/next.json")}
+        done |= {f.parent for f in its.glob("*/stop.json") if read_json(f, {}).get("stop")}
+        cur["iterations_done"] = len(done)
         cur["t"] = round(time.time(), 3)
         write_atomic(self.root / PROGRESS, json.dumps(cur, indent=1))
         return cur
@@ -415,8 +419,8 @@ class Project:
         image: Path | None = None,
     ) -> runner.Job:
         """One sub-agent job; the run dir's name is its id in the memory. A labeler gets
-        `LABELER_TOOLS` on the run's HTTP tool server, named by a per-job header (its `read`
-        bound by its claim); a job without tools can get one `image`."""
+        `tools` on the run's HTTP tool server, named by a per-job header (its `read` bound to
+        its task's site); a job without tools can get one `image`."""
         mcp = None
         if tools:
             import uuid

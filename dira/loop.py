@@ -17,12 +17,12 @@ from dira import train as _train
 from dira.config import Config
 from dira.memory import Memory
 from dira.project import Project, timed
+from dira.stop import stop_check
 
 label = timed(_label.label, "label")
 train = timed(_train.train, "train")
 sample = timed(_sample.sample, "sample")
 first = timed(_sample.first, "first")
-STAGES = (("label", label), ("train", train), ("sample", sample))
 
 
 def create(root: Path, cfg: Config) -> dict:
@@ -49,21 +49,30 @@ def status(project: Project) -> dict:
 
 
 def iterate(project: Project) -> dict:
-    """One full pass: label the open tasks, train, sample the next batch with the stop check,
-    then the outputs of this iteration. A run without any task yet starts with the samplers'
-    first batch."""
+    """One full pass: label the open tasks, train, check whether to stop, and unless so sample
+    the next batch; then the outputs of this iteration. A run without any task yet starts with
+    the samplers' first batch."""
     t = project.iteration
     out = {"iteration": t}
     if not project.memory().tasks():
         project.progress(iteration=t, stage="first", finished=False, started=time.time())
         out["first"] = first(project)
-    for name, fn in STAGES:  # each stage's start and, while the map is made, how far it got
-        project.progress(iteration=t, stage=name, finished=False, started=time.time(), mapped=None)
+    for name, fn in (("label", label), ("train", train)):
+        stage(project, name)  # each stage's start and, while the map is made, how far it got
         out[name] = fn(project)
+    out["stop"] = stop_check(project)
+    if not out["stop"]["stop"]:  # a run that stops asks no sampler: their picks would go unused
+        stage(project, "sample")
+        out["sample"] = sample(project)
     project.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(project, t)
     project.tidy()
     return out
+
+
+def stage(project: Project, name: str) -> None:
+    t = project.iteration
+    project.progress(iteration=t, stage=name, finished=False, started=time.time(), mapped=None)
 
 
 def run(project: Project, iters: int) -> list[dict]:
@@ -74,8 +83,8 @@ def run(project: Project, iters: int) -> list[dict]:
     for _ in range(iters):
         r = iterate(project)
         log.append(r)
-        if r["sample"]["stop"]:
-            reason = r["sample"]["reason"]
+        if r["stop"]["stop"]:
+            reason = r["stop"]["reason"]
             break
     project.progress(finished=True, reason=reason, stage="done")
     return log

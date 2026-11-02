@@ -16,7 +16,7 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     p = synthetic_project
     m = Memory(p.root)
     tid = m.add("label", "1/1/1", "system", 0, unit=650, meta={"tile": "r0c1"})
-    m.pick([tid], "j0_00")
+    m.claim(tid, "j0_00")
     m.done(tid, "j0_00", "label: unknown (low). fake abstain")
     p.write_labels(
         pd.DataFrame(
@@ -47,7 +47,7 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     )
     assert set(p.pipeline.site(7)) == {"tile", "lat", "lon"}  # jobs all failed
     nx = sample.sample(p)
-    assert not nx["stop"] and nx["n_relabel"] == 0 and len(nx["new_sites"]) == p.k["batch_size"]
+    assert nx["n_relabel"] == 0 and len(nx["new_sites"]) == p.k["batch_size"]
     assert not any(np.isin(nx["new_sites"], [650]))
     exported = export.export(p, 0)
     assert json.loads((p.root / "project.json").read_text())["iteration"] == 1

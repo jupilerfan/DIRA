@@ -5,10 +5,10 @@
 
 Each fake parses its CLI's real flags, records argv in the job's run dir, and plays two roles.
 A labeler connects to the HTTP tool server the flags name (Copilot `@mcp.json`, Claude
-`--mcp-config`, Codex `-c mcp_servers.unit.*`), reads the memory, claims an open task, reads the
-table and one image, and classifies the chip by the color inside the red outline. With FAKE_NOTE
-it leaves a note; with FAKE_REGION it claims a region task, reads views of the region and pins
-a site at x and y of the last one. Any other prompt is a sampler's `ctx.ask` job: it answers
+`--mcp-config`, Codex `-c mcp_servers.unit.*`), takes the task its prompt gives, reads the table
+and one image at the site, and classifies the chip by the color inside the red outline. With
+FAKE_NOTE it leaves a note. Given a region task, it reads views of the region and pins a site at x
+and y of the last one. Any other prompt is a sampler's `ctx.ask` job: it answers
 FAKE_ASK (JSON; Claude first `Read`s an attached image). Answers travel the way each CLI
 delivers them: a fenced JSON block in the last message (Copilot), `structured_output` in the
 `result` event (Claude), the `-o` file (Codex).
@@ -255,7 +255,6 @@ def call(s, tool, args):
     return text, [c for c in content if c["type"] == "image"], ok
 
 TASK_ID = re.compile(r"^(M\d{4,}) · ", re.M)
-GRANTED = re.compile(r"^granted (M\d{4,})", re.M)
 REGION_LINE = re.compile(r"^(M\d{4,}) · label · path: ", re.M)  # a task line without a unit
 LONLAT = re.compile(r"lon: (-?[\d.]+) · lat: (-?[\d.]+)")
 
@@ -263,30 +262,12 @@ def place(text):  # the lon and lat of the newest record line in a reply
     found = LONLAT.findall(text)
     return {"lon": float(found[-1][0]), "lat": float(found[-1][1])} if found else {}
 
-def open_ids(text):  # only task lines start with an id; the prompt carries the open tasks
-    section = text.split("# Open tasks", 1)[-1]
-    return TASK_ID.findall(section), REGION_LINE.findall(section)
+def my_task():  # the task the harness gave this job, from the prompt's "# Your task" section
+    section = prompt.partition("# Your task")[2].split("\n# ", 1)[0]
+    m = TASK_ID.search(section)
+    return (m.group(1), section) if m else (None, "")
 
-def claim(s):
-    ids, _ = open_ids(prompt)
-    # The harness already shuffles the briefing per job. Session ids and tool-call ids must
-    # not change either task preference or the seeded classification errors across transports.
-    if not ids:
-        return None, ""
-    text, _, ok = call(s, "claim_task", {"tasks": ids[:5]})
-    m = GRANTED.search(text) if ok else None
-    return (m.group(1), text) if m else (None, "")
-
-def region(s):
-    _, ids = open_ids(prompt)
-    if not ids:
-        return None, "", False
-    text, _, ok = call(s, "claim_task", {"tasks": [ids[0]]})
-    m = GRANTED.search(text) if ok else None
-    if m is None:
-        return None, "", False
-    if m.group(1) not in ids:  # the region task was taken: a unit task was granted instead
-        return m.group(1), text, False
+def region(s):  # read views down the region, then pin a site in the last one
     call(s, "read_memory", {})
     text, _, ok = call(s, "read", {"path": ""})
     n = int(re.search(r"zoom \d+ of (\d+)", text).group(1))
@@ -298,10 +279,10 @@ def region(s):
             assert ok, text
         call(s, "write_memory", {"text": "fake note: bright bare patch here", "path": path})
         for x, y in ((50, 50), (25, 75), (75, 25)):
-            text, _, ok = call(s, "claim_task", {"tasks": [ids[0]], "x": x, "y": y})
+            text, _, ok = call(s, "pin", {"x": x, "y": y})
             if ok:
-                return ids[0], text, True
-    return ids[0], "", True
+                return text
+    return ""
 
 def read_site(s, listed, where):
     imgs, texts = [], []
@@ -322,13 +303,11 @@ def session():
     if wanted is not None:
         assert wanted <= tools, (wanted, tools)
     servers("connected")
-    task, task_text, held = None, "", False
-    if os.environ.get("FAKE_REGION"):
-        task, task_text, held = region(s)
-    if task is None and not held:
-        task, task_text = claim(s)
+    task, task_text = my_task()
     if task is None:
         return {}
+    if REGION_LINE.search(task_text):
+        task_text = region(s)
     m = re.search(r"unit: (\d+)", task_text)  # errors depend on the site, not on the job
     if m:
         rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(m.group(1)))

@@ -20,7 +20,7 @@ def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_proje
     p = synthetic_project
     mem = Memory(p.root)
     tid = mem.add("label", "", "system", 0, unit=0)
-    mem.pick([tid], "j0_00")
+    mem.claim(tid, "j0_00")
     job = p.it_dir() / "runs" / "label" / "j0_00"
     job.mkdir(parents=True)
     res = Result(True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.25)
@@ -50,7 +50,7 @@ def test_a_label_a_client_set_during_the_iteration_outranks_the_labeler(syntheti
     mem = Memory(p.root)
     for unit, job in ((0, "j0_00"), (1, "j0_01")):
         tid = mem.add("label", "", "system", 0, unit=unit)
-        mem.pick([tid], job)
+        mem.claim(tid, job)
         run = p.it_dir() / "runs" / "label" / job
         run.mkdir(parents=True)
         res = Result(
@@ -80,7 +80,7 @@ def _answered(p, unit: int, job: str, answer: str) -> None:
         tid = mem.add("label", "", "system", p.iteration, unit=unit)
     else:
         mem.reopen(tid, p.iteration, {})
-    mem.pick([tid], job)
+    mem.claim(tid, job)
     run = p.it_dir() / "runs" / "label" / job
     run.mkdir(parents=True)
     res = Result(True, {"label": answer, "confidence": "high", "reason": answer}, 0.1)

@@ -30,7 +30,7 @@ Run the first two lines again when `uv.lock` changes on `main`.
 
 ## How the code fits together
 
-The [README](README.md) explains what DIRA does. Here is where each piece lives:
+The [README](README.md) explains what DIRA does. Here is where to start reading:
 
 | Area | Files |
 |---|---|
@@ -53,8 +53,8 @@ Tests use fake CLIs. If you change labeling, the loop or the MCP tools, also try
 Point your coding CLI at your checkout instead of an installed `dira`:
 
 ```sh
-claude mcp remove dira   # if you registered the installed tool
-claude mcp add dira -e PYTHONPATH=/path/to/DIRA/examples -- /path/to/DIRA/.venv/bin/dira serve
+claude mcp remove --scope user dira   # if you registered the installed tool
+claude mcp add --scope user dira -e PYTHONPATH=/path/to/DIRA/examples -- /path/to/DIRA/.venv/bin/dira serve
 ```
 
 Use `copilot mcp add` or `codex mcp add` the same way. Then ask your assistant to map some

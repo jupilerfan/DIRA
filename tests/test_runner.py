@@ -5,60 +5,67 @@
 schema validation, the tool-evidence rule and the retry ladder, over the three fakes."""
 
 import json
-import re
-import sys
 import threading
 import time
-from pathlib import Path
+import uuid
 
 import pytest
 from PIL import Image
 
-from dira.agents import runner, runners
+from dira.agents import runners
 from dira.agents.prompts import LABEL_SCHEMA
 from dira.agents.runner import Job, McpSpec, kill_live, read_jsonl, run_job
-from dira.agents.swarm import fan_out
 from tests.fixtures.fake_cli import CLIS, calls, install
+from tests.fixtures.stub_unit_server import Stub
 
-STUB = Path(__file__).parent / "fixtures" / "stub_unit_server.py"
-TOOLS = ("read", "read_memory", "claim_task", "write_memory", "review_mistake")
-JUDGE_SCHEMA = {
+TOOLS = ("read", "read_memory", "claim_task", "write_memory")
+ASK_SCHEMA = {
     "type": "object",
-    "properties": {"score": {"type": "integer"}, "improve": {"type": "string"}},
-    "required": ["score", "improve"],
+    "properties": {"score": {"type": "integer"}},
+    "required": ["score"],
 }
 LABEL_PROMPT = (
     "Correctly label one location so that we build an excellent map of demo.\n\n"
     "Classes: water, forest, field, built, or unknown.\n\n"
     "# Brief\nA stub.\n# Open tasks (1); claim with `claim_task`\n"
-    "M0001 · seed · unit: 5 · tile: r0c0 · path: 1/1\n\n# Task\nClaim one task with `claim_task`."
+    "M0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n\n# Task\nClaim one task with `claim_task`."
 )
 
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("DIRA_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("FAKE_ASK", json.dumps({"score": 5}))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     yield
     runners.reset()
 
 
-def labeler(tmp_path, name="j1"):
+@pytest.fixture(scope="module")
+def stub():
+    s = Stub()
+    yield s
+    s.close()
+
+
+def labeler(tmp_path, stub, name="j1"):
     run_dir = tmp_path / name
-    args = (str(STUB), "--project", str(tmp_path), "--run-dir", str(run_dir))
-    mcp = McpSpec(command=sys.executable, args=args)
+    token = uuid.uuid4().hex
+    stub.bind(token, run_dir)
+    mcp = McpSpec(url=stub.url, headers=(("X-Dira-Session", token),))
     return Job(LABEL_PROMPT, run_dir, LABEL_SCHEMA, mcp=mcp, tools=TOOLS)
 
 
-def judge(tmp_path, name="judge"):
+def ask(tmp_path, name="ask"):
+    """A sampler's `ctx.ask` job: no tools, one image."""
     png = tmp_path / "sheet_src.png"
     Image.new("RGB", (8, 8), (1, 2, 3)).save(png)
-    return Job("You judge a map of demo.", tmp_path / name, JUDGE_SCHEMA, image=png)
+    return Job("Review the map of demo.", tmp_path / name, ASK_SCHEMA, image=png)
 
 
 def argv_of(job):
-    # the fake writes argv.json where the CLI would look: the run dir, or the judge's sheet dir
-    # for Claude (its judge command names no run dir at all)
+    # the fake writes argv.json where the CLI would look: the run dir, or the image's dir for
+    # Claude (a job without tools names no run dir at all)
     for d in (job.run_dir, job.image.parent if job.image else job.run_dir):
         if (d / "argv.json").exists():
             return json.loads((d / "argv.json").read_text())
@@ -70,9 +77,9 @@ def after(argv, flag):
 
 
 @pytest.mark.parametrize("cli", CLIS)
-def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
+def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch, stub):
     install(tmp_path, monkeypatch.setenv, cli)
-    job = labeler(tmp_path)
+    job = labeler(tmp_path, stub)
     res = run_job(job, runners.get(cli))
     assert res.ok and res.attempts == 1 and res.data and res.data["label"] == "water"
     assert res.runner == cli
@@ -93,7 +100,9 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         assert after(argv, "--log-dir") == str(job.run_dir)
         assert res.tokens["output"] == 800 and res.tokens["reasoning"] == 300
         assert res.premium_requests == 1
-        assert res.cost_usd == pytest.approx((1000 * 10 + 800 * 50 + 2000 * 1 + 4000 * 12.5) / 1e6)
+        assert res.cost_usd is None  # Copilot reports no dollars; DIRA keeps no prices
+        mcp = json.loads((job.run_dir / "mcp.json").read_text())["mcpServers"]["unit"]
+        assert mcp["type"] == "http" and mcp["url"] == stub.url and mcp["tools"] == ["*"]
     elif cli == "claude":
         assert after(argv, "--model") == "sonnet" and after(argv, "--effort") == "high"
         assert after(argv, "--output-format") == "stream-json" and "--verbose" in argv
@@ -113,7 +122,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         }
         assert res.cost_usd == pytest.approx(0.0123)
         mcp = json.loads((job.run_dir / "mcp.json").read_text())["mcpServers"]["unit"]
-        assert mcp["type"] == "stdio" and "tools" not in mcp
+        assert mcp["type"] == "http" and "tools" not in mcp
     else:
         assert argv[0] == "exec" and "--json" in argv and "-m" not in argv
         assert after(argv, "--output-schema") == str(job.run_dir / "schema.json")
@@ -126,7 +135,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
         assert 'approval_policy="never"' in confs
         assert 'mcp_servers.unit.default_tools_approval_mode="approve"' in confs
         assert "mcp_servers.unit.required=true" in confs
-        assert f'mcp_servers.unit.command="{sys.executable}"' in confs
+        assert f'mcp_servers.unit.url="{stub.url}"' in confs
         assert argv[1].startswith("Correctly label one location")  # prompt first, before -i
         assert res.tokens == {
             "input": 1000,
@@ -141,9 +150,9 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("cli", CLIS)
-def test_judge_gets_its_one_image(cli, tmp_path, monkeypatch):
+def test_ask_job_gets_its_one_image(cli, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, cli)
-    job = judge(tmp_path)
+    job = ask(tmp_path)
     res = run_job(job, runners.get(cli), effort="max")
     assert res.ok and res.data and res.data["score"] == 5 and res.attempts == 1
     argv = argv_of(job)
@@ -165,9 +174,9 @@ def test_judge_gets_its_one_image(cli, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("cli", CLIS)
-def test_every_job_gets_the_clis_web_tools(cli, tmp_path, monkeypatch):
+def test_every_job_gets_the_clis_web_tools(cli, tmp_path, monkeypatch, stub):
     install(tmp_path, monkeypatch.setenv, cli)
-    lab, jud = labeler(tmp_path), judge(tmp_path)
+    lab, jud = labeler(tmp_path, stub), ask(tmp_path)
     assert run_job(lab, runners.get(cli)).ok and run_job(jud, runners.get(cli)).ok
     for job in (lab, jud):
         argv = argv_of(job)
@@ -189,83 +198,77 @@ def test_every_job_gets_the_clis_web_tools(cli, tmp_path, monkeypatch):
 def test_claude_bare_only_with_api_key(tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, "claude")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    job = judge(tmp_path)
+    job = ask(tmp_path)
     assert run_job(job, runners.get("claude")).ok
     assert "--bare" in argv_of(job)
 
 
-def test_claude_judge_that_never_reads_is_retried_and_never_scored(tmp_path, monkeypatch):
+def test_claude_ask_that_never_reads_its_image_is_retried(tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, "claude", FAKE_MODE="noview")
-    res = run_job(judge(tmp_path), runners.get("claude"))
+    res = run_job(ask(tmp_path), runners.get("claude"))
     assert not res.ok and res.attempts == 3 and res.data is None
-    assert res.note == "unit server: never read the attached image"
+    assert res.note == "tool server: never read the attached image"
 
 
 def test_claude_falls_back_to_fenced_json_without_structured_output(tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, "claude", FAKE_MODE="noschema")
-    res = run_job(judge(tmp_path), runners.get("claude"))
+    res = run_job(ask(tmp_path), runners.get("claude"))
     assert res.ok and res.data and res.data["score"] == 5
 
 
 @pytest.mark.parametrize("cli", CLIS)
 def test_cached_result_is_not_rerun(cli, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, cli)
-    run_job(judge(tmp_path), runners.get(cli))
+    run_job(ask(tmp_path), runners.get(cli))
     assert calls(tmp_path) == 1
-    run_job(judge(tmp_path), runners.get(cli))
+    run_job(ask(tmp_path), runners.get(cli))
     assert calls(tmp_path) == 1
 
 
 @pytest.mark.parametrize("cli", CLIS)
 def test_schema_rejection_and_retry_on_rate_limit(cli, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, cli, FAKE_MODE="malformed")
-    res = run_job(judge(tmp_path, "bad"), runners.get(cli))
+    res = run_job(ask(tmp_path, "bad"), runners.get(cli))
     assert not res.ok and res.note.startswith("schema")
     install(tmp_path, monkeypatch.setenv, cli, FAKE_MODE="error")
-    res = run_job(judge(tmp_path, "err"), runners.get(cli))
+    res = run_job(ask(tmp_path, "err"), runners.get(cli))
     assert not res.ok and res.attempts == 2 and "rate limit" in res.note
 
 
 @pytest.mark.parametrize("cli", CLIS)
-def test_startup_429_backs_off_and_succeeds(cli, tmp_path, monkeypatch):
+def test_startup_429_backs_off_and_succeeds(cli, tmp_path, monkeypatch, stub):
     flaky = tmp_path / "flaky"
     flaky.write_text("2")  # the first two starts fail like a model list under load
     install(tmp_path, monkeypatch.setenv, cli, FAKE_429_FILE=str(flaky))
     slept: list[float] = []
     monkeypatch.setattr("dira.agents.runner.time.sleep", slept.append)
-    res = run_job(labeler(tmp_path, "s429"), runners.get(cli))
+    res = run_job(labeler(tmp_path, stub, "s429"), runners.get(cli))
     assert res.ok and res.attempts == 3 and calls(tmp_path) == 3
     backoff = [t for t in slept if t >= 3]
     assert len(backoff) == 2 and backoff[1] > backoff[0]
 
 
 @pytest.mark.parametrize("cli", CLIS)
-def test_unit_server_failure_is_retried_and_never_a_label(cli, tmp_path, monkeypatch):
+def test_tool_server_failure_is_retried_and_never_a_label(cli, tmp_path, monkeypatch, stub):
     install(tmp_path, monkeypatch.setenv, cli, FAKE_MODE="mcpfail")
-    res = run_job(labeler(tmp_path, "m1"), runners.get(cli))
-    assert not res.ok and res.attempts == 3 and res.note.startswith("unit server:")
+    res = run_job(labeler(tmp_path, stub, "m1"), runners.get(cli))
+    assert not res.ok and res.attempts == 3 and res.note.startswith("tool server:")
     assert res.data is None and calls(tmp_path) == 3
 
 
 @pytest.mark.parametrize("cli", CLIS)
-def test_answer_without_a_tool_call_is_never_a_label(cli, tmp_path, monkeypatch):
+def test_answer_without_a_tool_call_is_never_a_label(cli, tmp_path, monkeypatch, stub):
     install(tmp_path, monkeypatch.setenv, cli, FAKE_MODE="blind")
-    res = run_job(labeler(tmp_path, "blind"), runners.get(cli))
+    res = run_job(labeler(tmp_path, stub, "blind"), runners.get(cli))
     assert not res.ok and res.attempts == 3 and res.data is None
-    assert res.note == "unit server: no call reached the unit server"
+    assert res.note == "tool server: no call reached the tool server"
     assert not (tmp_path / "blind" / "tools.jsonl").exists()
-
-
-def test_unpriced_model_runs_with_unknown_cost(tmp_path, monkeypatch):
-    install(tmp_path, monkeypatch.setenv, "copilot")
-    res = run_job(judge(tmp_path), runners.get("copilot"), model="gpt-7")
-    assert res.ok and res.cost_usd is None and res.model == "gpt-7"
 
 
 def test_timeout_kills_the_process(tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, "copilot", FAKE_MODE="sleep", FAKE_SLEEP="30")
     t0 = time.time()
-    res = run_job(judge(tmp_path, "slow"), runners.get("copilot"), timeout_s=1, max_attempts=1)
+    res = run_job(ask(tmp_path, "slow"), runners.get("copilot"), timeout_s=1, max_attempts=1)
     assert not res.ok and time.time() - t0 < 10
 
 
@@ -274,7 +277,7 @@ def test_kill_live_stops_running_jobs(tmp_path, monkeypatch):
     out: list = []
     th = threading.Thread(
         target=lambda: out.append(
-            run_job(judge(tmp_path, "live"), runners.get("codex"), timeout_s=60, max_attempts=1)
+            run_job(ask(tmp_path, "live"), runners.get("codex"), timeout_s=60, max_attempts=1)
         )
     )
     th.start()
@@ -289,21 +292,10 @@ def test_kill_live_stops_running_jobs(tmp_path, monkeypatch):
 
 def test_scratch_cwd_is_outside_the_run_dir_and_removed(tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, "copilot")
-    run_job(judge(tmp_path), runners.get("copilot"))
+    run_job(ask(tmp_path), runners.get("copilot"))
     assert (tmp_path / "cache" / "cwd").exists() and not list(
         (tmp_path / "cache" / "cwd").iterdir()
     )
-
-
-def test_fan_out_budget_cancels_remaining_and_ignores_unknown_costs(tmp_path, monkeypatch):
-    install(tmp_path, monkeypatch.setenv, "copilot")
-    run = lambda job: run_job(job, runners.get("copilot"))  # noqa: E731
-    out = fan_out([judge(tmp_path, f"b{i}") for i in range(4)], run=run, workers=1, budget_usd=0.05)
-    assert sum(r.ok for r in out.values()) >= 1 and any("budget" in r.note for r in out.values())
-    install(tmp_path, monkeypatch.setenv, "codex")
-    run = lambda job: run_job(job, runners.get("codex"))  # noqa: E731
-    out = fan_out([judge(tmp_path, f"c{i}") for i in range(3)], run=run, workers=1, budget_usd=0.05)
-    assert all(r.ok for r in out.values())  # unpriced jobs never trip a USD budget
 
 
 def test_detect_lists_installed_clis_in_order(tmp_path, monkeypatch):
@@ -328,15 +320,3 @@ def test_detect_lists_installed_clis_in_order(tmp_path, monkeypatch):
 def test_get_rejects_unknown_runner():
     with pytest.raises(ValueError, match="unknown runner"):
         runners.get("gemini")
-
-
-MODELS = ("gpt-6-astra", "gpt-5.6-sol", "gpt-5.6-luna", "claude-opus-5", "claude-sonnet-5")
-
-
-def test_price_table_covers_the_experiment_models():
-    tokens = {"input": 1_000_000, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning": 0}
-    for m in MODELS:
-        assert runner.price(tokens, m) == runner.PRICES_PER_M[m][0]
-    assert runner.price(tokens, "sonnet") == runner.price(tokens, "claude-sonnet-5") == 2.0
-    assert runner.price(tokens, "Opus") == 5.0 and runner.price(tokens, "gpt-x") is None
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", runner.PRICE_DATE)

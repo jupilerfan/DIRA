@@ -28,14 +28,14 @@ def test_setup_saves_the_settings_scripts_pass(tmp_path, world):
         main,
         ["setup", "--home", str(home), "--image", str(world), "--classes", "a,b",
          "--unit-m", "8", "--tile-m", "64", "--description", "a world",
-         "--colors", "#000000,#ffffff", "--iters-per-epoch", "2"],
+         "--colors", "#000000,#ffffff"],
     )  # fmt: skip
     assert r.exit_code == 0, r.output
     out = json.loads(r.output)
     assert out["next"].startswith("write dira/pipeline.py")
     text = (home / "config.toml").read_text()
     assert "tile_m = 64.0" in text and 'description = "a world"' in text
-    assert "iters_per_epoch = 2" in text and "imagery = [" in text
+    assert 'colors = ["#000000", "#ffffff"]' in text and "imagery = [" in text
 
 
 def test_a_refused_setup_saves_nothing(tmp_path, world):

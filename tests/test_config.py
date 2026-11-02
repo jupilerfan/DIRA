@@ -26,14 +26,9 @@ def test_layers_merge_and_round_trip(tmp_path, monkeypatch):
             "name": None,
         },
     )
-    config.save(home, runner={"judge_model": "opus"}, advanced={"timeout_s": 60})
+    config.save(home, runner={"effort": "low"}, advanced={"timeout_s": 60})
     cfg = config.load(home)
-    assert cfg["runner"] == {
-        "name": "claude",
-        "labeler_model": "sonnet",
-        "judge_model": "opus",
-        "effort": "high",
-    }
+    assert cfg["runner"] == {"name": "claude", "labeler_model": "sonnet", "effort": "low"}
     assert cfg.project["unit_m"] == 14 and "encoder" not in cfg.project
     assert cfg.image == (tmp_path / "a.tif").resolve() and cfg.name == "a"
     assert cfg.imagery == [cfg.image]
@@ -60,29 +55,25 @@ def test_constants_for(tmp_path, monkeypatch):
     )
     k = config.constants_for(config.load(home))
     assert k["batch_size"] == 9 and k["workers"] == 9
-    assert k["min_sep_m"] == 196 and k["n_max"] == 27 and k["usd_max"] is None
-    assert k["model"] == "gpt-6-astra" == k["judge_model"] and k["runner"] == "copilot"
-    assert k["iters_per_epoch"] == 3  # min(max_iters, 3)
+    assert k["min_sep_m"] == 196 and k["n_max"] == 27 and k["eps"] == 0.01
+    assert k["model"] == "gpt-6-astra" and k["runner"] == "copilot"
     config.save(
         home,
-        project={"budget_usd": 8.0, "labelers": 60, "max_iters": 2},
-        runner={"judge_model": "gpt-x"},
+        project={"labelers": 60, "max_iters": 2},
+        runner={"labeler_model": "gpt-x"},
         advanced={"effort": "medium"},
     )
     k = config.constants_for(config.load(home))
-    assert k["usd_max"] == 8.0 and k["workers"] == config.MAX_WORKERS
-    assert k["judge_model"] == "gpt-x" and k["effort"] == "medium" and k["iters_per_epoch"] == 2
-    config.save(home, project={"iters_per_epoch": 0})
-    assert config.constants_for(config.load(home))["iters_per_epoch"] == 0
+    assert k["workers"] == config.MAX_WORKERS and k["model"] == "gpt-x" and k["effort"] == "medium"
 
 
 def test_save_to_the_user_path_writes_the_machine_defaults(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "USER_PATH", tmp_path / "cfg" / "config.toml")
     config.save(config.USER_PATH.parent, runner={"name": "codex", "labeler_model": None})
-    config.save(config.USER_PATH.parent, runner={"judge_model": "o4"})
+    config.save(config.USER_PATH.parent, runner={"effort": "low"})
     cfg = config.load(tmp_path / "dira")
-    assert cfg["runner"]["name"] == "codex" and cfg["runner"]["judge_model"] == "o4"
-    assert cfg.layers["user"] == {"runner": {"name": "codex", "judge_model": "o4"}}
+    assert cfg["runner"]["name"] == "codex" and cfg["runner"]["effort"] == "low"
+    assert cfg.layers["user"] == {"runner": {"name": "codex", "effort": "low"}}
 
 
 def test_dumps_formats_every_value_type():
@@ -117,7 +108,7 @@ def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):
         config.constants_for(cfg)
     trial = config.trial(cfg, labelers=3, effort="low")
     assert (trial.name, trial.project["max_iters"], trial.project["labelers"]) == ("a-trial", 2, 3)
-    assert trial.project["iters_per_epoch"] == 1 and trial["runner"]["effort"] == "low"
+    assert trial["runner"]["effort"] == "low"
     assert cfg.project["max_iters"] == 6  # the big run's settings stay
     with pytest.raises(ValueError, match="2 iterations or more"):
         config.trial(cfg, iters=1)

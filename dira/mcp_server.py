@@ -13,7 +13,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import Dataset, Encoder, Sampler, Trainer, config, facts, runctl, summary
+from dira import Dataset, Encoder, Sampler, Trainer, config, facts, runctl
 from dira import check as _check
 from dira.agents import runners
 
@@ -38,11 +38,11 @@ how to tell the classes apart, researched on the web if they want.
 Pointers:
 - inspect(paths) gives facts about the files and the installed CLIs.
 - setup(...) saves the run settings.
-- check() tests the parts in pipeline.py. Labelers and the judge need a live run.
+- check() tests the parts in pipeline.py. Labelers need a live run.
 - run(trial=true) runs a small loop of 2 or more iterations. The user picks its size.
 - After a trial that works and a yes from the user, run() starts the big run.
-- status(wait=true) reports each iteration. CV F1 compares the model with the agents'
-  own labels; it is not map accuracy.
+- status(wait=true) reports each iteration: the labels, how much of the map changed, and the
+  tokens used. Map change is not map accuracy.
 
 Never label, train or judge the map yourself. Never look for ground truth.
 """
@@ -63,8 +63,8 @@ no implementation of them: write each part for the task. `cfg` is a `dira.config
 imagery paths (files, folders or patterns), `cfg.image` the first of them, `cfg.name` the run
 name, and `cfg.cache_dir` a folder for caches.
 
-Install any packages your pipeline imports in the environment that runs `dira serve`. Each job's
-unit server and the detached run use that same Python interpreter.
+Install any packages your pipeline imports in the environment that runs `dira serve`. The
+detached run and its labelers' tool server use that same Python interpreter.
 
 ```python
 import dira
@@ -117,7 +117,7 @@ MORE = """\
 
 For an area too large for one array, set `tiled = True`. No array over every unit exists then:
 each iteration maps whole tiles (every arrived tile, or with `[project] max_tiles = N` at most N
-of them), the samplers and the judge's views pick from them, and the export writes one COG per
+of them), the samplers pick from them, and the export writes one COG per
 tile under `out/<name>/tiles/`. A tiled dataset whose tiles arrive over time overrides
 `tile_ids()` (the tiles that can be read now; the other tile methods follow it),
 `full_tiles()` (those the area does not clip, which the first iteration maps),
@@ -135,9 +135,7 @@ which may raise `NotImplementedError` there):
 - `version(row0, col0, rows, cols) -> str`: changes whenever those features would, e.g.
   `f"my-encoder-v1|{dataset.version(row0 - 1, col0 - 1, rows + 2, cols + 2)}"`.
 
-Features are cached per tile under `cache/tiles/`, keyed by `version`. For large-scale
-inference the encoder and datasets are pickled into a bundle: keep open handles out of their
-state, and implement `attach(source)` on a dataset that must find its files again elsewhere.
+Features are cached per tile under `cache/tiles/`, keyed by `version`.
 """
 server = MCPServer("dira", instructions=INSTRUCTIONS)
 
@@ -176,19 +174,17 @@ def setup(
     runner: str | None = None,
     labeler_model: str | None = None,
     effort: str | None = None,
-    judge_model: str | None = None,
     max_iters: int | None = None,
-    budget_usd: float | None = None,
 ) -> dict:
     """Save the run settings to dira/config.toml. Values not given keep their saved value.
 
     `imagery` lists the files, folders or patterns that the Datasets in dira/pipeline.py read.
-    `unit_m` (the map's pixel) and `tile_m` (the tile that cross-validation holds out whole)
-    are in meters; pipeline.py reads them from cfg. `labelers` is the number of Labelers for
-    each iteration. `brief_text` saves dira/BRIEF.md, the labelers' brief. Other keys of
-    dira/config.toml (colors, a description of the imagery, the judge every N iterations) can
-    be edited in the file.
-    Return the cost estimate of the big run and the next step.
+    `unit_m` (the map's pixel) and `tile_m` (the width of the tiles that group units) are in
+    meters; pipeline.py reads them from cfg. `labelers` is the number of Labelers for each
+    iteration. `brief_text` saves dira/BRIEF.md, the labelers' brief. Other keys of
+    dira/config.toml (colors, a description of the imagery) can be edited in the file.
+    Return any warnings and the next step. DIRA estimates no cost: look up the model's price
+    if the user wants one.
     """
     h = home()
     project = {
@@ -199,14 +195,8 @@ def setup(
         "tile_m": tile_m,
         "labelers": labelers,
         "max_iters": max_iters,
-        "budget_usd": budget_usd,
     }
-    run = {
-        "name": runner,
-        "labeler_model": labeler_model,
-        "judge_model": judge_model,
-        "effort": effort,
-    }
+    run = {"name": runner, "labeler_model": labeler_model, "effort": effort}
     given = {
         s: {k: v for k, v in d.items() if v is not None}
         for s, d in (("project", project), ("runner", run))
@@ -215,7 +205,7 @@ def setup(
     if not cfg.imagery or not cfg.project.get("classes"):
         raise ToolError("give imagery and classes on the first setup")
     try:
-        k = config.constants_for(cfg)
+        config.constants_for(cfg)
     except ValueError as exc:
         raise ToolError(f"nothing saved: {exc}") from exc
     if runctl.locked(cfg.run_root):
@@ -233,7 +223,7 @@ def setup(
         todo = "write dira/pipeline.py (see dira://contracts), then check()"
     else:
         todo = "check()"
-    return {"estimate_usd": summary.estimate_usd(k), "warnings": warnings, "next": todo}
+    return {"warnings": warnings, "next": todo}
 
 
 @server.tool()
@@ -253,7 +243,6 @@ def run(
     iters: int | None = None,
     labelers: int | None = None,
     labeler_model: str | None = None,
-    judge_model: str | None = None,
     effort: str | None = None,
 ) -> dict:
     """Start or resume a run in a detached process and return at once. Follow it with
@@ -261,17 +250,17 @@ def run(
 
     With `trial`, start a new small run of the same pipeline.py, `<name>-trial`: `iters`
     (2 by default, 2 or more), `labelers` (2 by default), and optionally another model or
-    effort. The judge reviews every trial iteration. Without `trial`, start or resume the big
-    run; `iters` caps this start, and the other values are trial only.
+    effort. Without `trial`, start or resume the big run; `iters` caps this start, and the
+    other values are trial only.
     """
     cfg = config.load(home())
     if not cfg.pipeline_path.exists():
         raise ToolError("no dira/pipeline.py yet: write it, then check()")
-    if not trial and any(v is not None for v in (labelers, labeler_model, judge_model, effort)):
+    if not trial and any(v is not None for v in (labelers, labeler_model, effort)):
         raise ToolError("labelers, models and effort of the big run are setup values")
     try:
         if trial:
-            cfg = config.trial(cfg, iters, labelers, labeler_model, judge_model, effort)
+            cfg = config.trial(cfg, iters, labelers, labeler_model, effort)
             iters = None
         return runctl.start(cfg, iters, fresh=trial)
     except (RuntimeError, ValueError) as exc:
@@ -281,7 +270,7 @@ def run(
 @server.tool()
 def status(wait: bool = False, timeout_s: int = 110) -> dict:
     """Return the state of the run started last (the trial or the big run) and its latest
-    iteration: labels, CV F1, the judge's score and note, and its cost.
+    iteration: labels, how much of the map changed, and the tokens and cost so far.
 
     With `wait`, return when the next iteration finishes, the run ends, or `timeout_s` passes.
     """

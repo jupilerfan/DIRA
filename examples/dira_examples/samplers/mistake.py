@@ -1,43 +1,37 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The mistake sampler: out-of-fold disagreements as reviews (`meta["review"]`) for the next
-iteration's labelers, the model's most confident first, up to `similarity_uncertainty_split` of
-the batch."""
+"""The mistake sampler: labeled units where the map disagrees with the label, the map's most
+confident first, as plain label tasks. The labeler sees the unit's earlier labels and decides
+again from the imagery. A unit is sent back once: units labeled twice are left alone."""
 
 from __future__ import annotations
 
-import pandas as pd
+import numpy as np
 
 from dira import Sampler
-from dira.samplers import Pick, SampleContext
-from dira.train import mistakes
+from dira.samplers import Pick, SampleContext, scores
 
 
 class MistakeSampler(Sampler):
+    def __init__(self, share: float = 0.5):
+        self.share = float(share)  # at most this share of the batch
+
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
-        p = ctx.project
-        if p is None or not len(ctx.labels):
+        df = ctx.labels
+        if not len(df):
             return []
-        k, classes = p.k, p.pipeline.classes
-        oof = p.it_dir() / "oof.parquet"
-        if not oof.exists():
+        newest = df[~df["dropped"]].sort_values("iteration").drop_duplicates("unit", keep="last")
+        newest = newest[newest["label"] >= 0]
+        once = df["unit"].value_counts()
+        newest = newest[newest["unit"].map(once).eq(1)]
+        units = newest["unit"].to_numpy(np.int64)
+        if not len(units):
             return []
-        cap = int(round(float(k["similarity_uncertainty_split"]) * int(k["batch_size"])))
-        mist = mistakes(pd.read_parquet(oof))
-        mist = mist[~mist["unit"].isin(sorted(p.memory().live_units()))].head(cap)
-        last = ctx.labels.sort_values("iteration").drop_duplicates("unit", keep="last")
-        last = last.set_index("unit")
-        out = []
-        for r in mist.to_dict("records"):
-            u = int(r["unit"])
-            reason = str(last.loc[u, "reason"]) if u in last.index else None
-            meta = {
-                "review": True,
-                "label": classes[int(r["label"])],
-                "model": classes[int(r["predicted"])],  # out of fold; `predicted` is the map
-                "oof_confidence": round(float(r["confidence"]), 3),
-                "labeler_reason": reason,
-            }
-            out.append(Pick(u, meta=meta))
-        return out
+        unc, cls = scores(ctx, units)
+        wrong = np.isfinite(unc) & (cls != newest["label"].to_numpy())
+        conf = np.where(wrong, 1.0 - unc, -1.0)
+        order = np.argsort(-conf)[: int(wrong.sum())]
+        cap = int(round(self.share * n))
+        hint = "The map disagrees with this unit's label: look again and label what you see."
+        return [Pick(int(u), hint=hint) for u in units[order][:cap]]

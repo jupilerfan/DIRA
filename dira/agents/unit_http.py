@@ -1,13 +1,13 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The run's unit server over HTTP: one MCP endpoint inside the worker process, shared by every
-labeler session of the run, so a job starts without booting a Python process of its own.
+"""The run's tool server over HTTP: one MCP endpoint inside the worker process, shared by every
+labeler job of the run, so a job starts without booting a Python process of its own.
 
 A session names its job with the `X-Dira-Session` header on every request; the tools dispatch
 to that job's closures (`unit_server.job_tools`), created by `bind` when the job starts and
 dropped by `unbind` when it ends. Tool schemas and descriptions are the same for every job of a
-run, so one template job provides them. `acp.Pool` owns the run's server."""
+run, so one template job provides them."""
 
 from __future__ import annotations
 
@@ -29,9 +29,7 @@ _LOCK = threading.Lock()
 
 
 def server_for(project: Project) -> UnitHttpServer:
-    """The run's HTTP unit server, started on first use and shared by every job of the run: the
-    Copilot session pool and the Claude and Codex CLI jobs (which reach it over HTTP instead of
-    each spawning a stdio unit server)."""
+    """The run's HTTP tool server, started on first use and shared by every job of the run."""
     key = str(project.root.resolve())
     with _LOCK:
         srv = _SERVERS.get(key)
@@ -58,9 +56,9 @@ class UnitHttpServer:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}/mcp"
 
-    def bind(self, token: str, run_dir: Path, unit: int | None = None) -> None:
+    def bind(self, token: str, run_dir: Path) -> None:
         Path(run_dir).mkdir(parents=True, exist_ok=True)  # the tool log lives there
-        fns = job_tools(self.project, unit, Path(run_dir))
+        fns = job_tools(self.project, Path(run_dir))
         with self._lock:
             self.jobs[token] = fns
 
@@ -70,8 +68,7 @@ class UnitHttpServer:
 
     @contextmanager
     def bound(self, token: str, run_dir: Path):
-        """Bind `token` to the job for the body's duration, unbind after: the lifetime a CLI
-        job and an ACP session both need around their run."""
+        """Bind `token` to the job for the body's duration, unbind after."""
         self.bind(token, run_dir)
         try:
             yield
@@ -97,7 +94,7 @@ class UnitHttpServer:
     def start(self) -> UnitHttpServer:
         import uvicorn
 
-        template = job_tools(self.project, None, None)
+        template = job_tools(self.project, None)
         fns = {name: self._dispatcher(name, template[name]) for name in template}
         server = make_server(self.project.pipeline.name, fns)
         app = server.streamable_http_app(stateless_http=True, json_response=True)

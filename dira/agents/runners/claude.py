@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """Claude Code: `claude -p` with a stream-json transcript, native structured output through
-`--json-schema`, MCP tools named `mcp__<server>__<tool>`; the judge reads its sheet with `Read`;
+`--json-schema`, MCP tools named `mcp__<server>__<tool>`; a job's one image is read with `Read`;
 `WebSearch` and `WebFetch` for every job."""
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from dira.agents.runner import (
     Job,
     Parsed,
     compose_prompt,
-    price,
     retryable_text,
     startup_text,
 )
@@ -29,7 +28,6 @@ class ClaudeRunner(Runner):
     name = "claude"
     exe = "claude"
     default_model = "sonnet"
-    http_unit = True
 
     def namespaced(self, tool: str) -> str:
         return f"mcp__{MCP_NAME}__{tool}"
@@ -41,7 +39,7 @@ class ClaudeRunner(Runner):
         return f"Read {job.image} first.\n\n{body}"
 
     def prepare(self, job: Job) -> None:
-        write_mcp_json(job, "stdio")
+        write_mcp_json(job)
 
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         run = job.run_dir
@@ -85,7 +83,7 @@ class ClaudeRunner(Runner):
             p.tokens["cache_read"] = int(u.get("cache_read_input_tokens", 0) or 0)
             p.tokens["cache_write"] = int(u.get("cache_creation_input_tokens", 0) or 0)
             cost = result.get("total_cost_usd")
-            p.cost_usd = float(cost) if isinstance(cost, (int, float)) else price(p.tokens, model)
+            p.cost_usd = float(cost) if isinstance(cost, (int, float)) else None
         answered = result is not None and not result.get("is_error")
         if job.mcp is not None and (answered or code == 0):
             p.tool_failure = mcp_failure(events)

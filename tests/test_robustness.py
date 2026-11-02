@@ -32,11 +32,9 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
         )
     )
     out = train.train(p)
-    assert out["n_labels"] == 0 and out["degenerate"] and out["cv_f1"] is None
+    assert out["n_labels"] == 0 and out["mean_uncertainty"] is None and out["changed"] is None
     it = p.it_dir(0)
-    assert (np.load(it / "map_class.npy") == -1).all() and len(
-        pd.read_parquet(it / "oof.parquet")
-    ) == 0
+    assert (np.load(it / "map_class.npy") == -1).all() and (it / "train.json").exists()
     rows = [p.pipeline.site(u) for u in (7, 9)]  # no model: plain sites
     assert all(set(r) == {"tile", "lat", "lon"} for r in rows)
     p.write_labels(
@@ -48,11 +46,8 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
         )
     )
     assert set(p.pipeline.site(7)) == {"tile", "lat", "lon"}  # jobs all failed
-    p.meta["constants"]["iters_per_epoch"] = 0
-    assert not p.judged
     nx = sample.sample(p)
-    assert not (p.it_dir(0) / "judge.json").exists()
-    assert not nx["stop"] and nx["n_reviews"] == 0 and len(nx["new_sites"]) == p.k["batch_size"]
+    assert not nx["stop"] and nx["n_relabel"] == 0 and len(nx["new_sites"]) == p.k["batch_size"]
     assert not any(np.isin(nx["new_sites"], [650]))
     exported = export.export(p, 0)
     assert json.loads((p.root / "project.json").read_text())["iteration"] == 1

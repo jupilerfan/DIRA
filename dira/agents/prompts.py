@@ -1,13 +1,12 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Prompts and response schemas for the two sub-agent roles. Each stays under 400 words."""
+"""The labeler prompt and the schema of its answer. It stays under 400 words."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from dira import quadtree
 from dira.core import Pipeline
 
 LABEL_SCHEMA: dict[str, Any] = {
@@ -20,40 +19,6 @@ LABEL_SCHEMA: dict[str, Any] = {
     "required": ["label", "confidence", "reason"],
     "additionalProperties": False,
 }
-JUDGE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "score": {"type": "integer", "minimum": 1, "maximum": 10},
-        "improve": {"type": "string"},
-        "views": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "note": {"type": "string"},
-                },
-                "required": ["path", "note"],
-                "additionalProperties": False,
-            },
-        },
-        "tasks": {
-            "type": "array",
-            "maxItems": 3,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "task": {"type": "string"},
-                    "path": {"type": "string"},
-                },
-                "required": ["task", "path"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "required": ["score", "improve", "views", "tasks"],
-    "additionalProperties": False,
-}
 CLAIM_RULE = (
     "Claim one task with `claim_task`, listing up to five task ids in order of preference, the "
     "most valuable to the map first. You get the first still open; the reply gives your site's "
@@ -62,24 +27,16 @@ CLAIM_RULE = (
     "view and shows it (drop digits to zoom out, add one to zoom in); a path with x and y, "
     "percent from the left and top of that view, reads that spot. Any dataset reads either way.\n"
 )
-REOPEN_RULE = (
-    "A reopened task is a location that came back because it is hard: read its earlier label "
-    "and reasons.\n"
+TASK_RULE = (
+    "A task line may carry a hint from the sampler that posted it: what to look for. A task at "
+    "a labeled location shows its earlier labels when you claim it: decide from the imagery "
+    "whether they hold, and answer the class you see.\n"
 )
-MISTAKE_RULE = (
-    "A `review` task is a labeled location the model disputes; its line shows the label, the "
-    "model's class and confidence, and the earlier reason.\n"
-    "`read` it, then `review_mistake`: correct when the label is wrong and you can name the "
-    "right class, defend when it is right or you cannot tell.\n"
-    "After correct, answer with the right class for the location; it replaces the label. "
-    "After defend, the label stays and the reply gives a new unlabeled location: `read` and "
-    "label that one from the imagery.\n"
-)
-EXPLORE_RULE = (
-    "An `explore` task names an area, not a site: if you claim it, its view is the judge's. Move "
-    "through views to find a place that fits the task, then pin your site with `claim_task` "
-    "again, giving `x` and `y` as percent from the left and top of the latest view; label the "
-    "site at the lon and lat of the reply.\n"
+REGION_RULE = (
+    "A task without a unit names a region, its view: move through views inside it to find a "
+    "place that fits the task, then pin your site with `claim_task` again, giving `x` and `y` "
+    "as percent from the left and top of the latest view (the pin must fall inside the region); "
+    "label the site at the lon and lat of the reply.\n"
 )
 LABEL_RULE = (
     "Label the square outlined in red at the center only, not its surroundings.\n"
@@ -91,9 +48,9 @@ WEB_RULE = (
     "how each class looks here. The imagery decides the label; never label from the web alone.\n"
 )
 MEMORY_RULE = (
-    "Whenever you need more context, `read_memory` with a `path` shows every note, judge "
-    "finding and task at that view, above it and inside it; plain, it refreshes the brief, "
-    "findings and open tasks above and adds the labels each view holds and the newest notes.\n"
+    "Whenever you need more context, `read_memory` with a `path` shows every note and task at "
+    "that view, above it and inside it; plain, it refreshes the brief and open tasks above and "
+    "adds the labels each view holds and the newest notes.\n"
 )
 NOTE_RULE = (
     "At the end, if you learned a rule, test or view that helps agents labeling other "
@@ -104,86 +61,15 @@ NOTE_RULE = (
 
 
 def class_line(pipeline: Pipeline) -> str:
-    """The answers a labeler may give, as the prompt states them: the classes, with any class
-    that has subclasses replaced by them (a subclass is stored as its class), or unknown."""
-    main = [c for c in pipeline.classes if c not in pipeline.subclasses]
-    subs = [s for c in pipeline.classes for s in pipeline.subclasses.get(c, [])]
-    if not subs:
-        return f"Classes: {', '.join(pipeline.classes)}, or unknown."
-    rest = f"for anything else answer one of: {', '.join(subs)}"
-    return f"Classes: {', '.join(main)}; {rest}, or unknown."
+    """The answers a labeler may give: the classes, or unknown."""
+    return f"Classes: {', '.join(pipeline.classes)}, or unknown."
 
 
-def labeler(pipeline: Pipeline, briefing: str, *, judge: bool = True) -> str:
-    """The labeler prompt; without a judge, no explore tasks and no rule for them."""
-    target = " (a judge score of 10 out of 10)" if judge else ""
-    rules = CLAIM_RULE + REOPEN_RULE + MISTAKE_RULE
-    if judge:
-        rules += EXPLORE_RULE
-    rules += LABEL_RULE + WEB_RULE + MEMORY_RULE + NOTE_RULE
+def labeler(pipeline: Pipeline, briefing: str) -> str:
+    rules = CLAIM_RULE + TASK_RULE + REGION_RULE + LABEL_RULE + WEB_RULE + MEMORY_RULE + NOTE_RULE
     return (
-        f"Correctly label one location so that we build an excellent map of "
-        f"{pipeline.name}{target}.\n\n"
+        f"Correctly label one location so that we build an excellent map of {pipeline.name}.\n\n"
         f"{class_line(pipeline)}\n\n"
         f"{briefing}\n\n"
         "# Task\n" + rules
-    )
-
-
-def judge(
-    pipeline: Pipeline,
-    paths: list[str],
-    units: list[int],
-    instructions: str = "",
-) -> str:
-    legend = "; ".join(f"{c}" for c in pipeline.classes)
-    owner = instructions.strip()
-    owner = f"\n\n# The map owner's instructions\n{owner}" if owner else ""
-    unit_m = pipeline.dataset.unit_m
-    quoted = ", ".join(f'"{p}" ({n} x {n} units)' for p, n in zip(paths, units))
-    where = (
-        f"{len(paths)} titled views of the region's quadtree, each named by its path (quadrant "
-        "digits from the whole region: 1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right, "
-        f'so "2/4" is the bottom-right quarter of the top-right quarter). The views: {quoted}. '
-        "Every view shows the imagery on the left and the produced map on the right, the "
-        "quadrant grid drawn on both, with the legend below. "
-        f"The map's grain is one unit of {unit_m:.4g} m: a boundary cannot be sharper than a "
-        "unit, and a feature narrower than one shows as whole units or not at all. "
-    )
-    if pipeline.dataset.tiled:
-        where += (
-            "The map covers only some tiles of the region, not all of it: black on the "
-            "map side is ground not mapped yet (or without imagery); do not score it. "
-        )
-    elif pipeline.dataset.valid is not None:
-        where += "Black on both sides is ground without imagery and without map; do not score it. "
-    c = pipeline.site(quadtree.center_unit(pipeline.dataset, ""))
-    at = "" if c["lat"] is None else f" (center lon {c['lon']}, lat {c['lat']})"
-    own = (
-        "Score what you see on its own; you see no earlier verdict. You may search the web "
-        f"for context on the region{at} and season, but score what the image shows. "
-    )
-    return (
-        f"You judge a map of {pipeline.name}.\n\n"
-        f"Attached is one image: {where}"
-        f"Classes: {legend}.\n\n"
-        "# Task\n"
-        f"{own}"
-        "Rate the map from 1 (unusable) to 10 (indistinguishable from an expert map) on four "
-        "criteria weighed together: spatial coherence (do mapped regions follow real boundaries), "
-        "noisiness (salt-and-pepper speckle, isolated wrong units), detail (are features at least "
-        "a unit wide kept), and visual plausibility (do the classes match what the image shows). "
-        "Judge the map only; do not describe the imagery. "
-        "Do not fault blockiness or the unit size, and do not ask for anything finer than a unit: "
-        "a label sets one unit's class, so faults are units given the wrong class. Name those. "
-        "`views`: for every view, its `path` and a `note` on what the map gets wrong there and "
-        "what a labeler should look for; labelers working in that view read it. "
-        "`improve`: what it would take to reach 10, which classes are confused where, and what "
-        "labels would fix it. "
-        "`tasks`, up to three: in `task`, what a labeler should go and label to raise the score, "
-        "each with the `path` of the view where it lives (a view's path, or a quadrant of it such "
-        'as "2/4/3", or "" for anywhere). Name the class and what to look for, not a location. '
-        "Explorers claim these tasks and read that view. Every labeler reads this before "
-        "choosing a site."
-        f"{owner}"
     )

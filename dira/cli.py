@@ -56,14 +56,11 @@ def inspect(paths: tuple[str, ...]) -> None:
 @click.option("--tile-m", type=float, help="Tile width in meters.")
 @click.option("--labelers", type=int)
 @click.option("--max-iters", type=int)
-@click.option("--iters-per-epoch", type=int, help="Judge every N iterations; 0 never.")
 @click.option("--colors", help="Hex colors, separated by commas.")
 @click.option("--name")
 @click.option("--runner", type=click.Choice(["copilot", "claude", "codex"]))
 @click.option("--labeler-model")
-@click.option("--judge-model")
 @click.option("--effort")
-@click.option("--budget-usd", type=float)
 @click.option("--brief-text", help="Brief text to save in dira/BRIEF.md.")
 @click.option("--home")
 def setup(
@@ -71,7 +68,6 @@ def setup(
     imagery: tuple[str, ...],
     classes: str | None,
     description: str | None,
-    iters_per_epoch: int | None,
     colors: str | None,
     **kw,
 ) -> None:
@@ -82,7 +78,6 @@ def setup(
     os.environ["DIRA_HOME"] = str(h)  # what `home()` reads
     extra = {
         "description": description.strip() if description else None,
-        "iters_per_epoch": iters_per_epoch,
         "colors": [c.strip() for c in colors.split(",")] if colors else None,
     }
     out = mcp_server.setup(  # its checks first: nothing is saved for a refused setup

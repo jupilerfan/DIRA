@@ -21,11 +21,8 @@ from dira.project import Project, timed
 label = timed(_label.label, "label")
 train = timed(_train.train, "train")
 sample = timed(_sample.sample, "sample")
-seed = _label.seed  # label runs it itself on a project without tasks; here for tests and tools
+first = timed(_sample.first, "first")
 STAGES = (("label", label), ("train", train), ("sample", sample))
-# One Copilot process serves many sessions, and each new process makes startup calls of its own.
-# Replacing the process every few iterations bounds its memory and keeps startups few.
-RECYCLE_EVERY = 3
 
 
 def create(root: Path, cfg: Config) -> dict:
@@ -37,7 +34,7 @@ def create(root: Path, cfg: Config) -> dict:
         desc = str(cfg.project.get("description", "")).strip()
         text = f"{desc}\n\nClasses: {'; '.join(p.meta['classes'])}.".strip()
     Memory(p.root).add("brief", "", "system", 0, text)
-    prior = cfg.project.get("continue_from")  # a finished run's labels, notes and findings
+    prior = cfg.project.get("continue_from")  # a finished run's labels and notes
     if prior:
         try:
             _label.import_run(p, Path(str(prior)).expanduser())
@@ -52,19 +49,20 @@ def status(project: Project) -> dict:
 
 
 def iterate(project: Project) -> dict:
-    """One full pass: label the open tasks (seeding first on an empty project), train, sample
-    the next batch (the judge reviews the map when the iteration closes an epoch) with the stop
-    check, then the outputs of this iteration."""
+    """One full pass: label the open tasks, train, sample the next batch with the stop check,
+    then the outputs of this iteration. A run without any task yet starts with the samplers'
+    first batch."""
     t = project.iteration
     out = {"iteration": t}
+    if not project.memory().tasks():
+        project.progress(iteration=t, stage="first", finished=False, started=time.time())
+        out["first"] = first(project)
     for name, fn in STAGES:  # each stage's start and, while the map is made, how far it got
         project.progress(iteration=t, stage=name, finished=False, started=time.time(), mapped=None)
         out[name] = fn(project)
     project.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(project, t)
     project.tidy()
-    if (t + 1) % RECYCLE_EVERY == 0:  # a fresh Copilot process now and then: see RECYCLE_EVERY
-        project.recycle()
     return out
 
 

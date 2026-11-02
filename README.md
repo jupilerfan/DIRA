@@ -67,7 +67,7 @@ Each iteration updates these files in `dira/out/<name>/`:
 |---|---|
 | `map.tif` | The predicted map. Band 1 contains class codes. Band 2 contains confidence as a percentage. |
 | `labels.geojson` | labels with their class, confidence, reason, iteration, job, and `dropped` flag. |
-| `report.md` | Iterations showing label counts, F1 and judge scores, spending, followed by class shares. |
+| `report.md` | Iterations showing label counts, how much of the map changed, tokens and reported cost, followed by class shares. |
 | `diagnostics.html` | A diagnostics page to analyze both the produced memory and latency. |
 
 ### Project files and defaults
@@ -77,7 +77,6 @@ DIRA stores project state in the project's `dira/` folder:
 - `config.toml` stores settings.
 - `pipeline.py` holds the dataset, encoder, trainer, and samplers of your loop.
 - `BRIEF.md` holds the labelers' brief, if you use one.
-- `JUDGE.md`, if present, is added to the judge's prompt at every review.
 - `cache/` holds prepared imagery and cached data.
 - `runs/<name>/` holds labels, agent memory, and every job's transcript.
 - `out/<name>/` holds the map, labels, report, and diagnostics page.
@@ -88,7 +87,6 @@ Machine-wide defaults for the runner and models go in `~/.config/dira/config.tom
 [runner]
 name = "copilot"            # copilot | claude | codex
 labeler_model = "gpt-6-astra"
-judge_model = "gpt-6-astra"
 ```
 
 Starting an existing run resumes it without repeating finished jobs, with the settings it was
@@ -135,9 +133,9 @@ def build(cfg) -> dira.Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. A claimed task gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; no view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery; cross-validation holds out whole tiles.
+A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. A claimed task gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; no view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery.
 
-For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` maps whole tiles with a saved model bundle, for example on a cluster.
+For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` writes those COGs.
 
 ### Encoder: turn imagery into features
 
@@ -149,17 +147,17 @@ DIRA to memory-map.
 
 ### Samplers: choose where to label next
 
-A `Sampler` provides `pick(ctx, n)` and returns `dira.Pick`s, best first: a unit to label
-(`location`) or an area to search (`path`), with `meta` for the task line (`meta["hint"]` for an
-area, `meta["review"]` to review a label). DIRA keeps the first `n` it can use, and each task
-names the sampler that posted it. The `ctx` object holds the model's `predicted_probs`, the
-`features`, the `labels`, a seeded `rng`, and the whole `project`.
+A `Sampler` provides `pick(ctx, n)` and returns `dira.Pick`s, best first. Every pick is a label
+task: a unit to label (`location`) or a region to search (`path`), with an optional `hint` on
+what to look for. A labeled unit can be picked again: its labeler sees the earlier labels, and
+the newest label wins. DIRA keeps the first `n` picks it can use, and each task names the sampler
+that posted it. The `ctx` object holds the model's `predicted_probs`, the `features`, the
+`labels`, a seeded `rng`, and the whole `project`; `ctx.ask(prompt, schema, image)` runs one
+agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
-`Pipeline.samplers` runs in order after each training step. A sampler with `seeds = True` also
-fills the first batch, before any map exists, e.g. from a fixed list of sites. A sampler with `judge = True`
-can have a VLM judge review the map once per epoch and turn its findings into search tasks
-(`dira.judge`), and the out-of-fold predictions of each iteration let a sampler post reviews of
-the labels the model disputes.
+`Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls
+each sampler's `first(ctx, n)` instead: random units with imagery by default, or your own first
+batch, e.g. a fixed list of sites.
 
 ### Trainer: learn from the labels
 
@@ -178,41 +176,37 @@ class XGBoostTrainer(dira.Trainer):
         return clf
 ```
 
-An epoch is `iters_per_epoch` iterations (default `min(max_iters, 3)`). A judging sampler runs
-once at the end of each epoch; the other samplers run after every iteration. Set
-`iters_per_epoch = 0` in `[project]` to run without the judge.
+The train step fits the `Trainer` on every label (the newest per unit) and predicts the map.
+A run stops when under 1% of the map's units change class three iterations in a row (`eps`),
+or at the label or iteration cap.
 
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
-`timeout_s`, `effort`, `min_sep_m`, `similarity_uncertainty_split`, and `early_stop` (`false`
-runs to the iteration cap instead of stopping on a plateau). An unknown key stops the run. The first batch puts one site in
-each of `batch_size` random tiles, unless a sampler seeds it.
+`timeout_s`, `effort`, `min_sep_m`, `eps`, and `early_stop` (`false` runs to the iteration cap
+instead of stopping when the map settles). An unknown key stops the run.
 
-`[project.subclasses]` lets labelers answer a finer name that is stored as one of the classes,
-for a catch-all class whose members look nothing alike: `other = ["water", "roads", "trees"]`
-puts those names in the prompt instead of `other`, the label is stored as `other`, and
-`labels.geojson` keeps the answer.
+DIRA keeps no model prices: `status` and `report.md` show each run's tokens, and the cost in
+dollars only where the CLI reports it (Claude Code does).
 
 ## Security
 
 DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools,
 `read`, `claim_task`, `read_memory` and the others in the tables above, plus the CLI's web
-search and page fetch. DIRA's unit server serves its tools, over stdio or over HTTP on
-`127.0.0.1` with a token for each job. No job gets a shell or file edits:
+search and page fetch. DIRA's tool server serves its tools over HTTP on `127.0.0.1`, with a
+token for each job. No job gets a shell or file edits:
 
 | CLI | How |
 | --- | --- |
-| Claude Code | Built-in tools off but `WebSearch` and `WebFetch` (`--tools`); only those and the unit server's tools allowed. The judge may `Read` only its image's folder. |
-| Codex | `--sandbox read-only`, shell off, live web search on, approvals never asked; only the unit server's tools approved. |
-| Copilot CLI | Only the unit server's tools, `web_search` and `web_fetch` available (`--available-tools`) and allowed (`--allow-tool unit`, the built-in GitHub server that serves `web_search`, `web_fetch`, `--allow-all-urls`); DIRA refuses any other permission request. |
+| Claude Code | Built-in tools off but `WebSearch` and `WebFetch` (`--tools`); only those and the tool server's tools allowed. A job with an image may `Read` only its image's folder. |
+| Codex | `--sandbox read-only`, shell off, live web search on, approvals never asked; only the tool server's tools approved. |
+| Copilot CLI | Only the tool server's tools, `web_search` and `web_fetch` available (`--available-tools`) and allowed (`--allow-tool unit`, the built-in GitHub server that serves `web_search`, `web_fetch`, `--allow-all-urls`); DIRA refuses any other permission request. |
 
-The labelers still read text you and other agents write: `BRIEF.md`, `JUDGE.md`, notes and
-task lines. A job can only read imagery and DIRA's memory and write labels, notes and tasks,
+The labelers still read text you and other agents write: `BRIEF.md`, notes and task lines. A job can only read imagery and DIRA's memory and write labels, notes and tasks,
 so text that misleads an agent can at worst cost labels, not files or secrets. Review briefs and notes from sources you do not
 trust. Agents also read pages they find, and a fetch can carry a site's coordinates or the
 brief's text to the page's server: do not use DIRA on imagery or briefs that must stay private.
 
-DIRA runs `dira/pipeline.py` as Python, and run folders and model bundles hold pickled models
-that run code when loaded. Open only projects, runs and bundles you trust.
+DIRA runs `dira/pipeline.py` as Python, and run folders hold pickled models that run code when
+loaded. Open only projects and runs you trust.
 
 ## Develop
 

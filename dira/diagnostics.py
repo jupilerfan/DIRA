@@ -20,10 +20,9 @@ from PIL import Image
 from dira import quadtree, render
 from dira.agents import runners
 from dira.agents.runner import _FENCE, read_jsonl
-from dira.agents.runners.copilot import INFO_CHUNKS, is_acp, updates
 from dira.core import read_json
-from dira.memory import OPENINGS, TASK_KINDS, Memory, Record
-from dira.project import LABELER_TOOLS, Project
+from dira.memory import OPENINGS, Memory, Record
+from dira.project import Project
 
 PAGE = Path(__file__).with_name("diagnostics.html")
 CHIP_PX = 256
@@ -48,21 +47,19 @@ def corners(ds) -> list[list[float]] | None:
 
 
 def run_dirs(project: Project) -> dict[str, tuple[int, str, Path]]:
-    """Every job by the name the memory knows it under: a labeler by its run dir's name, the
-    judge of iteration t as `judge{t}`."""
+    """Every job by its run dir's name, the name the memory knows a labeler under: the labelers
+    and the jobs samplers ran with `ctx.ask`."""
     out: dict[str, tuple[int, str, Path]] = {}
     for t, d in project.iterations():
-        if (d / "runs" / "judge").is_dir():
-            out[f"judge{t}"] = (t, "judge", d / "runs" / "judge")
-        for rd in sorted((d / "runs" / "label").glob("*")):
-            if rd.is_dir():
-                out[rd.name] = (t, "label", rd)
+        for stage in ("label", "ask"):
+            for rd in sorted((d / "runs" / stage).glob("*")):
+                if rd.is_dir():
+                    out[rd.name] = (t, stage, rd)
     return out
 
 
-def events(rec: Record, side: int, runs: dict, judges=("judge",)) -> list[dict]:
-    """The record's events as the page replays them. A task the judge posts is for the iteration
-    after the judge run; its findings share the judge's iteration."""
+def events(rec: Record, side: int, runs: dict) -> list[dict]:
+    """The record's events as the page replays them."""
     out: list[dict] = []
     it, kind = 0, None
     for e in rec.events:
@@ -70,12 +67,10 @@ def events(rec: Record, side: int, runs: dict, judges=("judge",)) -> list[dict]:
             it, kind = int(e["iteration"]), e["kind"]
         meta = e.get("meta") or {}
         by = e.get("by") or meta.get("found_by") or (rec.creator if e["op"] == "add" else None)
-        judged = by in judges  # a finding, or a task a judging sampler posted
-        job = f"judge{it - (1 if kind in TASK_KINDS else 0)}" if judged else by
         ev = {"n": e["n"], "t": e["t"], "op": e["op"], "id": rec.id, "it": it, "by": by}
-        ev |= {"job": job if job in runs else None, "kind": kind}
-        ev["stage"] = runs[job][1] if job in runs else None  # "label" or "judge"
-        ev |= {k: e[k] for k in ("reason", "decision", "next", "similar") if e.get(k)}
+        ev |= {"job": by if by in runs else None, "kind": kind}
+        ev["stage"] = runs[by][1] if by in runs else None  # "label" or "ask"
+        ev |= {k: e[k] for k in ("reason",) if e.get(k)}
         if e["op"] == "done" and e.get("text"):
             ev["text"] = e["text"]
         if "path" in e:
@@ -96,8 +91,7 @@ def record(mem: Memory, rec: Record) -> dict:
         "path": rec.path,
         "creator": rec.creator,
         "text": rec.text,
-        "score": rec.meta.get("score"),  # the judge's verdict carries its score
-        "fields": [f for f in mem.fields(rec) if f[0] != "task"],
+        "fields": mem.fields(rec),
     }
 
 
@@ -112,11 +106,8 @@ def job(run_dir: Path, t: int, stage: str) -> tuple[list[dict], dict | None]:
 
 
 def prompt_span(evs: list[dict]) -> tuple[float, float] | None:
-    """The prompt's measured start and end: the ACP result line's stamps, or the first and
-    last model call of a Copilot `-p` stream; None for a stream without either."""
-    for e in reversed(evs):
-        if "acp" in e and e.get("t0") is not None and e.get("t1") is not None:
-            return float(e["t0"]), float(e["t1"])
+    """The prompt's measured start and end: the first and last model call of a Copilot `-p`
+    stream; None for a stream without them."""
     starts, ends = [], []
     for e in evs:
         target = {"model.call_start": starts, "model.call_finished": ends}.get(e.get("type"))
@@ -239,57 +230,7 @@ def _before_says(steps: list[dict], step: dict) -> None:
     steps.insert(i, step)
 
 
-def _acp(evs: list[dict], steps: list[dict], prefix: str) -> None:
-    """Copilot over ACP: message and thought chunks merged into one step each, tool calls
-    paired to their updates by id."""
-    tools: dict[str, dict] = {}
-    for u in updates(evs):
-        kind = u.get("sessionUpdate")
-        if kind in ("agent_message_chunk", "agent_thought_chunk"):
-            text = str((u.get("content") or {}).get("text") or "")
-            if kind == "agent_message_chunk" and text.startswith(INFO_CHUNKS):
-                continue
-            k = "say" if kind == "agent_message_chunk" else "think"
-            if steps and steps[-1]["k"] == k:
-                steps[-1]["text"] += text
-            else:
-                steps.append({"k": k, "text": text, "opaque": False})
-        elif kind == "tool_call":
-            title = str(u.get("title") or "?")
-            name = title.removeprefix(prefix)
-            if name not in LABELER_TOOLS:  # a label rather than the name: the tool it names
-                slug = title.lower().replace(" ", "_")
-                name = next((t for t in LABELER_TOOLS if t in slug), name)
-            step = _tool(name, u.get("rawInput"))
-            tools[str(u.get("toolCallId"))] = step
-            steps.append(step)
-        elif kind == "tool_call_update":
-            step = tools.get(str(u.get("toolCallId")))
-            if step is None:
-                continue
-            status = u.get("status")
-            if status in ("completed", "failed"):
-                step["ok"] = status == "completed"
-            if u.get("rawInput") and not step.get("args"):
-                step["args"] = u["rawInput"]
-            content = [
-                c.get("content") or {}
-                for c in (u.get("content") or [])
-                if isinstance(c, dict) and c.get("type") == "content"
-            ]
-            raw = u.get("rawOutput")
-            if isinstance(raw, dict) and raw.get("contents"):
-                content = raw["contents"]
-            if content:
-                _result(step, content)
-    for s in steps:
-        if s["k"] == "think" and not s["text"].strip():
-            s["opaque"] = True
-
-
 def _copilot(evs: list[dict], steps: list[dict], prefix: str) -> None:
-    if is_acp(evs):
-        return _acp(evs, steps, prefix)
     tools: dict[str, dict] = {}
     for e in evs:
         t, d = e.get("type"), e.get("data") or {}
@@ -480,10 +421,7 @@ def collect(project: Project, t: int) -> dict:
     runs = run_dirs(project)
     mem = project.memory()
     recs = mem.records()
-    from dira.samplers import judging
-
-    judges = {"judge", *judging(pipeline.samplers)}  # the judge and its samplers
-    flat = sorted((e for r in recs for e in events(r, side, runs, judges)), key=lambda e: e["n"])
+    flat = sorted((e for r in recs for e in events(r, side, runs)), key=lambda e: e["n"])
     first = max(0, t - JOB_ITERS + 1)
     recent = {k: v for k, v in runs.items() if v[0] >= first}
     profile, jobs = collect_timing(project, recent)
@@ -501,7 +439,6 @@ def collect(project: Project, t: int) -> dict:
         "classes": list(pipeline.classes),
         "colors": render.colors_for(list(pipeline.classes), pipeline.colors),
         "constants": project.k,
-        "task_kinds": list(TASK_KINDS),
         "records": [record(mem, r) for r in recs],
         "events": flat,
         "jobs": jobs,

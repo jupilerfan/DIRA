@@ -1,10 +1,9 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""GitHub Copilot CLI: `copilot -p`, MCP tools named `<server>-<tool>`, a JSONL event stream on
-stdout, tokens and premium requests in `--usage-output-file`, one image per request; or, the
-default, sessions of one `copilot --acp` process (`dira.agents.acp`), whose stream is the
-protocol's `session/update` notifications and a `result` line with the prompt's usage."""
+"""GitHub Copilot CLI: `copilot -p`, MCP tools named `<server>-<tool>` on the run's HTTP tool
+server, a JSONL event stream on stdout, tokens and premium requests in `--usage-output-file`, one
+image per request. The CLI reports no cost in dollars."""
 
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ from dira.agents.runner import (
     TOKEN_KEYS,
     Job,
     Parsed,
-    price,
     retryable_text,
     startup_text,
 )
@@ -34,13 +32,12 @@ class CopilotRunner(Runner):
     name = "copilot"
     exe = "copilot"
     default_model = "gpt-6-astra"
-    acp = True
 
     def namespaced(self, tool: str) -> str:
         return f"{MCP_NAME}-{tool}"
 
     def prepare(self, job: Job) -> None:
-        write_mcp_json(job, "local", tools=["*"])
+        write_mcp_json(job, tools=["*"])
 
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         run = job.run_dir
@@ -48,7 +45,7 @@ class CopilotRunner(Runner):
         if model:
             cmd += ["--model", model]
         cmd += ["--reasoning-effort", effort_level(effort)]
-        # only the unit server's tools run unasked; anything else is denied, nobody to ask
+        # only the tool server's tools run unasked; anything else is denied, nobody to ask
         cmd += ["--output-format", "json", "--allow-tool", MCP_NAME, "--no-ask-user"]
         # the DIRA server from the user's .mcp.json: sub-agents never need it
         cmd += [*WEB_FLAGS, "--disable-mcp-server", "dira"]
@@ -61,23 +58,6 @@ class CopilotRunner(Runner):
             cmd += ["--attachment", str(job.image)]
         return cmd
 
-    def acp_command(
-        self,
-        log_dir: Path,
-        model: str | None,
-        effort: str,
-        tools: tuple[str, ...] = (),
-    ) -> list[str]:
-        """The run's one process; model and effort are set again per session."""
-        cmd = ["copilot", "--acp", "--allow-tool", MCP_NAME]
-        if model:
-            cmd += ["--model", model]
-        cmd += ["--reasoning-effort", effort_level(effort)]
-        cmd += [*WEB_FLAGS, "--disable-mcp-server", "dira"]
-        cmd += ["--no-custom-instructions", "--no-auto-update", "--log-dir", str(log_dir)]
-        cmd += ["--available-tools", *self.tool_list(tools)]
-        return cmd
-
     def tool_list(self, tools: tuple[str, ...]) -> list[str]:
         return [self.namespaced(t) for t in tools] + list(WEB_TOOLS)
 
@@ -87,11 +67,8 @@ class CopilotRunner(Runner):
     def parse(
         self, job: Job, code: int, stderr: str, events: list[dict], model: str | None
     ) -> Parsed:
-        if is_acp(events):
-            return parse_acp(job, code, stderr, events, model)
         p = Parsed(text=final_text(events))
         p.tokens, p.premium_requests = read_usage(job.run_dir, events)
-        p.cost_usd = price(p.tokens, model)
         if job.mcp is not None:
             p.tool_failure = mcp_failure(events)
         errors = " ".join(
@@ -102,59 +79,6 @@ class CopilotRunner(Runner):
         p.retryable = retryable_text(stderr, p.text, errors)
         p.startup = p.text == "" and startup_text(stderr)
         return p
-
-
-INFO_CHUNKS = ("Info: Disabled tools", "Info: Unknown tool name")  # the CLI's own notices
-
-
-def is_acp(events: list[dict]) -> bool:
-    return any(d.get("method") == "session/update" or "acp" in d for d in events)
-
-
-def updates(events: list[dict]) -> list[dict]:
-    """The `session/update` payloads of an ACP stream, in order."""
-    out = []
-    for d in events:
-        if d.get("method") == "session/update":
-            u = (d.get("params") or {}).get("update")
-            if isinstance(u, dict):
-                out.append(u)
-    return out
-
-
-def acp_text(events: list[dict]) -> str:
-    """The agent's message chunks joined, the CLI's own notices left out."""
-    parts: list[str] = []
-    for u in updates(events):
-        if u.get("sessionUpdate") != "agent_message_chunk":
-            continue
-        text = str((u.get("content") or {}).get("text") or "")
-        if text.startswith(INFO_CHUNKS):
-            continue
-        parts.append(text)
-    return "".join(parts)
-
-
-def parse_acp(job: Job, code: int, stderr: str, events: list[dict], model: str | None) -> Parsed:
-    p = Parsed(text=acp_text(events))
-    result = next((d for d in reversed(events) if d.get("type") == "result"), None) or {}
-    u = (result.get("acp") or {}).get("usage") or {}
-    if u:
-        cached = int(u.get("cachedReadTokens", 0) or 0)
-        p.tokens["input"] = max(int(u.get("inputTokens", 0) or 0) - cached, 0)
-        p.tokens["cache_read"] = cached
-        p.tokens["cache_write"] = int(u.get("cachedWriteTokens", 0) or 0)
-        p.tokens["reasoning"] = int(u.get("thoughtTokens", 0) or 0)
-        # Copilot reports reasoning apart from output; billed as output, as `read_usage` does
-        p.tokens["output"] = int(u.get("outputTokens", 0) or 0) + p.tokens["reasoning"]
-        p.premium_requests = 1  # one prompt is one premium request, whatever its turns
-    p.cost_usd = price(p.tokens, model)
-    error = str(result.get("error") or "")
-    p.retryable = retryable_text(stderr, p.text, error)
-    # no prompt was sent (the process or session/new failed): a rate limit there is a
-    # start-time one and backs off longer; one during the prompt is an ordinary retry
-    p.startup = result.get("stage") == "session" and startup_text(stderr, error)
-    return p
 
 
 def final_text(events: list[dict]) -> str:

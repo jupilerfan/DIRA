@@ -20,6 +20,7 @@ from dira.core import part_path, read_json
 from dira.predict import NODATA, class_band
 from dira.project import Project
 from dira.stop import history
+from dira.train import SUMMARY
 
 FILES = {
     "map": "map.tif",
@@ -27,9 +28,9 @@ FILES = {
     "report": "report.md",
     "html": "diagnostics.html",
 }
-CV_NOTE = (
-    "CV F1 is cross-validation on the agent's own labels (tile-grouped folds), not accuracy "
-    "against ground truth."
+CHANGE_NOTE = (
+    "Changed is the share of the map's units whose class changed since the last iteration, "
+    "what the stop rule reads; it is not accuracy against ground truth."
 )
 
 
@@ -163,16 +164,14 @@ def write_labels(project: Project, out: Path) -> Path:
 
 
 def _table(rows: list[dict]) -> str:
-    head = "| iteration | labels | jobs | labeled | abstained | corrected | CV F1 | judge | USD |"
-    lines = [head, "|---|---|---|---|---|---|---|---|---|"]
+    head = "| iteration | labels | jobs | labeled | abstained | relabeled | changed | USD |"
+    lines = [head, "|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        f1 = "-" if r.get("cv_f1") is None else f"{r['cv_f1']:.3f}"
-        usd = "-" if r.get("usd") is None else f"{r['usd']:.2f}"
-        score = "-" if r.get("score") is None else r["score"]
+        changed = "-" if r.get("changed") is None else f"{r['changed']:.1%}"
+        usd = "-" if not r.get("usd") else f"{r['usd']:.2f}"
         lines.append(
             f"| {r['iteration']} | {r['n_labels']} | {r.get('n', '-')} | {r.get('labeled', '-')} "
-            f"| {r.get('abstained', '-')} | {r.get('corrected', '-')} | {f1} "
-            f"| {score} | {usd} |"
+            f"| {r.get('abstained', '-')} | {r.get('relabeled', '-')} | {changed} | {usd} |"
         )
     return "\n".join(lines)
 
@@ -183,18 +182,13 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     for r in history(project):
         d = project.it_dir(r["iteration"])
         s = read_json(d / "label_summary.json", {})
-        r |= {x: s.get(x) for x in ("n", "labeled", "abstained", "corrected", "usd")}
+        r |= {x: s.get(x) for x in ("n", "labeled", "abstained", "relabeled", "usd")}
         rows.append(r)
     it = project.it_dir(t)
-    cv = read_json(it / "cv.json", {})
-    verdicts = (r["iteration"] for r in reversed(rows) if r["score"] is not None)
-    last = next((i for i in verdicts if i <= t), None)  # the epoch's verdict, carried forward
-    judge = read_json(project.it_dir(last) / "judge.json", {}) if last is not None else {}
+    summary = read_json(it / SUMMARY, {})
     spent = project.spent_usd()
-    epoch = int(k["iters_per_epoch"])
-    cadence = {0: "no judge", 1: "judge every iteration"}.get(
-        epoch, f"judge every {epoch} iterations"
-    )
+    tokens = project.tokens()
+    used = f"{tokens['input'] + tokens['cache_read']:,} in, {tokens['output']:,} out"
     ds = pipeline.dataset
     lines = [
         f"# {project.meta['name']}",
@@ -203,39 +197,29 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         f"- Classes: {', '.join(pipeline.classes)}",
         f"- Unit: {ds.unit_m:g} m; "
         + (
-            f"tiled grid, domain {cv.get('domain_tiles', 0)} tiles, "
-            f"{cv.get('domain_units', 0)} units"
+            f"tiled grid, domain {summary.get('domain_tiles', 0)} tiles, "
+            f"{summary.get('domain_units', 0)} units"
             if ds.tiled
             else f"grid {ds.side} x {ds.side} units, {ds.n_tiles} tiles"
         ),
         f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}",
-        f"- Runner: {k.get('runner')} (labelers {k.get('model')}, judge {k.get('judge_model')})",
+        f"- Runner: {k.get('runner')} ({k.get('model')})",
         f"- Iterations done: {len(rows)}; labels: {int(len(project.active_labels()))}; "
-        f"spend: {'n/a' if spent == 0 else f'${spent:.2f}'}; {cadence}",
+        f"tokens: {used}; cost the CLI reported: {'n/a' if spent == 0 else f'${spent:.2f}'}",
         "",
         "## Iterations",
         "",
         _table(rows),
         "",
-        CV_NOTE,
+        CHANGE_NOTE,
         "",
     ]
-    shares = cv.get("class_shares") or {}
+    shares = summary.get("class_shares") or {}
     if shares:
         lines += ["## Map class shares", ""]
         lines += [
             f"- {c}: {v:.1%}" if isinstance(v, float) else f"- {c}: {v}" for c, v in shares.items()
         ]
-        lines.append("")
-    if judge:
-        lines += [
-            f"## Judge, iteration {last}: {judge.get('score')}/10",
-            "",
-            str(judge.get("improve", "")),
-            "",
-        ]
-        for v in judge.get("views") or []:
-            lines.append(f'- view "{v.get("path")}": {v.get("note")}')
         lines.append("")
     lines += [
         "## Outputs",

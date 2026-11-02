@@ -28,7 +28,6 @@ for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 HEAVY = (
     "test_loop_synthetic.py",
     "test_loop_features.py",
-    "test_epochs.py",
     "test_mcp_server.py",
     "test_runner.py",
     "test_unit_server.py",
@@ -47,9 +46,9 @@ GUARD = r"""#!/bin/sh
 echo "test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}" >&2
 exit 3
 """
-# the loop tests' constants: one iteration of 12 fake jobs, short timeouts, a small budget
+# the loop tests' constants: one iteration of 12 fake jobs, short timeouts
 LABELERS = 12
-ADVANCED = {"timeout_s": 60, "iters_per_epoch": 1}  # judge each iteration
+ADVANCED = {"timeout_s": 60}
 
 
 def pytest_configure(config):
@@ -69,12 +68,11 @@ def pytest_collection_modifyitems(session, config, items):
 
 
 @pytest.fixture(autouse=True)
-def close_pools():
-    """A run's Copilot process and unit server outlive the test otherwise."""
+def close_servers():
+    """A run's HTTP tool server outlives the test otherwise."""
     yield
-    from dira.agents import acp, unit_http
+    from dira.agents import unit_http
 
-    acp.close_all()
     unit_http.stop_all()
 
 
@@ -107,7 +105,7 @@ def make_project_dir(project_dir: Path, world: Path, **project):
     from tests.fixtures.parts import write_project
 
     cfg = write_project(project_dir, world, labelers=LABELERS, max_iters=3)
-    config.save(project_dir, project={"budget_usd": 5.0} | project, advanced=ADVANCED)
+    config.save(project_dir, project=project, advanced=ADVANCED)
     return config.load(cfg.project_dir)
 
 

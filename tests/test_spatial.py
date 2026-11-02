@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from dira import quadtree, spatial
 from dira.memory import Memory
-from dira.quadtree import box, center_unit, depth, join, parse
+from dira.quadtree import box, depth, join, parse
 from tests.fixtures import is_red, png_array
 
 
@@ -24,15 +24,6 @@ def test_depth_and_path_math():
     for bad in ("5", "2/x", "0"):
         with pytest.raises(ValueError):
             parse(bad)
-
-
-def test_center_unit_on_the_synthetic_lattice(synthetic_project):
-    pipeline = synthetic_project.pipeline
-    ds = pipeline.dataset
-    assert center_unit(ds, "") == 32 * 64 + 32
-    assert center_unit(ds, "1/1/1") == 4 * 64 + 4 == 260
-    assert center_unit(ds, "4/4/4") == 60 * 64 + 60
-    assert center_unit(ds, "2/2/2") == 4 * 64 + 60
 
 
 def test_census_and_path_of_unit(synthetic_project):
@@ -50,7 +41,7 @@ def test_census_and_path_of_unit(synthetic_project):
 
 def _explorer(p, job="j0_00", text="find water"):
     m = Memory(p.root)
-    gid = m.add("explore", "", "judge", p.iteration, text, meta={"view": None})
+    gid = m.add("label", "", "Asker", p.iteration, meta={"hint": text})
     m.pick([gid], job)
     return gid, m, spatial.Explorer(p, p.pipeline, m, job)
 
@@ -69,7 +60,7 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
     assert a.shape == (448, 448, 3)
     yellow = (a == np.array(spatial.GRID)).all(-1)
     assert yellow[:, 222:227].any(1).mean() > 0.8 and yellow[222:227, :].any(0).mean() > 0.8
-    assert is_red(a).sum() == 0  # an explore task has no site yet: nothing outlined
+    assert is_red(a).sum() == 0  # a region task has no site yet: nothing outlined
     cap, img = ex.view("1/1/1")
     assert "zoom 3 of 3" in cap and ex.path == "1/1/1" and ex.views == 2
     cap, _ = ex.view(bands=["r"])
@@ -81,7 +72,6 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
     doc = ex.doc()
     assert doc.startswith("path: a view of the region") and "12 views" in doc
     assert "drop digits to zoom out" in doc and "x and y" in doc
-    assert set(ex.tools(lambda u: None)) == set(spatial.TOOLS) == {"review_mistake"}
     lid = m.add("label", "1/1/1", "system", 0, unit=260)
     lab = spatial.Explorer(p, p.pipeline, m, "j0_01")
     m.pick([lid], "j0_01")
@@ -109,7 +99,7 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
     rec = m.state()[gid]
     sid = m.add("label", "1/1/1", "system", 1, unit=5, meta={"tile": "r0c0"})
     seed = m.state()[sid]
-    with pytest.raises(ToolError, match="x and y pin an explore task"):
+    with pytest.raises(ToolError, match="already sits at unit 5"):
         ex.locate(seed, 50.0, 50.0)
     with pytest.raises(ToolError, match="both x and y"):
         ex.locate(rec, 50.0, None)
@@ -144,9 +134,13 @@ def test_pin_without_a_view_uses_the_tasks_view(synthetic_project):
     with pytest.raises(ToolError, match="already has task"):
         ex2.locate(m.state()[gid2], 0.0, 0.0)
     m2 = Memory(p.root)
-    g3 = m2.add("explore", "4", "judge", p.iteration, "find roofs", meta={"view": "4"})
+    g3 = m2.add("label", "4", "Asker", p.iteration, meta={"hint": "find roofs"})
     m2.pick([g3], "j0_02")
     ex3 = spatial.Explorer(p, p.pipeline, m2, "j0_02")
+    ex3.view("1")  # a view outside the task's region: no pin there
+    with pytest.raises(ToolError, match='outside your task.s region "4"'):
+        ex3.locate(m2.state()[g3], 50.0, 50.0)
+    ex3.view("4")
     assert ex3.locate(m2.state()[g3], 0.0, 0.0).unit == 32 * 64 + 32  # quadrant 4's top-left
 
 

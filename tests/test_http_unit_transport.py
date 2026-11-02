@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Claude and Codex labelers reach the run's one in-process HTTP unit server, named by a
-per-job header, instead of each spawning a stdio unit server."""
+"""Every CLI's labelers reach the run's one in-process HTTP tool server, each job named by a
+header."""
 
 import json
 
@@ -15,26 +15,25 @@ from tests.conftest import make_project_dir
 from tests.fixtures.fake_cli import install
 
 
-@pytest.mark.parametrize("runner", ["claude", "codex"])
-def test_cli_labelers_share_the_http_unit_server(tmp_path, world, monkeypatch, runner):
+@pytest.mark.parametrize("runner", ["copilot", "claude", "codex"])
+def test_cli_labelers_share_the_http_tool_server(tmp_path, world, monkeypatch, runner):
     install(tmp_path, monkeypatch.setenv, runner)
     cfg = make_project_dir(tmp_path / "dira", world, labelers=4)
-    config.save(
-        cfg.project_dir, advanced={"transport": "cli", "workers": 4}, runner={"name": runner}
-    )
+    config.save(cfg.project_dir, advanced={"workers": 4}, runner={"name": runner})
     cfg = config.load(cfg.project_dir)  # the runner is frozen into the run at create time
     loop.create(cfg.run_root, cfg)
     p = Project(cfg.run_root)
 
+    loop.first(p)
     out = loop.label(p)
-    assert out["labeled"] + out["abstained"] == out["n"] and out["failed"] == 0
+    assert out["labeled"] + out["abstained"] == out["n"] == 4 and out["failed"] == 0
 
     run_dirs = sorted((p.it_dir(0) / "runs" / "label").glob("j*"))
     for d in run_dirs:
         argv = json.loads((d / "argv.json").read_text())
         assert "dira.agents.unit_server" not in argv  # no stdio server subprocess
         assert (d / "tools.jsonl").read_text().strip()  # the in-process server logged its calls
-        if runner == "claude":
+        if runner in ("copilot", "claude"):
             spec = json.loads((d / "mcp.json").read_text())["mcpServers"]["unit"]
             assert spec["type"] == "http" and spec["headers"][unit_http.HEADER]
         else:

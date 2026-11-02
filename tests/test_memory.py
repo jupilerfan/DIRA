@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The spatial memory: replay, atomic claims, ranked picks, reopenings, reviews, queries, tools."""
+"""The spatial memory: replay, atomic claims, ranked picks, reopenings, queries, tools."""
 
 import multiprocessing as mp
 import re
@@ -20,13 +20,14 @@ DS = SimpleNamespace(side=64, valid=None, lonlat=lambda u: (-76.0 - u / 1000, 38
 CLASSES = ["water", "forest", "field", "built"]
 
 
-def _tasks(m: Memory, n: int, kind="label", start=100, it=0) -> list[str]:
+def _tasks(m: Memory, n: int, start=100, it=0) -> list[str]:
     return [
-        m.add(kind, "1/1/1", "system", it, unit=start + i, meta={"tile": "r0c1"}) for i in range(n)
+        m.add("label", "1/1/1", "system", it, unit=start + i, meta={"tile": "r0c1"})
+        for i in range(n)
     ]
 
 
-def _tools(m: Memory, job="j0_00", bound=None):
+def _tools(m: Memory, job="j0_00", bound=None, earlier=None):
     bound = [] if bound is None else bound
     labels = lambda: (np.array([100, 101]), np.array([0, 1]))  # noqa: E731
     return memory.tools(
@@ -36,6 +37,7 @@ def _tools(m: Memory, job="j0_00", bound=None):
         ds=DS,
         classes=CLASSES,
         labels=labels,
+        earlier=earlier or (lambda u: []),
         iteration=0,
         locate=lambda rec, x, y: rec,
     )
@@ -131,10 +133,10 @@ def test_release_reopens_and_done_closes(tmp_path):
         m.pick([a], "j0_02")
 
 
-def test_order_is_per_job_and_repeatable_with_explore_last(tmp_path):
+def test_order_is_per_job_and_repeatable_with_region_tasks_last(tmp_path):
     m = Memory(tmp_path)
     ids = _tasks(m, 12)
-    gid = m.add("explore", "2/4", "judge", 1, "find water", meta={"view": "2/4"})
+    gid = m.add("label", "2/4", "Asker", 1, meta={"hint": "find water"})
     seen = {tuple(x.id for x in m.order(f"j0_{i:02d}")) for i in range(6)}
     assert len(seen) > 1 and all(o[-1] == gid and sorted(o[:-1]) == ids for o in seen)
     assert m.order("j0_00") == m.order("j0_00")
@@ -145,65 +147,19 @@ def test_a_location_that_comes_back_reopens_its_record(tmp_path):
     (a,) = _tasks(m, 1)
     m.pick([a], "j0_00")
     m.done(a, "j0_00", "label: field (high).")
-    m.reopen(a, "review", 2, {"label": "field", "model": "water"})
+    m.reopen(a, 2, {"tile": "r0c1", "hint": "the map disagrees"})
     rec = m.state()[a]
-    assert rec.status == "open" and rec.kind == "review" and rec.by is None and rec.iteration == 2
-    assert [h["kind"] for h in rec.history] == ["label", "review"] and rec.jobs == ["j0_00"]
+    assert rec.status == "open" and rec.kind == "label" and rec.by is None and rec.iteration == 2
+    assert [h["kind"] for h in rec.history] == ["label", "label"] and rec.jobs == ["j0_00"]
     assert rec.history[0]["meta"] == {"tile": "r0c1"} and rec.history[0]["status"] == "done"
-    assert rec.history[0]["by"] == "j0_00" and rec.history[1]["meta"]["label"] == "field"
+    assert rec.history[0]["by"] == "j0_00" and rec.history[1]["meta"]["hint"] == "the map disagrees"
     assert [e["op"] for e in rec.events] == ["add", "claim", "done", "reopen"]  # the log stays
-    assert m.line(rec).endswith("label: field · model says: water · reopened: 1")
+    assert m.line(rec).endswith("hint: the map disagrees · reopened: 1")
     assert m.by_unit()[100].id == a and m.tasks("open") == [rec]
     assert m.claims() == {"j0_00": rec}  # the earlier labeler keeps its claim on the unit
     m.pick([a], "j2_00")
     assert m.state()[a].jobs == ["j0_00", "j2_00"] and set(m.claims()) == {"j0_00", "j2_00"}
     assert "earlier opening 1: label, iteration 0" in m.render(m.state()[a])
-
-
-def test_review_defend_opens_a_refill_task_claimed_by_the_same_job(tmp_path):
-    m = Memory(tmp_path)
-    (a,) = _tasks(m, 1, kind="review", it=1)
-    (b,) = _tasks(m, 1, start=300, it=1)
-    m.pick([b], "j1_01")
-    with pytest.raises(ToolError, match="not a review task you hold"):
-        m.review(b, "j1_01", "defend", "sure")
-    m.pick([a], "j1_00")
-    with pytest.raises(ToolError, match="correct or defend"):
-        m.review(a, "j1_00", "drop", "sure")
-    seen = {}
-
-    def refill(st):
-        seen["taken"] = sorted(m.by_unit(st))
-        return "label", 200, "2/1", {"tile": "r0c7"}
-
-    mist, sim = m.review(a, "j1_00", "defend", "canopy over water is forest", refill)
-    assert seen["taken"] == [100, 300]  # chosen under the lock against every task's unit
-    assert mist.status == "done" and mist.meta["review"] == "defend" and mist.by == "j1_00"
-    assert [e["op"] for e in mist.events] == ["add", "claim", "review", "done"]
-    assert sim is not None and mist.events[2]["next"] == sim.id
-    assert sim.kind == "label" and sim.creator == "j1_00" and sim.unit == 200
-    assert sim.status == "claimed" and sim.by == "j1_00" and sim.meta["mistake"] == a
-    assert sim.path == "2/1" and sim.iteration == mist.iteration == 1
-    assert m.claims()["j1_00"].id == sim.id  # the job's answer labels the new site
-    assert m.unit_of_jobs() == {"j1_00": 200, "j1_01": 300}
-    assert m.line(sim).endswith(f"from: {a}") and "map says" not in m.line(sim)
-    with pytest.raises(ToolError, match="not a review task you hold"):
-        m.review(a, "j1_00", "correct", "twice")
-
-
-def test_review_correct_keeps_the_task_and_defend_without_a_free_site_closes_it(tmp_path):
-    m = Memory(tmp_path)
-    a, c = _tasks(m, 2, kind="review", it=1)
-    m.pick([a], "j1_00")
-    rec, sim = m.review(a, "j1_00", "correct", "it is a road")
-    assert sim is None and rec.status == "claimed" and rec.meta["review"] == "correct"
-    with pytest.raises(ToolError, match="already reviewed"):
-        m.review(a, "j1_00", "correct", "again")
-    m.done(a, "j1_00", "label: built (high).")
-    m.pick([c], "j1_01")
-    rec, sim = m.review(c, "j1_01", "defend", "sure", lambda st: None)
-    assert sim is None and rec.status == "done" and rec.meta["review"] == "defend"
-    assert m.claims()["j1_01"].id == c
 
 
 def test_at_walks_ancestors_and_descendants_and_skips_torn_lines(tmp_path):
@@ -217,40 +173,34 @@ def test_at_walks_ancestors_and_descendants_and_skips_torn_lines(tmp_path):
     assert [x.text for x in m.at("2")] == ["whole rule", "quadrant 2", "leafy", "deep"]
     assert [x.text for x in m.at("")] == ["whole rule", "other", "quadrant 2", "leafy", "deep"]
     assert [x.text for x in m.at("3")] == ["whole rule"]
-    assert len(m.notes()) == 5 and m.judge_latest() == [] and m.live_units() == set()
+    assert len(m.notes()) == 5 and m.live_units() == set()
 
 
-def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path):
+def test_digest_shows_brief_census_tasks_and_capped_notes(tmp_path):
     m = Memory(tmp_path)
     m.add("brief", "", "system", 0, "# Area brief\n\ntoy world\n")
-    for t in range(2):
-        m.add("judge", "", "judge", t, f"score {t + 3}/10. improve: i{t}", meta={"score": t + 3})
-        m.add("judge", "2/4", "judge", t, f"speckle in the field at iteration {t}")
     ids = _tasks(m, 6)
-    gid = m.add("explore", "3", "judge", 2, "find the pond", meta={"view": "3"})
+    gid = m.add("label", "3", "Asker", 2, meta={"hint": "find the pond"})
     for i in range(32):
         m.add("note", "1" if i % 2 else "", f"j0_{i:02d}", 0, f"note {i}")
     bound: list[int] = []
-    tools = _tools(m, bound=bound)
+    earlier = {101: ["iteration 0: forest (high) green canopy"]}
+    tools = _tools(m, bound=bound, earlier=lambda u: earlier.get(u, []))
     text = tools["read_memory"]()
-    assert text.startswith("# Brief\n# Area brief") and "toy world" in text
-    assert "# Judge, iteration 1: score 4/10. improve: i1" in text and "improve: i0" not in text
-    assert 'view "2/4": speckle in the field at iteration 1' in text
-    assert "speckle in the field at iteration 0" not in text
+    assert text.startswith("# Brief\n# Area brief") and "toy world" in text and "Judge" not in text
     assert "# Labels by zoom-2 view" in text and "2/1: 2 labels (water 1, forest 1)" in text
     section = text.split("# Open tasks (7)", 1)[1].split("# Labels by zoom", 1)[0]
     assert sorted(re.findall(r"^(M\d{4}) · ", section, re.M)) == sorted([*ids, gid])
-    assert section.rstrip().endswith(f"{gid} · explore · path: 3 · view: 3 · task: find the pond")
+    assert section.rstrip().endswith(f"{gid} · label · path: 3 · hint: find the pond")
     assert "# Notes (30, 2 older: `read_memory(path=...)` scopes them), shallowest first" in text
     shown = re.findall(r"· note (\d+)$", text, re.M)
     assert sorted(map(int, shown)) == list(range(2, 32))  # the 30 newest; 0 and 1 fell off
     scoped = tools["read_memory"](path="1")
-    assert scoped.startswith('# 41 records at "1", above and inside')  # 1 brief, 2 judge, 32, 6
+    assert scoped.startswith('# 39 records at "1", above and inside')  # 1 brief, 32 notes, 6
     inside = re.findall(r"· note (\d+)$", scoped, re.M)
     assert sorted(map(int, inside)) == list(range(32))  # filed at "" (above) or at "1"
-    assert "M0001 · brief" in scoped and "M0003 · judge" not in scoped and ids[0] in scoped
-    assert tools["read_memory"](kind="judge").count("\n") == 4
-    assert tools["read_memory"](kind="explore", creator="judge").count("\n") == 1
+    assert "M0001 · brief" in scoped and ids[0] in scoped and gid not in scoped
+    assert tools["read_memory"](kind="label", creator="Asker").count("\n") == 1
     assert tools["read_memory"](path="4", kind="label").endswith("none here")
     with pytest.raises(ToolError, match="kind must be one of"):
         tools["read_memory"](kind="thread")
@@ -262,10 +212,12 @@ def test_digest_shows_brief_latest_judge_census_tasks_and_capped_notes(tmp_path)
     assert granted.startswith(f"granted {ids[1]}\n# {ids[1]} · label") and bound == [101]
     path = m.state()[ids[1]].path
     assert granted.endswith(
-        f'Your site: unit 101, lon -76.10100, lat 38.50000. Your view: path "{path}".'
+        f'Your site: unit 101, lon -76.10100, lat 38.50000. Your view: path "{path}".\n'
+        "Earlier labels at your site, oldest first; decide from the imagery:\n"
+        "iteration 0: forest (high) green canopy"
     )
     assert "[j0_00 claim" in granted
-    assert f"# You hold {ids[1]} (label); `read` serves unit 101" in tools["read_memory"]()
+    assert f"# You hold {ids[1]}; `read` serves unit 101" in tools["read_memory"]()
     m.done(ids[1], "j0_00", "label: forest (high).")
     memo = tools["read_memory"]()
     assert "# You hold" not in memo and "# Open tasks (6)" in memo
@@ -312,18 +264,15 @@ def test_write_memory_validates_path_and_takes_any_length(tmp_path):
     assert rows[0]["op"] == "add" and rows[0]["creator"] == "j2_03" and "t" in rows[0]
 
 
-def test_briefing_carries_brief_judge_and_tasks_with_paths_in_the_jobs_order(tmp_path):
+def test_briefing_carries_the_brief_and_tasks_with_paths_in_the_jobs_order(tmp_path):
     m = Memory(tmp_path)
     m.add("brief", "", "system", 0, "# Area brief\n\ntoy world\n")
-    m.add("judge", "", "judge", 0, "score 4/10. improve: less speckle", meta={"score": 4})
-    m.add("judge", "2/4", "judge", 0, "speckle in the field")
     ids = _tasks(m, 6)
     for i in range(3):
         m.add("note", "", f"j0_{i:02d}", 0, f"note {i}")
     a, b = ("\n".join(memory.briefing(m, j)) for j in ("j1_00", "j1_01"))
     for text in (a, b):
-        assert text.startswith("# Brief\n# Area brief\n\ntoy world\n# Judge, iteration 0: score 4")
-        assert 'view "2/4": speckle in the field' in text and "# Open tasks (6)" in text
+        assert text.startswith("# Brief\n# Area brief\n\ntoy world\n# Open tasks (6)")
         assert "# Notes" not in text and "# Labels by zoom" not in text and "note 0" not in text
         lines = text.split("# Open tasks (6)", 1)[1].strip().splitlines()[1:]
         assert sorted(re.findall(r"^(M\d{4}) · ", "\n".join(lines), re.M)) == sorted(ids)

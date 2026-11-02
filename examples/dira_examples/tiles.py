@@ -694,29 +694,6 @@ class TiledDataset(RasterDataset):
         c1 = min(-(-(co + src.width) // px), int(self.side))
         return r0, c0, r1, c1
 
-    # ---- pickling: a bundle carries the dataset, not its files
-    def __getstate__(self):  # not the tiles: `attach` lists them again
-        state = self.__dict__.copy()
-        tiles = ("_tiles", "_pos", "_boxes", "_arrived", "_px", "_idx", "_tb")
-        for k in ("_src", "_lock", "_handles", "_valid", "tile_source", *tiles):
-            state.pop(k, None)
-        return state
-
-    def __setstate__(self, state) -> None:
-        self.__dict__.update(state)
-        self._reset()
-        self.tile_source = None
-
-    def attach(self, source: TileSource) -> None:
-        """Read from `source` (a bundle unpickled elsewhere): the tiles listed afresh on the
-        pinned grid."""
-        self.tile_source = source
-        self._listed = 0.0
-        self.refresh(force=True)
-        arrived = [t for t in self._tiles if t.version is not None]
-        if arrived:
-            self.path = source.fetch(arrived[0].id)
-
     def close(self) -> None:
         with self._lock:
             for h in self._handles.values():

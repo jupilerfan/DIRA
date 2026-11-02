@@ -2,8 +2,8 @@
 # Licensed under the MIT License.
 
 """The Sampler contract: `pick(ctx, n)` returns places best first and DIRA keeps the first `n`
-it can use; samplers run in order to fill one batch, each task naming its sampler; a sampler
-written for the old signature fails with the fix."""
+it can use; samplers run in order to fill one batch, each task naming its sampler; before any map
+`first(ctx, n)` picks the first batch."""
 
 import numpy as np
 import pandas as pd
@@ -49,7 +49,7 @@ def test_fill_keeps_the_first_usable_places():
     labels = NO_LABELS.reindex(range(1)).assign(unit=[0])
     ctx = _ctx(labels=labels)
     out = fill([Ranked()], ctx, pool=np.arange(10), n=3, queued={1})
-    assert [(name, p.location) for name, p in out] == [("Ranked", 2), ("Ranked", 3), ("Ranked", 4)]
+    assert [p.location for _, p in out] == [0, 2, 3]  # labeled 0 is fine, queued 1 is not
 
     class Twice(Sampler):  # a repeat and a unit outside the pool are skipped, not fatal
         def pick(self, ctx, n):
@@ -57,19 +57,23 @@ def test_fill_keeps_the_first_usable_places():
 
     assert [p.location for _, p in fill([Twice()], ctx, np.arange(10), 5)] == [2, 3]
 
-    class Review(Sampler):  # a labeled unit only with meta["review"]
+    class Again(Sampler):  # a labeled unit is a unit like any other
         def pick(self, ctx, n):
-            return [Pick(0), Pick(0, meta={"review": True})]
+            return [Pick(0, hint="look again"), Pick(path="2/4"), Pick(0)]
 
-    assert [p.meta for _, p in fill([Review()], ctx, np.arange(10), 5)] == [{"review": True}]
+    out = fill([Again()], ctx, np.arange(10), 5)
+    assert [(p.location, p.path, p.hint) for _, p in out] == [
+        (0, "", "look again"),
+        (None, "2/4", ""),
+    ]
 
 
-def test_fill_checks_areas():
+def test_fill_checks_region_paths():
     class Areas(Sampler):
         def pick(self, ctx, n):
-            return [Pick(path="2/4", meta={"hint": "find water"}), Pick(path="2")]
+            return [Pick(path="2/9")]
 
-    with pytest.raises(ValueError, match="without a hint"):
+    with pytest.raises(ValueError):
         fill([Areas()], _ctx(), np.arange(10), 5)
 
 
@@ -86,34 +90,31 @@ def test_a_custom_sampler_fills_the_batch(synthetic_project):
 
 class Regions(Sampler):
     def pick(self, ctx, n):
-        return [Pick(path="2", meta={"hint": "find water"}) for _ in range(2)]
+        return [Pick(path="2", hint="find water") for _ in range(2)]
 
 
 def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project):
     p = synthetic_project
     p.pipeline.samplers = [Regions(), Disputed(), Ranked()]
     fabricate(p, n_mistakes=5)
-    batch, cap = p.k["batch_size"], round(p.k["similarity_uncertainty_split"] * p.k["batch_size"])
+    batch = p.k["batch_size"]
     res = sample.sample(p)
     tasks = res["tasks"]
     assert list(tasks) == ["Regions", "Disputed", "Ranked"]
-    assert res["n_explore"] == len(tasks["Regions"]) == 2
-    assert res["n_reviews"] == len(tasks["Disputed"]) == min(5, cap)
-    assert len(tasks["Ranked"]) == batch - 2 - min(5, cap) == len(res["new_sites"])
+    assert res["n_region"] == len(tasks["Regions"]) == 2
+    assert res["n_relabel"] == len(tasks["Disputed"]) == 5  # the map disagrees with 5 labels
+    assert len(tasks["Ranked"]) == batch - 2 - 5 == len(res["new_sites"])
     st = Memory(p.root).state()
     rec = st[tasks["Regions"][0]]
-    assert rec.kind == "explore" and rec.creator == "Regions" and rec.unit is None
-    assert rec.path == "2" and rec.text == "find water" and rec.iteration == 1
-    reviews = [st[i] for i in tasks["Disputed"]]
-    assert {r.kind for r in reviews} == {"review"} and {r.creator for r in reviews} == {"Disputed"}
-    assert all(r.meta["label"] in p.pipeline.classes and "review" not in r.meta for r in reviews)
-    assert {st[i].kind for i in tasks["Ranked"]} == {"label"}
+    assert rec.kind == "label" and rec.creator == "Regions" and rec.unit is None
+    assert rec.path == "2" and rec.meta == {"hint": "find water"} and rec.iteration == 1
+    again = [st[i] for i in tasks["Disputed"]]
+    assert {r.creator for r in again} == {"Disputed"} and all(r.meta["hint"] for r in again)
+    assert {st[i].kind for i in [*tasks["Ranked"], *tasks["Disputed"]]} == {"label"}
 
 
 class Listed(Sampler):
     """A fixed site list: the first batch and every later one, until each site has a label."""
-
-    seeds = True
 
     def __init__(self, units):
         self.units = units
@@ -122,19 +123,46 @@ class Listed(Sampler):
         done = set(ctx.labels["unit"].tolist()) if len(ctx.labels) else set()
         return [Pick(u) for u in self.units if u not in done]
 
+    first = pick
 
-def test_a_seeding_sampler_fills_the_first_batch_then_the_rest(synthetic_project):
-    from dira import label
 
+def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_project):
+    p = synthetic_project
+    batch = int(p.k["batch_size"])
+    out = sample.first(p)
+    valid = set(p.pipeline.dataset.valid_units.tolist())
+    assert len(out["sites"]) == batch == len(set(out["sites"])) and set(out["sites"]) <= valid
+    assert list(out["tasks"]) == ["Asker"]  # the first sampler fills it alone
+    assert not set(sample.first(p)["sites"]) & set(out["sites"])  # queued units are not repicked
+
+
+def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_project):
     p = synthetic_project
     batch = int(p.k["batch_size"])
     sites = [int(u) for u in p.pipeline.dataset.valid_units[::7][: batch + 3]]
     p.pipeline.samplers = [Listed(sites)]
-    out = label.seed(p)
+    out = sample.first(p)
     st = Memory(p.root).state()
-    first = [st[i] for i in out["tasks"]]
-    assert out["sites"] == sites[:batch] and out["tiles"] == []
+    first = [st[i] for i in out["tasks"]["Listed"]]
+    assert out["sites"] == sites[:batch]
     assert [x.unit for x in first] == sites[:batch] and {x.creator for x in first} == {"Listed"}
     fabricate(p, n_mistakes=0, units=sites[:batch])
+    for x in first:  # labeled: no longer queued
+        m = Memory(p.root)
+        m.pick([x.id], "j0")
+        m.done(x.id, "j0", "label: water (high).")
     res = sample.sample(p)
     assert res["new_sites"] == sites[batch:] and list(res["tasks"]) == ["Listed"]
+
+
+def test_a_stopping_iteration_asks_no_sampler(synthetic_project):
+    class Costly(Sampler):
+        def pick(self, ctx, n):
+            raise AssertionError("asked on a stopping iteration")
+
+    p = synthetic_project
+    p.pipeline.samplers = [Costly()]
+    fabricate(p, n_mistakes=0)
+    p.meta["constants"]["n_max"] = 1  # the label cap is reached
+    res = sample.sample(p)
+    assert res["stop"] and "label budget" in res["reason"]

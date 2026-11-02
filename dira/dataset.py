@@ -15,14 +15,13 @@ declarations into the one `read` MCP tool the sub-agents call; the agent picks a
 
 from __future__ import annotations
 
-import calendar
 import math
 import re
 import threading
 from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Sequence
-from datetime import date, timedelta
+from datetime import date
 from functools import cached_property
 from typing import Any
 
@@ -33,14 +32,6 @@ import numpy as np
 IO_LOCK = threading.RLock()
 MASKS = 256  # tiles whose imagery masks a tiled dataset keeps
 TILE_ID = re.compile(r"^r(\d+)c(\d+)$")  # a tile of one image: r{row}c{col}
-SOW_KEY = re.compile(r"^(\d{4})_(bw|m|d)(\d{2,3})$")  # sow's windows: YYYY_bwNN, _mMM, _dDDD
-# sow's 24 biweekly windows, as days of the year (sow/plan.py BIWEEKS_DOY)
-SOW_BIWEEKS = (
-    (1, 15), (16, 31), (32, 46), (47, 59), (60, 74), (75, 90), (91, 105), (106, 120),
-    (121, 135), (136, 151), (152, 166), (167, 181), (182, 196), (197, 212), (213, 227),
-    (228, 243), (244, 258), (259, 273), (274, 288), (289, 304), (305, 319), (320, 334),
-    (335, 349), (350, 366),
-)  # fmt: skip
 DATES = 'an ISO date ("2025-07-16") or an ISO interval of dates ("2025-07-16/2025-07-31")'
 
 
@@ -54,29 +45,6 @@ def span(label: str) -> tuple[date, date]:
     if last < first:
         raise ValueError(f"{label!r} ends before it starts")
     return first, last
-
-
-def iso_time(label: str) -> str:
-    """A time label as DIRA states it to agents: an ISO date or interval as it is; a window key
-    of sow (biweekly `YYYY_bwNN`, monthly `YYYY_mMM`, daily `YYYY_dDDD`) as its dates; a
-    ValueError for anything else."""
-    m = SOW_KEY.match(str(label).strip())
-    if not m:
-        span(label)
-        return str(label).strip()
-    year, kind, n = int(m.group(1)), m.group(2), int(m.group(3))
-    days = 366 if calendar.isleap(year) else 365
-
-    def day(doy: int) -> date:
-        return date(year, 1, 1) + timedelta(days=min(doy, days) - 1)
-
-    if kind == "m" and 1 <= n <= 12:
-        return f"{date(year, n, 1)}/{date(year, n, calendar.monthrange(year, n)[1])}"
-    if kind == "bw" and n < len(SOW_BIWEEKS):
-        return f"{day(SOW_BIWEEKS[n][0])}/{day(SOW_BIWEEKS[n][1])}"
-    if kind == "d" and 1 <= n <= days:
-        return str(day(n))
-    raise ValueError(f"{label!r} names no window of sow")
 
 
 class Dataset(ABC):
@@ -105,7 +73,7 @@ class Dataset(ABC):
     `true_color: tuple[str, str, str] | None` (bands of the default image; `None` shows the first
     band in grayscale), `stretch: (lo, hi) | None` (the fixed display range of true color; `None`
     stretches each image to its 2..98 percentiles), `tile_m: float` (the width of the tiles
-    cross-validation holds out whole; at most 32 units by default), and `site_only: bool`
+    a tiled run maps whole; at most 32 units by default), and `site_only: bool`
     (`True`: labelers read it only at their own site, e.g. a label map of another year).
 
     Implement one method:
@@ -114,8 +82,8 @@ class Dataset(ABC):
       square centered on the WGS84 point, `width_m` meters across, NaN where data is missing.
       `bands` names the bands to return, in that order (`None`: every band). `times` holds 0-based
       indices into `times` (`None`: every step; static data returns `T = 1`). `px` is the pixels
-      per side of the result (`None`: the native resolution); the judge's views and the explore
-      views ask for wide squares at `px` = 448, so serve them from overviews. A read at
+      per side of the result (`None`: the native resolution); the labelers' region views ask for
+      wide squares at `px` = 448, so serve them from overviews. A read at
       `center(unit)`, `unit_m` wide, must cover exactly that unit: the place the encoder's row for
       the unit describes.
 
@@ -176,7 +144,9 @@ class Dataset(ABC):
     # ---- the pipeline's own imagery says where the map lies; other datasets need not
     crs: Any = None  # the CRS the map is written in
     bounds: tuple[float, float, float, float] | None = None  # west, south, east, north in `crs`
-    tile_m: float | None = None  # tile width; cross-validation holds out whole tiles; None: auto
+    tile_m: float | None = (
+        None  # tile width: tiles group units, a tiled run maps whole ones; None: auto
+    )
     tiled: bool = False  # True: the area is too large for one array; the loop maps whole tiles
     min_zoom: int = 0  # the widest quadtree view a tiled read serves
     site_only: bool = False  # True: `read` serves it at the labeler's own site only
@@ -416,9 +386,6 @@ class Dataset(ABC):
         counts = np.bincount(at[ok] * k + mc[ok], minlength=len(ids) * k).reshape(-1, k)
         want = set(tiles)
         return {t: row.tolist() for t, row in zip(ids, counts) if t in want and row.any()}
-
-    def attach(self, source) -> None:
-        """Read from `source` after unpickling elsewhere, for large-scale inference."""
 
     def tile_box(self, tile: str) -> tuple[int, int, int, int]:
         """(row0, col0, row1, col1) in units of the tile `r{row}c{col}`."""

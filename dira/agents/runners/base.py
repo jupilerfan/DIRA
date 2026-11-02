@@ -23,8 +23,6 @@ class Runner:
     name: str = ""
     exe: str = ""
     default_model: str | None = None
-    acp: bool = False  # runs jobs as sessions of one `--acp` process (`dira.agents.acp`)
-    http_unit: bool = False  # reaches the run's HTTP unit server, not a stdio one per job
 
     def available(self) -> str | None:
         """The installed version, or None when the CLI is not on PATH."""
@@ -43,17 +41,6 @@ class Runner:
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         raise NotImplementedError
 
-    def acp_command(
-        self,
-        log_dir: Path,
-        model: str | None,
-        effort: str,
-        tools: tuple[str, ...] = (),
-    ) -> list[str]:
-        """The run's one Agent Client Protocol process, for a runner with `acp`; `tools` are
-        the unit tools its labeler sessions may call, beside the CLI's web tools."""
-        raise NotImplementedError
-
     def env(self, job: Job) -> dict[str, str]:
         return {}
 
@@ -63,16 +50,11 @@ class Runner:
         raise NotImplementedError
 
 
-def write_mcp_json(job: Job, kind: str, **extra) -> None:
-    """The per-job unit server in the CLI's mcp.json dialect: an HTTP entry when the spec has a
-    `url` (the shared server), else a stdio one launched by `command`/`args` (`kind` is its
-    `type` value)."""
+def write_mcp_json(job: Job, **extra) -> None:
+    """The job's tool server in the CLI's mcp.json dialect: the run's HTTP server."""
     if job.mcp is None:
         return
-    if job.mcp.url is not None:
-        spec: dict = {"type": "http", "url": job.mcp.url, "headers": dict(job.mcp.headers)}
-    else:
-        spec = {"type": kind, "command": job.mcp.command, "args": list(job.mcp.args), **extra}
+    spec = {"type": "http", "url": job.mcp.url, "headers": dict(job.mcp.headers), **extra}
     (job.run_dir / "mcp.json").write_text(json.dumps({"mcpServers": {MCP_NAME: spec}}, indent=1))
 
 

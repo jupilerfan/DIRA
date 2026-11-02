@@ -157,38 +157,12 @@ def test_step_of_tolerates_the_truncated_duration():
     assert diagnostics.step_of(steps, 747.0) is None
 
 
-def test_acp_retains_the_images_seen_by_the_agent(tmp_path):
-    def update(data):
-        return {"method": "session/update", "params": {"update": data}}
-
-    events = [
-        update({"sessionUpdate": "tool_call", "toolCallId": "r", "title": "unit-read"}),
-        update(
-            {
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "r",
-                "status": "completed",
-                "content": [{"type": "content", "content": IMG[0]}],
-                "rawOutput": {"contents": IMG},
-            }
-        ),
-    ]
-    steps = diagnostics.steps(run_dir(tmp_path, events), CALLS[1:2], "copilot")
-    assert steps[0]["ok"] and steps[0]["text"] == CAP
-    assert steps[0]["imgs"][0]["cap"] == CAP
-    assert steps[0]["imgs"][0]["src"].startswith("data:image/jpeg;base64,")
-
-
-@pytest.mark.parametrize("transport", ["acp", "cli"])
 @pytest.mark.parametrize("with_tools", [False, True])
-def test_profile_separates_prompt_from_startup_and_exit(tmp_path, transport, with_tools):
-    if transport == "acp":
-        events = [{"type": "result", "acp": {}, "t0": 102, "t1": 109}]
-    else:
-        events = [
-            {"type": "model.call_start", "timestamp": "1970-01-01T00:01:42Z"},
-            {"type": "model.call_finished", "timestamp": "1970-01-01T00:01:49Z"},
-        ]
+def test_profile_separates_prompt_from_startup_and_exit(tmp_path, with_tools):
+    events = [
+        {"type": "model.call_start", "timestamp": "1970-01-01T00:01:42Z"},
+        {"type": "model.call_finished", "timestamp": "1970-01-01T00:01:49Z"},
+    ]
     run_dir(tmp_path, events)
     (tmp_path / "result.json").write_text(
         json.dumps({"t_start": 100, "t_end": 110, "ok": True, "attempts": 1})

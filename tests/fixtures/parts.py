@@ -47,7 +47,7 @@ def make_world(path: Path, size: int = 512, seed: int = 0, noise: float = 25.0) 
 
 def layout(descriptions) -> tuple[list[str] | None, list[str]]:
     """(times, bands) of a time-major stack named "{time}_{band}", else (None, the names)."""
-    from dira.dataset import iso_time
+    from dira.dataset import span
 
     names = [d or f"b{i + 1}" for i, d in enumerate(descriptions)]
     parts = [d.rsplit("_", 1) for d in names]
@@ -58,9 +58,11 @@ def layout(descriptions) -> tuple[list[str] | None, list[str]]:
     if [p[1] for p in parts] != [p[1] for p in parts[:b]] * len(heads):
         return None, names
     try:
-        return [iso_time(h) for h in heads], [p[1] for p in parts[:b]]
+        for h in heads:
+            span(h)  # an ISO date or interval, else a ValueError
     except ValueError:
         return None, names
+    return heads, [p[1] for p in parts[:b]]
 
 
 class World(Dataset):
@@ -194,42 +196,45 @@ class Forest(Trainer):
         return rf.fit(X, y, sample_weight=w)
 
 
-class Judge(Sampler):
-    """The judge reviews the map and posts areas to search."""
+ASK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "tasks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "hint": {"type": "string"}},
+                "required": ["path", "hint"],
+            },
+        }
+    },
+    "required": ["tasks"],
+}
 
-    judge = True
+
+class Asker(Sampler):
+    """Asks an agent (`ctx.ask`) where to search, and posts its answers as region tasks."""
 
     def pick(self, ctx, n):
-        from dira import judge
-
-        return [] if ctx.project is None else judge.picks(ctx.project, n)
+        answer = ctx.ask(f"Where should {CLASSES} be labeled next?", ASK_SCHEMA) or {}
+        return [Pick(path=t["path"], hint=t["hint"]) for t in answer.get("tasks", [])][:n]
 
 
 class Disputed(Sampler):
-    """Reviews of the labels the cross-validated model disputes."""
+    """Labeled units the map disagrees with, sent back once, up to half the batch."""
 
     def pick(self, ctx, n):
-        import pandas as pd
-
-        from dira.train import mistakes
-
-        p = ctx.project
-        oof = None if p is None else p.it_dir() / "oof.parquet"
-        if oof is None or not len(ctx.labels) or not oof.exists():
+        df = ctx.labels
+        if not len(df) or ctx.predicted_probs is None:
             return []
-        classes = p.pipeline.classes
-        cap = round(p.k["similarity_uncertainty_split"] * p.k["batch_size"])
-        out = []
-        for r in mistakes(pd.read_parquet(oof)).head(cap).to_dict("records"):
-            meta = {
-                "review": True,
-                "label": classes[int(r["label"])],
-                "model": classes[int(r["predicted"])],
-                "oof_confidence": round(float(r["confidence"]), 3),
-                "labeler_reason": None,
-            }
-            out.append(Pick(int(r["unit"]), meta=meta))
-        return out
+        newest = df[~df["dropped"]].drop_duplicates("unit", keep="last")
+        newest = newest[
+            (newest["label"] >= 0) & newest["unit"].map(df["unit"].value_counts()).eq(1)
+        ]
+        units = newest["unit"].to_numpy(np.int64)
+        P = np.nan_to_num(np.asarray(ctx.predicted_probs[units], dtype=np.float32))
+        wrong = units[P.argmax(1) != newest["label"].to_numpy()]
+        return [Pick(int(u), hint="The map disagrees with this label.") for u in wrong][: n // 2]
 
 
 class LeastSure(Sampler):
@@ -257,11 +262,10 @@ def build(cfg) -> Pipeline:
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
-        subclasses=dict(p.get("subclasses", {})),
         datasets=[data],
         encoder=UnitMeans(data),
         trainer=Forest(),
-        samplers=[Judge(), Disputed(), LeastSure()],
+        samplers=[Asker(), Disputed(), LeastSure()],
     )
 
 

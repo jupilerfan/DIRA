@@ -50,7 +50,7 @@ def near(a: tuple[float, float], b: tuple[float, float], m: float) -> bool:
 
 class Places:
     """Where one job's `read` may go, its allow list. The site (the held task's unit, set by a
-    claim, a pin or a defend) takes every dataset; any other point takes every dataset that is
+    claim or a pin) takes every dataset; any other point takes every dataset that is
     not `site_only`. A point within one unit of the site reads the site."""
 
     def __init__(self, ds: Dataset):
@@ -349,8 +349,8 @@ def tools(
 ) -> dict[str, Callable]:
     """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first). Every
     call names its place, with `lon` and `lat`, and the job's `Places` (`unit` its site) decides
-    whether it may read there; `read.places` is that list, for the claim,
-    the pin and the defend to change. An `explorer` (`dira.spatial.Explorer`) adds views: `path`
+    whether it may read there; `read.places` is that list, for the claim and
+    the pin to change. An `explorer` (`dira.spatial.Explorer`) adds views: `path`
     alone calls `view(path, dataset, bands, expression, period)`, which moves the job to that
     view and shows it, and `path` with `x` and `y` reads the spot `lonlat(path, x, y)` names, as
     `doc()` describes."""

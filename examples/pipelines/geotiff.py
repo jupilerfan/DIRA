@@ -1,5 +1,5 @@
 """One GeoTIFF: the mean, spread and neighbour mean of each band, a random forest, the judge,
-the reviews of disputed labels, and the least certain units."""
+the labels the map disputes, and the least certain units."""
 
 from dira import Pipeline
 from dira_examples.encoders.pixels import PixelStatsEncoder
@@ -26,7 +26,6 @@ def build(cfg) -> Pipeline:
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
-        subclasses=dict(p.get("subclasses", {})),
         datasets=[data],
         encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
         trainer=RandomForestTrainer(),

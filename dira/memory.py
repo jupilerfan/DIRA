@@ -4,16 +4,14 @@
 """Spatial memory: one append-only memory.jsonl per project, replayed into records under a lock.
 
 Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path "",
-creator `system`), judge findings (one per view the judge saw, creator `judge`), notes agents
-leave for the agents after them, and tasks that go open, claimed, done: `label` a unit, `review`
-a unit's label, or `explore` an area; a task's creator is the sampler that posted it, and its
-`iteration` is the one that labels it. A record
-is its events: the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`,
-`locate`, `review` and `done`; kind, meta, status and holder are read off them. Every write
-replays the log under an exclusive lock, checks, then appends, so a claim is atomic across the
-unit-server processes and the harness. The `read_memory`, `claim_task` and `write_memory`
-tools are built here; the region views behind `read(path=...)`, the x/y pin of `claim_task` and
-`review_mistake` (which need imagery, the map and the features) live in `dira.spatial`.
+creator `system`), notes agents leave for the agents after them, and `label` tasks that go open,
+claimed, done: at a unit, or in a region where the labeler pins a unit. A task's creator is the
+sampler that posted it, and its `iteration` is the one that labels it. A record is its events:
+the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`, `locate` and
+`done`; kind, meta, status and holder are read off them. Every write replays the log under an
+exclusive lock, checks, then appends, so a claim is atomic across the tool server's threads and
+the harness. The `read_memory`, `claim_task` and `write_memory` tools are built here; the region
+views behind `read(path=...)` and the x/y pin of `claim_task` live in `dira.spatial`.
 """
 
 from __future__ import annotations
@@ -31,33 +29,23 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira.quadtree import CENSUS_ZOOM, census, depth, join, parse
 
 PATH = "memory.jsonl"
-TASK_KINDS = ("label", "review", "explore")
-KINDS = ("brief", "judge", "note", *TASK_KINDS)
+TASK = "label"
+KINDS = ("brief", "note", TASK)
 OPENINGS = ("add", "reopen")
-OPS = (*OPENINGS, "claim", "release", "locate", "review", "done", "edit", "retract")
+OPS = (*OPENINGS, "claim", "release", "locate", "done", "edit", "retract")
 TOOLS = ("read_memory", "claim_task", "write_memory")
-REVIEW_DECISIONS = ("correct", "defend")
 MAX_PREFERENCES = 5
 DIGEST_NOTES = 30  # newest notes shown by the plain `read_memory()` call
 DIGEST_LINES = 60  # records shown by a scoped `read_memory(path=...)` call
-REASON_CHARS = 120  # of an earlier labeler's reason on a mistake line
+REASON_CHARS = 160  # of an earlier label's reason
 FIELDS = (
     ("unit", "unit: {}"),
     ("tile", "tile: {}"),
     ("path", "path: {}"),
     ("lon", "lon: {:.5f}"),
     ("lat", "lat: {:.5f}"),
-    ("view", "view: {}"),
     ("found_by", "found by: {}"),
-    ("task", "task: {}"),
-    ("predicted", "predicted: {}"),
-    ("uncertainty", "uncertainty: {:.2f}"),
-    ("label", "label: {}"),
-    ("model", "model says: {}"),
-    ("oof_confidence", "model confidence: {:.2f}"),
-    ("labeler_reason", "earlier reason: {}"),
-    ("mistake", "from: {}"),
-    ("review", "review: {}"),
+    ("hint", "hint: {}"),
 )
 
 
@@ -65,7 +53,7 @@ def _opening(span: list[dict]) -> dict:
     """One opening as `history` reports it: its fields plus the status, holder and meta it
     reached before the next reopening. `span` starts at the opening event."""
     ev = span[0]
-    status = "open" if ev["kind"] in TASK_KINDS else ""
+    status = "open" if ev["kind"] == TASK else ""
     by, meta = None, dict(ev.get("meta") or {})
     for e in span[1:]:
         if e["op"] in OPENINGS:
@@ -78,8 +66,6 @@ def _opening(span: list[dict]) -> dict:
             status, by = "done", e["by"]
         elif e["op"] == "locate":
             meta |= e.get("meta") or {}
-        elif e["op"] == "review":
-            meta |= {"review": e["decision"], "reviewer": e["by"]}
     fields = {"kind": ev["kind"], "iteration": int(ev["iteration"]), "n": ev["n"]}
     return fields | {"status": status, "by": by, "meta": meta}
 
@@ -126,7 +112,7 @@ class Record:
 
     @property
     def task(self) -> bool:
-        return self.kind in TASK_KINDS
+        return self.kind == TASK
 
     @property
     def jobs(self) -> list[str]:
@@ -237,7 +223,7 @@ class Memory:
         return written[0]["id"]
 
     def add_answered(
-        self, tasks: list[tuple[str, int, dict, str]], by: str, kind: str, iteration: int
+        self, tasks: list[tuple[str, int, dict, str]], by: str, iteration: int
     ) -> list[str]:
         """Tasks `(path, unit, meta, answer)` posted, claimed and done by `by` in one write: the
         labels a run carries over from another."""
@@ -245,7 +231,7 @@ class Memory:
         def go(st):
             out = []
             for i, (path, unit, meta, text) in enumerate(tasks):
-                rec = self._add(st, kind, path, by, iteration, "", unit, meta)
+                rec = self._add(st, TASK, path, by, iteration, "", unit, meta)
                 rec["id"] = tid = f"M{len(st) + 1 + i:04d}"  # st grows only after go returns
                 out += [rec, {"op": "claim", "id": tid, "by": by}]
                 out.append({"op": "done", "id": tid, "by": by, "text": text})
@@ -254,9 +240,9 @@ class Memory:
         _, written = self._mutate(go)
         return [r["id"] for r in written if r["op"] == "add"]
 
-    def reopen(self, id: str, kind: str, iteration: int, meta: dict, text: str = "") -> None:
-        rec = {"op": "reopen", "id": id, "kind": kind, "iteration": int(iteration)}
-        self._mutate(lambda st: [rec | {"meta": meta or {}, "text": text}])
+    def reopen(self, id: str, iteration: int, meta: dict) -> None:
+        rec = {"op": "reopen", "id": id, "kind": TASK, "iteration": int(iteration)}
+        self._mutate(lambda st: [rec | {"meta": meta or {}}])
 
     def done(self, id: str, by: str, text: str = "") -> None:
         self._mutate(lambda st: [{"op": "done", "id": id, "by": by, "text": text}])
@@ -308,14 +294,6 @@ class Memory:
     def set_brief(self, text: str, creator: str = "user", iteration: int = 0) -> str:
         return self.add("brief", "", creator, iteration, text)
 
-    def judge_latest(self, st: dict[str, Record] | None = None) -> list[Record]:
-        """The judge records of the latest iteration that has any, summary (path "") first."""
-        recs = self.of_kind("judge", st)
-        if not recs:
-            return []
-        t = max(x.iteration for x in recs)
-        return sorted((x for x in recs if x.iteration == t), key=lambda x: (x.path != "", x.id))
-
     def at(self, path, st: dict[str, Record] | None = None) -> list[Record]:
         """Records at `path`, at a view enclosing it, or inside it; shallowest first."""
         q = parse(path)
@@ -356,10 +334,10 @@ class Memory:
 
     def order(self, job: str, st: dict[str, Record] | None = None) -> list[Record]:
         """The open tasks as one job sees them: shuffled by job id (concurrent jobs rank from
-        different orders, a rerun sees the same), explore tasks last."""
+        different orders, a rerun sees the same), region tasks last."""
         open_ = self.tasks("open", st=st)
         random.Random(job).shuffle(open_)  # nosec B311
-        return sorted(open_, key=lambda x: x.kind == "explore")
+        return sorted(open_, key=lambda x: x.unit is None)
 
     # ---- agent side
     def pick(self, tasks: list[str] | None, by: str) -> tuple[Record, str]:
@@ -408,54 +386,9 @@ class Memory:
 
         return self._mutate(go)[0][id]
 
-    def review(
-        self,
-        id: str,
-        by: str,
-        decision: str,
-        reason: str,
-        refill: Callable[[dict[str, Record]], tuple[str, int, str, dict] | None] | None = None,
-    ) -> tuple[Record, Record | None]:
-        """Record a mistake verdict. `defend` closes the mistake and, when `refill(state)` names
-        a free unit, opens a task of its kind there claimed by the same job, all under one lock;
-        `correct` only records the verdict (the harness applies the job's answer after the
-        iteration)."""
-        why = " ".join(reason.split())
-        if decision not in REVIEW_DECISIONS:
-            raise ToolError("decision must be correct or defend")
-        if not why:
-            raise ToolError("say why (reason)")
-
-        def go(st):
-            rec = st.get(id)
-            if rec is None or rec.status != "claimed" or rec.by != by or rec.kind != "review":
-                raise ToolError(f"{id} is not a review task you hold")
-            if rec.meta.get("review"):
-                raise ToolError(f"{id} is already reviewed: {rec.meta['review']}")
-            ev = {"op": "review", "id": id, "by": by, "decision": decision, "reason": why}
-            if decision == "correct":
-                return [ev]
-            found = refill(st) if refill is not None else None
-            done = {"op": "done", "id": id, "by": by, "text": f"defend: {why}"}
-            if found is None:
-                return [ev, done]
-            kind, unit, path, meta = found
-            meta = meta | {"mistake": id}
-            new = self._add(st, kind, path, by, rec.iteration, "", unit, meta)
-            claim = {"op": "claim", "id": new["id"], "by": by, "reason": f"after defending {id}"}
-            return [ev | {"next": new["id"]}, done, new, claim]
-
-        st, written = self._mutate(go)
-        new = next((w for w in written if w["op"] == "add"), None)
-        return st[id], st[new["id"]] if new else None
-
     # ---- rendering
     def fields(self, rec: Record) -> list[tuple[str, str]]:
         meta = {"unit": rec.unit, "path": rec.path or "whole"} | rec.meta
-        if rec.kind == "explore":
-            meta["task"] = rec.text
-        if meta.get("labeler_reason"):
-            meta["labeler_reason"] = str(meta["labeler_reason"])[:REASON_CHARS]
         have = [(k, fmt) for k, fmt in FIELDS if meta.get(k) is not None]
         pairs = [fmt.format(meta[k]).partition(": ") for k, fmt in have]
         return [(label, value) for label, _, value in pairs]
@@ -481,25 +414,16 @@ class Memory:
                 continue
             when = time.strftime("%H:%M", time.localtime(e["t"]))
             what = e.get("reason") or e.get("text") or ""
-            if e["op"] == "review":
-                what = f"{e['decision']}: {what}"
             lines.append(f"[{e.get('by')} {e['op']} {when}] {what}")
         return "\n".join(lines)
 
 
 def briefing(mem: Memory, job: str, st: dict[str, Record] | None = None) -> list[str]:
-    """What a labeler's prompt carries and the digest refreshes: the brief, the latest judge
-    findings and the open tasks in this job's order."""
+    """What a labeler's prompt carries and the digest refreshes: the brief and the open tasks in
+    this job's order."""
     st = mem.state() if st is None else st
     brief = mem.brief(st)
     out = ["# Brief", (brief.text.strip() if brief else "No brief: work from the imagery.")]
-    judge = mem.judge_latest(st)
-    if judge:
-        head, views = judge[0], judge[1:]
-        out.append(f"# Judge, iteration {head.iteration}: {head.text}")
-        out += [f'view "{x.path}": {x.text}' for x in views]
-    else:
-        out.append("# Judge: no verdict yet")
     open_ = mem.order(job, st)
     out.append(f"# Open tasks ({len(open_)}); claim with `claim_task`, ids in order of preference")
     return out + [mem.line(x) for x in open_]
@@ -513,11 +437,13 @@ def tools(
     ds,
     classes: list[str],
     labels: Callable[[], tuple],
+    earlier: Callable[[int], list[str]],
     iteration: int,
     locate: Callable[[Record, float | None, float | None], Record],
 ) -> dict[str, Callable]:
-    """The memory tools of one job. `locate(record, x, y)` pins a held explore task at a spot of the
-    latest view the job read (`dira.spatial.Explorer.locate`)."""
+    """The memory tools of one job. `locate(record, x, y)` pins a held region task at a spot of
+    the latest view the job read (`dira.spatial.Explorer.locate`); `earlier(unit)` gives the
+    unit's earlier labels, one line each."""
     n = depth(int(ds.side))
 
     def digest(st: dict[str, Record]) -> str:
@@ -532,16 +458,14 @@ def tools(
             where = (
                 f"`read` serves unit {held.unit}" if held.unit is not None else "no location yet"
             )
-            out.append(f"# You hold {held.id} ({held.kind}); {where}")
-            if held.kind == "explore":
-                out.append(f"task: {held.text}")
-                if held.meta.get("view"):
-                    out.append(f'The judge pointed at view "{held.meta["view"]}"; start there.')
-                if held.unit is None:
-                    out.append(
-                        "`read` with a `path` shows a view of the region; `claim_task` with `x` "
-                        "and `y`, percent of the latest view, pins your location."
-                    )
+            out.append(f"# You hold {held.id}; {where}")
+            if held.meta.get("hint"):
+                out.append(f"hint: {held.meta['hint']}")
+            if held.unit is None:
+                out.append(
+                    "`read` with a `path` shows a view of the region; `claim_task` with `x` "
+                    "and `y`, percent of the latest view, pins your location."
+                )
         notes = mem.notes(st)
         newest = sorted(notes, key=lambda x: x.id)[-DIGEST_NOTES:]
         older = len(notes) - len(newest)
@@ -580,10 +504,10 @@ def tools(
 
     read_memory.__doc__ = (
         "The shared spatial memory, for when your prompt is not enough. Plain: the prompt's "
-        "brief, judge findings and open tasks refreshed, plus the labels each zoom-2 view holds "
-        "and the newest notes. `path`: every record at that view, above it and inside it "
-        f"(notes, judge findings, tasks). `kind` ({', '.join(KINDS)}) and `creator` (system, "
-        "judge, a sampler or a job id) filter. `id`: one record in full with its history."
+        "brief and open tasks refreshed, plus the labels each zoom-2 view holds and the newest "
+        "notes. `path`: every record at that view, above it and inside it (notes, tasks). "
+        f"`kind` ({', '.join(KINDS)}) and `creator` (system, a sampler or a job id) filter. "
+        "`id`: one record in full with its history."
     )
 
     def claim_task(
@@ -591,11 +515,11 @@ def tools(
     ) -> str:
         """Claim one task: up to five open task ids in order of preference. The first still open
         is yours; if all are taken, the first open task is. The reply names the granted task, the
-        lon and lat of its site and its view path: `read` the site at that lon and lat, or the
-        view with that path. An explore task has no site: move through views with `read` and a
-        `path`, then call again with `x` and `y`, percent from the left and top of the latest
-        view (the task's view before any), to pin your site there; the reply gives its lon and
-        lat."""
+        lon and lat of its site, its view path and any earlier labels at the site: `read` the
+        site at that lon and lat, or the view with that path. A region task has no site: move
+        through views with `read` and a `path`, then call again with `x` and `y`, percent from
+        the left and top of the latest view (the task's view before any), to pin your site
+        there; the reply gives its lon and lat."""
         rec, note = mem.pick(tasks, job)
         if x is not None or y is not None:
             rec = locate(rec, x, y)
@@ -609,9 +533,15 @@ def tools(
         if rec.unit is None:
             return f"No site yet. Your view: {view}; `read` it, then pin a spot with x and y."
         ll = ds.lonlat(int(rec.unit))
-        if ll is None:
-            return f"Your site: unit {rec.unit}. Your view: {view}."
-        return f"Your site: unit {rec.unit}, lon {ll[0]:.5f}, lat {ll[1]:.5f}. Your view: {view}."
+        site = f"unit {rec.unit}"
+        if ll is not None:
+            site += f", lon {ll[0]:.5f}, lat {ll[1]:.5f}"
+        out = f"Your site: {site}. Your view: {view}."
+        before = earlier(int(rec.unit))
+        if before:
+            out += "\nEarlier labels at your site, oldest first; decide from the imagery:\n"
+            out += "\n".join(before)
+        return out
 
     def write_memory(text: str, path: str) -> str:
         """Leave a note for the agents after you: a rule, a test or a view that helps them label

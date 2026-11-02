@@ -1,25 +1,20 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Per-job MCP server: `read` over the pipeline's datasets plus the spatial memory tools.
+"""One labeler job's tools: `read` over the pipeline's datasets plus the spatial memory tools,
+served over HTTP by `dira.agents.unit_http`.
 
-Bound by `--project` (the run dir under dira/runs), `--run-dir` (tool log; its name is the job's
-id in the memory) and optionally `--unit`, the job's site from the start (tests, tools). Every
-`read` names its place; the job's `read.Places` allow list takes the site when the job claims a
-task, when `claim_task` pins an explore task at x and y of a view, when `review_mistake` moves a
-defender to a new site, or at start when an earlier attempt of the same job already holds one.
-The judge has no tools and runs without
-this server.
+Every `read` names its place; the job's `read.Places` allow list takes the site when the job
+claims a task, when `claim_task` pins a region task at x and y of a view, or at start when an
+earlier attempt of the same job already holds one.
 """
 
 from __future__ import annotations
 
-import argparse
 import functools
 import inspect
 import json
 import math
-import sys
 import time
 from pathlib import Path
 
@@ -56,21 +51,21 @@ def logged(fn, log_path: Path | None):
     return wrapper
 
 
-def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
+def job_tools(project, run_dir: Path | None) -> dict:
     """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the pipeline's datasets
-    (its allow list holding `unit`, the task the job already holds, or later a claim's), the
-    memory tools and the explorer's tools (`LABELER_TOOLS`). `project` is shared:
-    the pipeline and its GDAL handles load once per process."""
+    (its allow list holding the task the job already holds, or later a claim's) and the
+    memory tools (`LABELER_TOOLS`). `project` is shared: the pipeline and its GDAL handles load
+    once per process."""
     pipeline = project.pipeline
     log = run_dir / "tools.jsonl" if run_dir else None
     job = run_dir.name if run_dir else "tool"
     mem = project.memory()
     ex = spatial.Explorer(project, pipeline, mem, job)
-    fns: dict = read.tools(pipeline.datasets, unit, ex)
+    fns: dict = read.tools(pipeline.datasets, None, ex)
     places = fns["read"].places
     bind = places.site
     held = mem.held(job)  # a claim left by the harness or an earlier attempt of this job
-    if unit is None and held is not None and held.unit is not None:
+    if held is not None and held.unit is not None:
         bind(int(held.unit))
     fns |= memory.tools(
         mem,
@@ -79,10 +74,10 @@ def job_tools(project, unit: int | None, run_dir: Path | None) -> dict:
         ds=pipeline.dataset,
         classes=pipeline.classes,
         labels=lambda: spatial.label_arrays(project),
+        earlier=lambda u: spatial.earlier_labels(project, u),
         iteration=project.iteration,
         locate=ex.locate,
     )
-    fns |= ex.tools(bind)
     return {name: logged(fns[name], log) for name in LABELER_TOOLS}
 
 
@@ -97,27 +92,3 @@ def make_server(case_name: str, fns: dict) -> MCPServer:
         doc = inspect.cleandoc(fn.__doc__ or "")
         server.add_tool(fn, name=name, description=doc, structured_output=False)
     return server
-
-
-def build_server(project_dir: Path, unit: int | None, run_dir: Path | None) -> MCPServer:
-    from dira.project import Project
-
-    project = Project(project_dir)
-    return make_server(project.pipeline.name, job_tools(project, unit, run_dir))
-
-
-def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--project", required=True)
-    ap.add_argument("--run-dir")
-    ap.add_argument("--unit", type=int)
-    a = ap.parse_args(argv)
-    project_dir = Path(a.project)
-    unit = a.unit
-    run_dir = Path(a.run_dir) if a.run_dir else None
-    print(f"[{MCP_NAME}] stdio server for {run_dir.name if run_dir else 'a tool'}", file=sys.stderr)
-    build_server(project_dir, unit, run_dir).run(transport="stdio")
-
-
-if __name__ == "__main__":
-    main()

@@ -85,9 +85,7 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert out["inspect"]["missing"] == ["imagery", "classes"]
     assert out["inspect"]["saved"]["runner"]["name"] == "copilot"
     assert out["setup"]["next"].startswith("write dira/pipeline.py")
-    assert (
-        out["setup"]["estimate_usd"] == round(4 * 0.17 + 0.40, 2) and not out["setup"]["warnings"]
-    )
+    assert "estimate_usd" not in out["setup"] and not out["setup"]["warnings"]
     assert (home / "BRIEF.md").read_text().startswith("# Area")
     c = out["check"]
     assert c["ok"] and c["dataset"]["side"] == 64 and c["dataset"]["n_tiles"] == 16, c["errors"]
@@ -96,9 +94,10 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     st = out["trial_status"]
     assert st["run"] == "demo-trial" and st["state"] == "done", st
     assert (st["iteration"], st["of"]) == (2, 2) and st["latest"]["n_labels"] >= 2
-    assert {"labels_added", "cv_f1", "judge_score", "usd"} <= st["latest"].keys()
+    assert {"labels_added", "changed", "tokens", "usd"} <= st["latest"].keys()
+    assert st["tokens"]["input"] > 0
     assert {Path(p).name for p in st["outputs"]} == set(export.FILES.values())
-    assert st["next"].startswith("show the big run")
+    assert st["next"].startswith("show the trial's labels")
     assert not out["big"]["resumed"] and out["big"]["run_root"].endswith("runs/demo")
     assert out["big_status"]["run"] == "demo"  # status follows the run started last
     assert out["stop"]["state"] != "running"

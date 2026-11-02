@@ -30,7 +30,7 @@ from rasterio.warp import transform as reproject_points
 from rasterio.windows import Window
 
 from dira.core import part_path
-from dira.dataset import Dataset, iso_time
+from dira.dataset import Dataset, span
 from dira.grid import (  # noqa: F401  (MIN_SIDE: for tiles.py)
     MIN_SIDE,
     Grid,
@@ -311,10 +311,16 @@ def names_tag(value: str):
         return value.split(",")
 
 
+def iso_time(label) -> str:
+    """An ISO date or interval as it is; a ValueError for anything else."""
+    span(str(label))
+    return str(label).strip()
+
+
 def dated(label) -> str | None:
     """`iso_time(label)`, or None when the label is no date."""
     try:
-        return iso_time(str(label))
+        return iso_time(label)
     except ValueError:
         return None
 

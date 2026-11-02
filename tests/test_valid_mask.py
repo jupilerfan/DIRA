@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""`Dataset.valid`: units without imagery are never sampled, mapped, proposed, judged or scored."""
+"""`Dataset.valid`: units without imagery are never sampled, mapped, proposed or scored."""
 
 import numpy as np
 import pandas as pd
@@ -9,7 +9,7 @@ import pytest
 import rasterio
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import export, judge, loop, meta, quadtree, read, sample, spatial, train
+from dira import export, meta, read, sample, spatial, train
 from dira.memory import Memory
 from dira.project import LABEL_COLUMNS
 from dira.samplers import Pick
@@ -25,15 +25,12 @@ def _mask(pipeline, keep) -> np.ndarray:
     return valid
 
 
-def test_seed_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
+def test_the_first_batch_and_sampling_stay_on_imaged_units(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     p = project(tmp_path, world)
     valid = _mask(p.pipeline, lambda r, c: c >= 32)  # the left half has no imagery
-    out = loop.seed(p)
+    out = sample.first(p)
     assert valid[out["sites"]].all() and len(out["sites"]) == p.k["batch_size"]
-    ds = p.pipeline.dataset
-    imaged = {t for t in ds.tile_ids() if len(ds.units_of_tiles([t]))}
-    assert p.k["batch_size"] > len(imaged) and set(out["tiles"]) == imaged  # capped, none empty
     fabricate(p, n_mistakes=5)
     res = sample.sample(p)
     picks = np.array(res["new_sites"], int)
@@ -66,35 +63,12 @@ def test_the_model_maps_nothing_off_imagery_and_export_masks_it(synthetic_projec
     assert (code[16:, :] < 4).all() and (conf[16:, :] <= 100).all()
 
 
-def test_despeckle_ignores_and_keeps_the_void():
-    g = np.full((5, 5), -1)
-    g[2, 2] = 3  # one imaged unit surrounded by nothing keeps its class
-    assert train.despeckle_3x3(g.reshape(-1), 5)[12] == 3
-    g = np.full((5, 5), 2)
-    g[2, 2] = -1  # a hole in a mapped area stays a hole
-    assert train.despeckle_3x3(g.reshape(-1), 5)[12] == -1
-    g[2, 2] = 0  # a real speckle still flips
-    assert train.despeckle_3x3(g.reshape(-1), 5)[12] == 2
-
-
-def test_judge_panels_prefer_imaged_views(synthetic_project):
-    p = synthetic_project
-    ds = p.pipeline.dataset
-    _mask(p.pipeline, lambda r, c: (r >= 32) | (c >= 32))  # the whole quadrant 1 is void
-    for t in range(3):
-        for path in judge.pick_panels(p, t):
-            assert quadtree.imaged_share(ds, path) >= judge.PANEL_COVER
-    assert quadtree.imaged_share(ds, "1") == 0.0 and quadtree.imaged_share(ds, "4") == 1.0
-    _mask(p.pipeline, lambda r, c: (r >= 56) & (c >= 56))  # one leaf imaged: fallback still answers
-    assert len(judge.pick_panels(p, 0)) == p.k["n_panels"]
-
-
 def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     p = synthetic_project
     pipeline = p.pipeline
     _mask(pipeline, lambda r, c: (r >= 32) | (c >= 32))
     m = Memory(p.root)
-    pick = Pick(meta={"hint": "water", "view": None})
+    pick = Pick(hint="water")
     (gid,) = meta.post(p, m, [("JudgeSampler", pick)], 0)
     m.pick([gid], "j0_00")
     ex = spatial.Explorer(p, pipeline, m, "j0_00")

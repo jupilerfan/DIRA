@@ -1,40 +1,116 @@
 # Contributing
 
-This project welcomes contributions and suggestions. Most contributions require you to agree to a
-Contributor License Agreement (CLA) declaring that you have the right to, and actually do, grant us
-the rights to use your contribution. For details, visit https://cla.opensource.microsoft.com.
+Thanks for helping with DIRA! This guide gets you from a fresh clone to a merged pull request.
+
+## Set up
+
+You need Python 3.12, 3.13 or 3.14 and [uv](https://docs.astral.sh/uv/):
+
+```sh
+git clone https://github.com/microsoft/DIRA.git && cd DIRA
+uv sync       # install DIRA and the dev tools
+make verify   # Ruff, ty, pytest, Bandit and pip-audit
+```
+
+Run `make help` to see each check on its own.
+
+### On a laptop that blocks PyPI
+
+Many company laptops block downloads from PyPI, and `uv sync` fails with "Failed to download".
+Install through your company's approved PyPI mirror instead:
+
+```sh
+UV_DEFAULT_INDEX=<your mirror>/simple uv sync
+git checkout uv.lock    # uv rewrote it to point at the mirror; never commit that
+export UV_NO_SYNC=1     # keep `uv run` from trying PyPI again
+make verify
+```
+
+Run the first two lines again when `uv.lock` changes on `main`.
+
+## How the code fits together
+
+The [README](README.md) explains what DIRA does. Here is where each piece lives:
+
+| Area | Files |
+|---|---|
+| Contracts users implement | `dira/core.py` (Encoder, Trainer, Pipeline), `dira/dataset.py`, `dira/samplers/__init__.py` |
+| What the coding assistant calls | `dira/mcp_server.py` (MCP tools), `dira/cli.py` (the same steps as commands) |
+| The loop | `dira/loop.py` runs label, train and sample; `dira/runctl.py` starts and stops runs |
+| Labeling | `dira/label.py`, `dira/agents/` (one runner per CLI, the tool server labelers use, prompts) |
+| What labelers see | `dira/read.py`, `dira/chips.py`, `dira/render.py`, `dira/quadtree.py` |
+| Training and the map | `dira/train.py`, `dira/predict.py`, `dira/export.py` |
+| Picking the next tasks | `dira/sample.py`, `dira/stop.py` |
+| Run state | `dira/project.py`, `dira/memory.py` (labels, notes, tasks), `dira/config.py`, `dira/grid.py` |
+| Reports | `dira/summary.py`, `dira/diagnostics.py` |
+| Example parts | `examples/` (copied by users, not installed) |
+| Tests | `tests/`; `tests/fixtures/fake_cli.py` stands in for every coding CLI |
+
+## Try your change on a real run
+
+Tests use fake CLIs. If you change labeling, the loop or the MCP tools, also try a real run.
+
+Point your coding CLI at your checkout instead of an installed `dira`:
+
+```sh
+claude mcp remove dira   # if you registered the installed tool
+claude mcp add dira -e PYTHONPATH=/path/to/DIRA/examples -- /path/to/DIRA/.venv/bin/dira serve
+```
+
+Use `copilot mcp add` or `codex mcp add` the same way. Then ask your assistant to map some
+imagery.
+
+For a quick run from the shell, use the synthetic demo world. Two labelers for two iterations
+take about two minutes and cost little. DIRA uses the CLI set in `~/.config/dira/config.toml`
+or the first one it finds.
+
+```sh
+mkdir -p ~/dira-demo && cd ~/dira-demo
+export PYTHONPATH=/path/to/DIRA/examples
+BIN=/path/to/DIRA/.venv/bin
+$BIN/python -c "from dira_examples.demo import make_world, write_project; write_project('dira', make_world('demo.tif'), labelers=2, max_iters=2)"
+$BIN/dira check
+$BIN/dira run
+$BIN/dira status --wait   # reports each iteration; repeat until "done"
+ls dira/out/demo/         # map.tif, labels.geojson, report.md, diagnostics.html
+```
+
+## Pull requests
+
+- **Keep each PR small, one idea per PR.** Small PRs get reviewed and merged quickly.
+- **Start design changes with an issue** or a draft PR with a Before/After sketch, so we agree
+  on the direction before you write much code.
+- **CI checks every PR in about two minutes:** Ruff, ty and the tests on Python 3.12. After
+  merge, `main` is checked on Python 3.12, 3.13 and 3.14.
+- **Don't edit `CHANGELOG.md`.** Fill in "What users will notice" in the PR template instead.
+  Maintainers write the changelog when they release.
+- **Changing dependencies?** Edit `pyproject.toml` and run `uv lock`. If your machine can't reach
+  PyPI, say so in the PR and a maintainer will relock. `uv.lock` must point at public PyPI only.
+
+What every PR needs:
+
+- `make verify` passes. Don't make a check pass by weakening or skipping it.
+- Bug fixes and behavior users can see come with a test. The whole suite stays under 30 seconds.
+- Tests never call a real coding CLI. Use the fakes in `tests/fixtures/`.
+- New source files start with the Microsoft copyright and MIT license header the other files use.
+
+## Issues
+
+Search the [issues](https://github.com/microsoft/DIRA/issues) first, then file a new one with the
+steps to reproduce, what you expected, and what happened. Report security vulnerabilities as
+[SECURITY.md](SECURITY.md) describes, not in a public issue.
+
+## Contributor License Agreement
+
+Most contributions require you to agree to a Contributor License Agreement (CLA) declaring that
+you have the right to, and actually do, grant us the rights to use your contribution. For details,
+visit https://cla.opensource.microsoft.com.
 
 When you submit a pull request, a CLA bot will automatically determine whether you need to provide
-a CLA and decorate the PR appropriately (e.g., status check, comment). Simply follow the instructions
-provided by the bot. You will only need to do this once across all repos using our CLA.
+a CLA and decorate the PR appropriately (e.g., status check, comment). Simply follow the
+instructions provided by the bot. You will only need to do this once across all repos using our
+CLA.
 
 This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
 For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or
 contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
-
-## Issues
-
-Search the existing [issues](https://github.com/microsoft/DIRA/issues) first, then file a new one
-with the steps to reproduce, what you expected, and what happened. Report security
-vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a public issue.
-
-## Development
-
-DIRA needs Python 3.12, 3.13 or 3.14 and [uv](https://docs.astral.sh/uv/).
-
-```sh
-uv sync       # install the package and the dev tools
-make verify   # Ruff, ty, pytest, Bandit, and pip-audit
-```
-
-Run `make help` to list the individual checks. Before you open a pull request:
-
-- `make verify` passes. Do not make a check pass by weakening or skipping it.
-- Bug fixes and user-visible behavior come with a test. The full suite finishes in under 30
-  seconds.
-- Tests never call a real coding CLI. `tests/fixtures/fake_cli.py` stands in for all three
-  supported CLIs.
-- New source files start with the Microsoft copyright and MIT license header used in the
-  existing files.
-- Changes that users will notice get a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md).
-- `uv.lock` resolves from public PyPI only. `make lint` fails if it points at any other index.

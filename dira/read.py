@@ -84,17 +84,17 @@ def describe(
 ) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
     `view_doc` describes the `path` mode when the tool has one."""
-    ds, *others = datasets
+    ds = datasets[0]
     names = list(ds.bands)
     rgb_names = list(ds.true_color or names[:3])
     rgb = ", ".join(f'"{x}"' for x in rgb_names)
-    box = f"{ds.unit_m:g} m square"
     series = any(d.times for d in datasets)
     per = " per date" if series else ""
-    lines = [ds.description.strip()]
-    if others:
-        lines.append(f'dataset: "{ds.name}" (the default, whose bands follow) or one of these:')
-        lines += [f"- {other(d, ds, series)}" for d in others]
+    if len(datasets) > 1:
+        lines = ["dataset: the one to read, by name; omit for the default. The datasets:"]
+    else:
+        lines = ["The dataset:"]
+    lines += [f"- {entry(d, d is ds and len(datasets) > 1, series)}" for d in datasets]
     ll = ds.lonlat(int(unit)) if unit is not None else None
     site = (
         f"your site, lon {ll[0]:.5f}, lat {ll[1]:.5f}"
@@ -106,13 +106,11 @@ def describe(
         f"lon, lat: the WGS84 place to read, on every call{every}: {site}, or any other point, "
         "read the same way, e.g. to compare with a place whose class you are sure of."
     )
-    lines.append(bands_line(ds))
-    if ds.times:
-        lines.append(dates_line(ds.times))
+    black = any(d.valid is not None for d in datasets)
     lines.append(
-        f"With only lon and lat: a table of every band, the mean over the {box}{per} with "
-        'n_px, the count of valid pixels ("-" is cloud or no data'
-        + ("; black in an image is ground without imagery)." if ds.valid is not None else ").")
+        f"With only lon and lat: a table of every band, the mean over the dataset's square{per} "
+        'with n_px, the count of valid pixels ("-" is cloud or no data'
+        + ("; black in an image is ground without imagery)." if black else ").")
     )
     lines.append(
         f'bands: band names, e.g. ["{names[0]}"] or [{rgb}]; one gives one table column or '
@@ -120,11 +118,11 @@ def describe(
         "color (image)."
     )
     lines.append(
-        f"buffer: meters from the location to the image edge, up to {max_buffer(ds):g}; "
-        f"returns an image instead of the table, the {box} to label outlined in red at "
-        "the center."
+        "buffer: meters from the location to the image edge, up to the dataset's limit; returns "
+        "an image instead of the table, the dataset's square to label outlined in red at the "
+        "center."
     )
-    some = "" if ds.times else ", for a dataset with dates"
+    some = "" if all(d.times for d in datasets) else ", for a dataset with dates"
     if series:
         lines.append(
             f"period{some}: "
@@ -148,26 +146,17 @@ def describe(
     return "\n".join(lines)
 
 
-def bands_line(d: Dataset) -> str:
-    return "Bands: " + "; ".join(f"{k} {v}" for k, v in d.bands.items()) + "."
-
-
-def dates_line(times: Sequence[str]) -> str:
-    return f"Dates, one image each: {', '.join(times)}."
-
-
-def other(d: Dataset, ds: Dataset, series: bool) -> str:
-    """A dataset besides the default `ds`, described as fully as it."""
-    parts = [f'"{d.name}": {d.description.strip()}']
+def entry(d: Dataset, default: bool, series: bool) -> str:
+    """One dataset as the agent reads it; every dataset, the default too, the same way."""
+    parts = [f'"{d.name}"{" (default)" if default else ""}: {d.description.strip()}']
     if d.site_only:
         parts.append("Only at your site.")
-    parts.append(bands_line(d))
+    parts.append("Bands: " + "; ".join(f"{k} {v}" for k, v in d.bands.items()) + ".")
     if d.times:
-        parts.append(dates_line(d.times))
+        parts.append(f"Dates, one image each: {', '.join(d.times)}.")
     elif series:
         parts.append("One image, no dates.")
-    if float(d.unit_m) != float(ds.unit_m):
-        parts.append(f"Its square is {d.unit_m:g} m, its buffer up to {max_buffer(d):g} m.")
+    parts.append(f"Its square is {d.unit_m:g} m across; buffer up to {max_buffer(d):g} m.")
     return " ".join(parts)
 
 

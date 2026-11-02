@@ -220,12 +220,19 @@ def test_minimal_custom_dataset_passes_check():
 
 def test_every_dataset_is_described_and_a_later_time_stack_reads_by_date(world, tmp_path):
     ds = World(world, 10.0)
-    stack = type("Stack", (World,), {"name": "stack"})(rasters.stack(tmp_path / "st.tif"), 10.0)
+    kind = type("Stack", (World,), {"name": "stack", "site_only": True})
+    stack = kind(rasters.stack(tmp_path / "st.tif"), 20.0)
     stack.bands = {k: f"band {k[1:]} reflectance" for k in stack.bands}
     u = _unit(ds)
     tool = read.tools([ds, stack], u)["read"]
     doc = tool.__doc__ or ""
-    assert "b0 band 0 reflectance" in doc and "2024-06-01, 2024-06-15, 2024-07-01" in doc
+    first, second = (x for x in doc.splitlines() if x.startswith("- "))
+    assert first.startswith(f'- "{ds.name}" (default): ') and "One image, no dates." in first
+    assert "square is 10 m across; buffer up to 1000 m." in first
+    assert "Only at your site." in second and "b0 band 0 reflectance" in second
+    assert "2024-06-01, 2024-06-15, 2024-07-01" in second
+    assert "square is 20 m across; buffer up to 2000 m." in second
+    assert "period, for a dataset with dates:" in doc
     assert {"period", "stat"} <= set(inspect.signature(tool).parameters)
     read_ = at_site(tool, ds, u)
     assert len(read_(dataset="stack", period=["2024-06-15"]).splitlines()) == 2

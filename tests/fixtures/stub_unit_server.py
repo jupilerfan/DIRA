@@ -33,7 +33,7 @@ TOOLS = [
     },
     {
         "name": "read",
-        "description": "Imagery at the claimed unit; the 10 m square to label outlined in red.",
+        "description": "Imagery at the claimed unit. Its square is 10 m across; outlined in red.",
         "params": {"path": "string", "buffer": "number"},
     },
     {

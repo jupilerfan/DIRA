@@ -106,7 +106,7 @@ def describe(
     site = (
         f"your site, lon {ll[0]:.5f}, lat {ll[1]:.5f}"
         if ll is not None
-        else "your site, the lon and lat your task gives"
+        else "your site, the lon and lat you were given"
     )
     every = " (or a `path`, below)" if view_doc else ""
     lines.append(

@@ -103,7 +103,7 @@ def write_project(
         project_dir,
         project={
             "name": "demo",
-            "image": str(Path(image).resolve()),
+            "imagery": [str(Path(image).resolve())],
             "description": DESCRIPTION,
             "classes": CLASSES,
             "colors": COLORS,

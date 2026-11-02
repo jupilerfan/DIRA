@@ -23,6 +23,7 @@ import numpy as np
 
 from dira import config, memory, pipelinefile, read
 from dira.agents import runner
+from dira.agents.prompts import CAPABILITIES
 from dira.core import Pipeline, part_path, read_json, write_atomic
 
 if TYPE_CHECKING:
@@ -30,7 +31,8 @@ if TYPE_CHECKING:
 
     from dira.memory import Memory
 
-# every tool a labeler's tool server serves (`agents.unit_server`)
+# every tool a labeler's tool server can serve (`agents.unit_server`); `Project.labeler_tools`
+# keeps those of the run's capabilities
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS)
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
@@ -159,6 +161,15 @@ class Project:
     @property
     def k(self) -> dict:
         return self.meta["constants"]
+
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        return tuple(self.k.get("capabilities", CAPABILITIES))  # a run from before has them all
+
+    @property
+    def labeler_tools(self) -> tuple[str, ...]:
+        off = {t for n, c in CAPABILITIES.items() if n not in self.capabilities for t in c.tools}
+        return tuple(t for t in LABELER_TOOLS if t not in off)
 
     @property
     def train_tiles(self) -> list[str]:
@@ -418,6 +429,7 @@ class Project:
         schema: dict,
         tools: tuple[str, ...] = (),
         image: Path | None = None,
+        web: bool = True,
     ) -> runner.Job:
         """One sub-agent job; the run dir's name is its id in the memory. A labeler gets
         `tools` on the run's HTTP tool server, named by a per-job header (its `read` bound to
@@ -430,7 +442,7 @@ class Project:
 
             headers = ((unit_http.HEADER, uuid.uuid4().hex),)
             mcp = runner.McpSpec(url=unit_http.server_for(self).url, headers=headers)
-        return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image)
+        return runner.Job(prompt, run_dir, schema, mcp=mcp, tools=tools, image=image, web=web)
 
     def ask(self, prompt: str, schema: dict, image: Path | None = None) -> dict | None:
         """One agent job without tools on the run's CLI, for a sampler (`SampleContext.ask`):

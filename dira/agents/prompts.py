@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from dira.core import Pipeline
@@ -58,16 +59,37 @@ NOTE_RULE = (
 )
 
 
+@dataclass(frozen=True)
+class Capability:
+    tools: tuple[str, ...]  # added to the run's tool server
+    rule: str  # added to the labeler prompt
+
+
+# what a labeler may do beyond reading and labeling, chosen in [labeler] capabilities;
+# "web" adds the CLI's own web tools (`Job.web`)
+CAPABILITIES = {
+    "web": Capability((), WEB_RULE),
+    "memory": Capability(("read_memory",), MEMORY_RULE),
+    "notes": Capability(("write_memory",), NOTE_RULE),
+}
+
+
 def class_line(pipeline: Pipeline) -> str:
     """The answers a labeler may give: the classes, or unknown."""
     return f"Classes: {', '.join(pipeline.classes)}, or unknown."
 
 
-def labeler(pipeline: Pipeline, briefing: str, region: bool = False) -> str:
+def labeler(
+    pipeline: Pipeline,
+    briefing: str,
+    region: bool = False,
+    capabilities: tuple[str, ...] = tuple(CAPABILITIES),
+) -> str:
     """The prompt of a labeler whose task `briefing` gives; the region rule only for a task
-    without a site (`region`), the one job that gets `pin`."""
+    without a site (`region`), the one job that gets `pin`; a capability's rule only when the
+    run has it."""
     rules = READ_RULE + TASK_RULE + (REGION_RULE if region else "") + LABEL_RULE
-    rules += WEB_RULE + MEMORY_RULE + NOTE_RULE
+    rules += "".join(c.rule for name, c in CAPABILITIES.items() if name in capabilities)
     return (
         f"Correctly label one location so that we build an excellent map of {pipeline.name}.\n\n"
         f"{class_line(pipeline)}\n\n"

@@ -62,6 +62,9 @@ def inspect(paths: tuple[str, ...]) -> None:
 @click.option("--labeler-model")
 @click.option("--effort")
 @click.option("--brief-text", help="Brief text to save in dira/BRIEF.md.")
+@click.option(
+    "--capabilities", help='web, memory or notes, separated by commas; "" for none of them.'
+)
 @click.option("--home")
 def setup(
     home: str | None,
@@ -69,6 +72,7 @@ def setup(
     classes: str | None,
     description: str | None,
     colors: str | None,
+    capabilities: str | None,
     **kw,
 ) -> None:
     """Save the run settings. dira/pipeline.py is yours to write."""
@@ -83,6 +87,9 @@ def setup(
     out = mcp_server.setup(  # its checks first: nothing is saved for a refused setup
         imagery=list(imagery) or None,
         classes=[c.strip() for c in classes.split(",") if c.strip()] if classes else None,
+        capabilities=None
+        if capabilities is None
+        else [c.strip() for c in capabilities.split(",") if c.strip()],
         **kw,
     )
     if any(v is not None for v in extra.values()):

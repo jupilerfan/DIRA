@@ -112,3 +112,16 @@ def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):
     assert cfg.project["max_iters"] == 6  # the big run's settings stay
     with pytest.raises(ValueError, match="2 iterations or more"):
         config.trial(cfg, iters=1)
+
+
+def test_capabilities_keep_known_names_in_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "USER_PATH", tmp_path / "none.toml")
+    home = tmp_path / "dira"
+    project = {"imagery": ["a.tif"], "classes": ["x", "y"]}
+    config.save(home, project=project, labeler={"capabilities": ["notes", "web"]})
+    assert config.constants_for(config.load(home))["capabilities"] == ["web", "notes"]
+    typo = {"labeler": {"capabilities": []}, "advanced": {"capabilities": ["memroy"]}}
+    for bad in ({"labeler": {"capabilities": ["web", "browse"]}}, typo):
+        config.save(home, **bad)
+        with pytest.raises(ValueError, match="capabilities must list some of web, memory, notes"):
+            config.constants_for(config.load(home))

@@ -89,6 +89,19 @@ name = "copilot"            # copilot | claude | codex
 labeler_model = "gpt-6-astra"
 ```
 
+What a labeler may do beyond reading imagery and labeling goes in `[labeler]`, in the project's
+`dira/config.toml` or the machine-wide one. All three capabilities are on by default:
+
+```toml
+[labeler]
+capabilities = ["web", "memory", "notes"]  # web search and fetch, read notes, write notes
+```
+
+Without `memory`, the tool server leaves out `read_memory`, the prompt leaves out its rule,
+and view captions leave out the count of notes. Without `notes`, it leaves out `write_memory`
+and its rule. Without `web`, the CLI's web tools are off. `dira setup --capabilities` and the
+`setup` tool set the list; an existing run keeps the list it was created with.
+
 Starting an existing run resumes it without repeating finished jobs, with the settings it was
 created with: to map the same imagery differently, give the new run its own `name`. A trial run
 is `<name>-trial` and starts fresh each time.
@@ -189,16 +202,17 @@ dollars only where the CLI reports it (Claude Code does).
 
 ## Security
 
-DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools,
-`read`, `read_memory`, `pin` and the others in the tables above, plus the CLI's web
-search and page fetch. DIRA's tool server serves its tools over HTTP on `127.0.0.1`, with a
-token for each job. No job gets a shell or file edits:
+DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools:
+`read`, `pin` for a region task, and `read_memory` and `write_memory` when `[labeler]
+capabilities` has `memory` and `notes`. It also gets the CLI's web search and page fetch unless
+`capabilities` leaves out `web`. DIRA's tool server serves its tools over HTTP
+on `127.0.0.1`, with a token for each job. No job gets a shell or file edits:
 
 | CLI | How |
 | --- | --- |
-| Claude Code | Built-in tools off but `WebSearch` and `WebFetch` (`--tools`); only those and the tool server's tools allowed. A job with an image may `Read` only its image's folder. |
-| Codex | `--sandbox read-only`, shell off, live web search on, approvals never asked; only the tool server's tools approved. |
-| Copilot CLI | Only the tool server's tools, `web_search` and `web_fetch` available (`--available-tools`) and allowed (`--allow-tool unit`, the built-in GitHub server that serves `web_search`, `web_fetch`, `--allow-all-urls`); DIRA refuses any other permission request. |
+| Claude Code | Built-in tools off but `WebSearch` and `WebFetch` (`--tools`); without the web, every built-in tool is off. Only those and the tool server's tools allowed. A job with an image may `Read` only its image's folder. |
+| Codex | `--sandbox read-only`, shell off, live web search on (off without the web), approvals never asked; only the tool server's tools approved. |
+| Copilot CLI | Only the tool server's tools, `web_search` and `web_fetch` available (`--available-tools`) and allowed (`--allow-tool unit`, the built-in GitHub server that serves `web_search`, `web_fetch`, `--allow-all-urls`); DIRA refuses any other permission request. Without the web, the built-in servers are off. |
 
 The labelers still read text you and other agents write: `BRIEF.md`, notes and task lines. A job can only read imagery and DIRA's memory and write labels, notes and tasks,
 so text that misleads an agent can at worst cost labels, not files or secrets. Review briefs and notes from sources you do not

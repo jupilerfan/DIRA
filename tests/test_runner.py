@@ -195,6 +195,22 @@ def test_every_job_gets_the_clis_web_tools(cli, tmp_path, monkeypatch, stub):
         assert after(argv_of(lab), "--allowedTools") == "WebSearch,WebFetch,mcp__unit__*"
 
 
+@pytest.mark.parametrize("cli", CLIS)
+def test_a_job_without_the_web_gets_no_web_tools(cli, tmp_path, monkeypatch, stub):
+    install(tmp_path, monkeypatch.setenv, cli)
+    job = labeler(tmp_path, stub)
+    job.web = False
+    assert run_job(job, runners.get(cli)).ok
+    argv = argv_of(job)
+    if cli == "copilot":
+        assert not {"web_search", "web_fetch"} & set(argv[argv.index("--available-tools") :])
+        assert "--disable-builtin-mcps" in argv and "--allow-all-urls" not in argv
+    elif cli == "claude":
+        assert after(argv, "--tools") == "" and after(argv, "--allowedTools") == "mcp__unit__*"
+    else:
+        assert 'web_search="disabled"' in argv
+
+
 def test_claude_bare_only_with_api_key(tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv, "claude")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")

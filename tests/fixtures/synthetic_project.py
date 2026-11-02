@@ -21,11 +21,18 @@ from tests.conftest import make_project_dir
 
 
 def project(
-    tmp_path, world, advanced: dict | None = None, runner: dict | None = None, **project_keys
+    tmp_path,
+    world,
+    advanced: dict | None = None,
+    runner: dict | None = None,
+    labeler: dict | None = None,
+    **project_keys,
 ) -> Project:
     cfg = make_project_dir(tmp_path / "dira", world, **project_keys)
-    if advanced or runner:
-        config.save(cfg.project_dir, advanced=advanced or {}, runner=runner or {})
+    if advanced or runner or labeler:
+        config.save(
+            cfg.project_dir, advanced=advanced or {}, runner=runner or {}, labeler=labeler or {}
+        )
         cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)
     return Project(cfg.run_root)

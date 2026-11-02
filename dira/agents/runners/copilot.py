@@ -24,7 +24,8 @@ from dira.agents.runners.base import Runner, effort_level, write_mcp_json
 WEB_TOOLS = ("web_search", "web_fetch")
 
 
-# built-in MCPs stay on for `web_search`; `--available-tools` hides the rest of them
+# built-in MCPs stay on for `web_search`, off without the web; `--available-tools` hides the
+# rest of them
 WEB_FLAGS = ["--allow-tool", "github-mcp-server", "--allow-tool", "web_fetch", "--allow-all-urls"]
 
 
@@ -48,18 +49,19 @@ class CopilotRunner(Runner):
         # only the tool server's tools run unasked; anything else is denied, nobody to ask
         cmd += ["--output-format", "json", "--allow-tool", MCP_NAME, "--no-ask-user"]
         # the DIRA server from the user's .mcp.json: sub-agents never need it
-        cmd += [*WEB_FLAGS, "--disable-mcp-server", "dira"]
+        cmd += WEB_FLAGS if job.web else ["--disable-builtin-mcps"]
+        cmd += ["--disable-mcp-server", "dira"]
         cmd += ["--no-custom-instructions", "--no-auto-update"]
         cmd += ["--log-dir", str(run), "--usage-output-file", str(run / "usage.json")]
-        cmd += ["--available-tools", *self.tool_list(job.tools)]
+        cmd += ["--available-tools", *self.tool_list(job.tools, job.web)]
         if job.mcp is not None:
             cmd += ["--additional-mcp-config", f"@{run / 'mcp.json'}"]
         if job.image is not None:
             cmd += ["--attachment", str(job.image)]
         return cmd
 
-    def tool_list(self, tools: tuple[str, ...]) -> list[str]:
-        return [self.namespaced(t) for t in tools] + list(WEB_TOOLS)
+    def tool_list(self, tools: tuple[str, ...], web: bool) -> list[str]:
+        return [self.namespaced(t) for t in tools] + (list(WEB_TOOLS) if web else [])
 
     def env(self, job: Job) -> dict[str, str]:
         return {"COPILOT_AUTO_UPDATE": "false", "USE_TGREP": "false"}

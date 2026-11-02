@@ -6,6 +6,15 @@ All notable changes to DIRA are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `[labeler] capabilities` in config.toml (set by `setup(capabilities=...)` or
+  `dira setup --capabilities`) chooses what labelers may do beyond reading and labeling: `web`
+  (the CLI's web search and fetch), `memory` (`read_memory`, and the count of notes in view
+  captions) and `notes` (`write_memory`). All three are on by default. A capability that is off
+  leaves its tool off the tool server and its rule out of the prompt. `Job.web` turns each CLI's
+  web tools on or off; sampler `ask` jobs keep the web.
+
 ### Changed
 
 - DIRA assigns each labeler job its task before the job starts, and the prompt shows it under

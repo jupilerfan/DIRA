@@ -18,4 +18,4 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked
-      - run: make lint typecheck test
+      - run: make verify

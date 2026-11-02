@@ -80,8 +80,8 @@ ls dira/out/demo/         # map.tif, labels.geojson, report.md, diagnostics.html
 - **Keep each PR small, one idea per PR.** Small PRs get reviewed and merged quickly.
 - **Start design changes with an issue** or a draft PR with a Before/After sketch, so we agree
   on the direction before you write much code.
-- **CI checks every PR in about two minutes:** Ruff, ty and the tests on Python 3.12. After
-  merge, `main` is checked on Python 3.12, 3.13 and 3.14.
+- **CI checks every PR in about two minutes:** Ruff, ty, tests, Bandit and pip-audit on Python
+  3.12. After merge, `main` is checked on Python 3.12, 3.13 and 3.14.
 - **Don't edit `CHANGELOG.md`.** Fill in "What users will notice" in the PR template instead.
   Maintainers write the changelog when they release.
 - **Changing dependencies?** Edit `pyproject.toml` and run `uv lock`. If your machine can't reach

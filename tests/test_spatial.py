@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import quadtree, spatial
+from dira import quadtree, read, spatial
 from dira.memory import Memory
 from dira.quadtree import box, depth, join, parse
 from tests.fixtures import is_red, png_array
@@ -37,6 +37,15 @@ def test_census_and_path_of_unit(synthetic_project):
     )
     assert lines[0] == "1/1: 2 labels (a 2)" and lines[1] == "4/4: 1 labels (c 1)"
     assert lines[2] == "14 of the 16 views hold no label yet"
+
+
+def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_project):
+    p = synthetic_project
+    ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
+    stack = copy.copy(p.pipeline.dataset)
+    stack.name, stack.times = "stack", ("2024-06-01",)
+    doc = read.tools([p.pipeline.dataset, stack], None, ex)["read"].__doc__ or ""
+    assert "bands, expression and period apply" in doc
 
 
 def _explorer(p, job="j0_00", text="find water"):
@@ -69,7 +78,7 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
         ex.view("1/1/1/1")
     with pytest.raises(ToolError, match="quadrant digits"):
         ex.view("7")
-    doc = ex.doc()
+    doc = ex.doc(False)
     assert doc.startswith("path: a view of the region") and "12 views" in doc
     assert "drop digits to zoom out" in doc and "x and y" in doc
     lid = m.add("label", "1/1/1", "system", 0, unit=260)
@@ -168,7 +177,7 @@ def test_read_has_no_path_without_a_view(synthetic_project):
     seen = []
     ex = SimpleNamespace(
         view=lambda *a: seen.append(a) or ["cap"],
-        doc=lambda **_: "path: x",
+        doc=lambda *_: "path: x",
         lonlat=lambda path, x, y: quadtree.lonlat_at(ds, path, x, y),
     )
     with_view = read.tools(p.pipeline.datasets, 2000, ex)["read"]

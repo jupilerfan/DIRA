@@ -79,16 +79,17 @@ class Places:
 
 def describe(
     datasets: Sequence[Dataset],
+    series: bool,
     unit: int | None = None,
     view_doc: str = "",
 ) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
-    `view_doc` describes the `path` mode when the tool has one."""
+    `series` when any dataset has dates, `view_doc` describes the `path` mode when the tool has
+    one."""
     ds = datasets[0]
     names = list(ds.bands)
     rgb_names = list(ds.true_color or names[:3])
     rgb = ", ".join(f'"{x}"' for x in rgb_names)
-    series = any(d.times for d in datasets)
     per = " per date" if series else ""
     if len(datasets) > 1:
         lines = ["dataset: the one to read, by name; omit for the default. The datasets:"]
@@ -128,9 +129,9 @@ def describe(
             f"period{some}: "
             'dates to read, each a day ("2025-07-20": the image that holds it) or a range '
             '("2025-06-01/2025-08-31": every image in it), e.g. ["2025-05-20", "2025-07-20"]. '
-            f"With buffer, each date is a {OUT_PX} px square under its date, and all the dates go "
-            "into one image, side by side, that you look at as a whole, so the image grows with "
-            "every date."
+            f"Omit for every date. With buffer, the dates go into one image, each a {OUT_PX} px "
+            "square under its date, so ask for every date you want to compare in one call; the "
+            "image grows with every date."
         )
     lines.append(
         "expression: one formula over band names with + - * / ** ( ) and abs sqrt log exp, "
@@ -425,15 +426,16 @@ def tools(
             return out
         return [f"{spot} {out[0]}", *out[1:]] if isinstance(out, list) else f"{spot}\n{out}"
 
-    view_doc = explorer.doc() if explorer is not None else ""
-    read.__doc__ = describe(datasets, unit, view_doc)
+    series = any(d.times for d in datasets)
+    view_doc = explorer.doc(series) if explorer is not None else ""
+    read.__doc__ = describe(datasets, series, unit, view_doc)
     read.places = places  # type: ignore
     drop: set[str] = set()
     if len(datasets) == 1:
         drop.add("dataset")
     if explorer is None:
         drop |= {"path", "x", "y"}
-    if not any(d.times for d in datasets):
+    if not series:
         drop |= {"period", "stat"}
     sig = inspect.signature(read)  # the MCP schema is built from __signature__
     params = [p for n, p in sig.parameters.items() if n not in drop]

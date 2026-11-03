@@ -48,7 +48,7 @@ def test_declaration(pipeline):
     assert len(ds.tile_ids()) == ds.n_tiles == int(ds.tiles_side) ** 2
     assert ds.tile_of([0, ds.n_units - 1]).tolist() == [ds.tile_ids()[0], ds.tile_ids()[-1]]
     assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
-    doc = read.describe(pipeline.datasets, _unit(ds))
+    doc = read.tools(pipeline.datasets, _unit(ds))["read"].__doc__ or ""
     assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
     ll = ds.center(_unit(ds))
     assert ds.read(*ll, ds.side * ds.unit_m, None, [0], 32).shape == (1, len(ds.bands), 32, 32)

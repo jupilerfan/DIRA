@@ -40,7 +40,7 @@ def test_read_tool_serves_the_series(stack):
     assert "dates left to right" in both[0] and "2024-06-01, 2024-06-15." in both[0]
     every = read_(buffer=4 * ds.unit_m)  # without period, every date
     assert "2024-06-01, 2024-06-15, 2024-07-01." in every[0]
-    doc = read.describe([ds], u)
+    doc = tool.__doc__ or ""
     assert "Dates, one image each: 2024-06-01, 2024-06-15, 2024-07-01." in doc
     for bad in (["2025-01-01"], [2], ["June"]):  # no image then; no step numbers; not a date
         with pytest.raises(ValueError):

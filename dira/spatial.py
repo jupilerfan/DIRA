@@ -192,12 +192,10 @@ class Explorer:
             f"spot instead, read like lon and lat. {wide}At most {SEARCH_VIEWS} views per job. "
             "The caption gives the zoom, the width in metres, the labels already inside the view "
             "by class, and the notes filed at this path or above.",
+            "Locations without imagery in the mapping region cannot be labeled. When coverage "
+            "is incomplete, the caption gives the imaged share of the region, regardless of "
+            "the dataset shown.",
         ]
-        if ds.valid is not None:
-            lines.append(
-                "Black in a view is ground without imagery: it cannot be labeled; the caption "
-                "gives the imaged share of the view."
-            )
         return "\n".join(lines)
 
     def held(self, st: dict[str, Record] | None = None) -> Record:

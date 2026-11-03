@@ -48,6 +48,23 @@ def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_project
     assert "bands, expression and period apply" in doc
 
 
+def test_read_tool_with_views_does_not_read_imagery(synthetic_project, monkeypatch):
+    p = synthetic_project
+    ds = p.pipeline.dataset
+    ds.__dict__.pop("valid", None)
+    calls = []
+    original = ds.read
+
+    def counted(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ds, "read", counted)
+    ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
+    read.tools(p.pipeline.datasets, None, ex)
+    assert not calls
+
+
 def _explorer(p, job="j0_00", text="find water"):
     m = Memory(p.root)
     gid = m.add("label", "", "Asker", p.iteration, meta={"hint": text})

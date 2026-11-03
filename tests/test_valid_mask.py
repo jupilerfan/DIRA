@@ -73,7 +73,7 @@ def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     m.pick([gid], "j0_00")
     ex = spatial.Explorer(p, pipeline, m, "j0_00")
     cap, _ = ex.view()
-    assert "75% imaged" in cap and "without imagery" in ex.doc(False)
+    assert "75% imaged" in cap and "cannot be labeled" in ex.doc(False)
     with pytest.raises(ToolError, match="no imagery"):
         ex.locate(m.state()[gid], 25.0, 25.0)
     ex.view("1/1")
@@ -83,8 +83,10 @@ def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     assert ex.locate(m.state()[gid], 75.0, 75.0).unit is not None
 
 
-def test_describe_skips_the_void(synthetic_project):
+def test_read_description_is_independent_of_coverage(synthetic_project):
     p = synthetic_project
-    assert "without imagery" not in str(read.tools(p.pipeline.datasets)["read"].__doc__)
+    ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
+    doc = read.tools(p.pipeline.datasets, explorer=ex)["read"].__doc__
+    assert "Missing pixels render black." in (doc or "")
     _mask(p.pipeline, lambda r, c: c >= 32)
-    assert "without imagery" in str(read.tools(p.pipeline.datasets)["read"].__doc__)
+    assert read.tools(p.pipeline.datasets, explorer=ex)["read"].__doc__ == doc

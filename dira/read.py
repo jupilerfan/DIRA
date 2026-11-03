@@ -107,11 +107,10 @@ def describe(
         f"lon, lat: the WGS84 place to read, on every call{every}: {site}, or any other point, "
         "read the same way, e.g. to compare with a place whose class you are sure of."
     )
-    black = ds.valid is not None
     lines.append(
         f"With only lon and lat: a table of every band, the mean over the dataset's square{per} "
-        'with n_px, the count of valid pixels ("-" is cloud or no data'
-        + ("; black in an image is ground without imagery)." if black else ").")
+        'with n_px, the count of valid pixels ("-" is cloud or no data). '
+        "Missing pixels render black."
     )
     lines.append(
         f'bands: band names, e.g. ["{names[0]}"] or [{rgb}]; one gives one table column or '

@@ -14,7 +14,7 @@ import numpy as np
 
 from dira import pipelinefile, read
 from dira.config import Config
-from dira.core import Pipeline
+from dira.core import Encoder, Pipeline, Trainer
 from dira.dataset import Dataset
 
 BUDGET = {"read_s": 0.5, "view_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
@@ -147,22 +147,22 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
     return u
 
 
-def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray):
+def _encoder(pipeline: Pipeline, encoder: Encoder, out: dict, pool: np.ndarray):
     t0 = time.perf_counter()
     if pipeline.dataset.tiled:
         from dira.domain import UnitMap
 
         box, units = _box(pipeline.dataset)
-        if not hasattr(pipeline.encoder, "version"):
+        if not hasattr(encoder, "version"):
             raise TypeError("a tiled dataset's encoder needs version(row0, col0, rows, cols)")
-        pipeline.encoder.version(*box)  # ty: ignore[call-non-callable]  # the feature cache key
-        F = pipeline.encoder.encode_box(*box)  # ty: ignore[unresolved-attribute]
+        encoder.version(*box)  # ty: ignore[call-non-callable]  # the feature cache key
+        F = encoder.encode_box(*box)  # ty: ignore[unresolved-attribute]
         X = UnitMap(units, np.asarray(F, dtype=np.float32), np.nan)
         sample = np.asarray(X[pool], dtype=np.float32)
         out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
         _features(sample, out, [len(pool), sample.shape[1]], False)
         return X
-    X = pipeline.encoder.encode_all()
+    X = encoder.encode_all()
     out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
     n = pipeline.n_units
     if getattr(X, "ndim", 0) != 2 or X.shape[0] != n or X.shape[1] < 1:
@@ -191,7 +191,9 @@ def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> 
     }
 
 
-def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) -> None:
+def _trainer(
+    pipeline: Pipeline, trainer: Trainer, X, out: dict, n_fake: int, rows: np.ndarray
+) -> None:
     from dira.train import fit_model
 
     rng = np.random.default_rng(0)
@@ -202,7 +204,7 @@ def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) ->
     w = np.ones(len(units), dtype=np.float32)
     Xs = np.asarray(X[units], dtype=np.float32)
     t0 = time.perf_counter()
-    P = fit_model(pipeline.trainer, Xs, y, k, w).predict_proba(Xs)
+    P = fit_model(trainer, Xs, y, k, w).predict_proba(Xs)
     out["timings"]["fit_s"] = round(time.perf_counter() - t0, 3)
     if P.shape != (len(units), k) or not np.allclose(P.sum(1), 1.0, atol=1e-3):
         raise ValueError(f"predict_proba -> {P.shape}, rows must sum to 1 over {k} classes")
@@ -214,7 +216,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
 
     from dira.domain import UnitMap
     from dira.project import LABEL_COLUMNS
-    from dira.samplers import SampleContext, fill, name_of
+    from dira.samplers import SampleContext, fill, name_of, picks_of
 
     ds = pipeline.dataset
     rng = np.random.default_rng(0)
@@ -226,7 +228,10 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
         cand = np.asarray(ds.valid_units, dtype=np.int64)
         probs = rng.dirichlet(np.ones(k), size=pipeline.n_units).astype(np.float32)
     ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out
-        predicted_probs=probs, features=X, rng=rng, labels=pd.DataFrame(columns=LABEL_COLUMNS)
+        predicted_probs=probs if pipeline.makes_map else None,  # no map: `first` only
+        features=X,
+        rng=rng,
+        labels=pd.DataFrame(columns=LABEL_COLUMNS),
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
@@ -234,9 +239,9 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     picked = len(fill(pipeline.samplers, ctx, cand, n, returned=returned))
     for s in pipeline.samplers:  # one the full batch left unasked is asked alone, once
         if name_of(s) not in returned:
-            returned[name_of(s)] = len(s.pick(ctx, n))
+            returned[name_of(s)] = len(picks_of(s, ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
-    if n and not picked:
+    if n and not picked and pipeline.makes_map:  # without a map `first` needs the run: untested
         raise ValueError("no sampler picked a unit")
     names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
@@ -244,6 +249,16 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     out["sampler"]["first"] = len(fill(pipeline.samplers, before, cand, n))
     # a sampler that needs the run (an agent, its files) picks nothing here
     out["untested"] += [name for name in names if not returned[name]]
+
+
+def _sites(pipeline: Pipeline, out: dict) -> None:
+    units = pipeline.site_units()
+    n = len(pipeline.sites)
+    out["sites"] = {"given": n, "units": len(units)}
+    if not units:
+        raise ValueError("no site falls on a unit with imagery")
+    if len(units) < n:
+        out["warnings"].append(f"{n - len(units)} sites are off the imagery or share a unit")
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:
@@ -266,19 +281,25 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         out["pipeline"] = {
             "name": pipeline.name,
             "classes": pipeline.classes,
-            "encoder": type(pipeline.encoder).__name__,
-            "trainer": type(pipeline.trainer).__name__,
+            "encoder": type(pipeline.encoder).__name__ if pipeline.makes_map else None,
+            "trainer": type(pipeline.trainer).__name__ if pipeline.makes_map else None,
             "path": str(cfg.pipeline_path),
         }
         step = "dataset"
         pool = _pool(pipeline)
         _dataset(pipeline, out, pool)
-        step = "encoder"
-        X = _encoder(pipeline, out, pool)
-        step = "trainer"
-        _trainer(pipeline, X, out, n_fake, pool)
-        step = "samplers"
-        _sampler(pipeline, X, out, pool)
+        X, encoder, trainer = None, pipeline.encoder, pipeline.trainer
+        if encoder is not None and trainer is not None:
+            step = "encoder"
+            X = _encoder(pipeline, encoder, out, pool)
+            step = "trainer"
+            _trainer(pipeline, trainer, X, out, n_fake, pool)
+        if pipeline.sites:
+            step = "sites"
+            _sites(pipeline, out)
+        if pipeline.samplers:
+            step = "samplers"
+            _sampler(pipeline, X, out, pool)
     except Exception as exc:  # the report is the point; every failure is named
         tb = traceback.format_exc(limit=-3)
         out["errors"].append(f"{step}: {type(exc).__name__}: {exc}\n{tb}")

@@ -258,6 +258,9 @@ def build(cfg) -> Pipeline:
         description=p.get("description", ""),
         stretch=p.get("stretch"),
     )
+    if "sites" in p:  # a run that only labels these points
+        sites = [(lon, lat) for lon, lat in p["sites"]]
+        return Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data], sites=sites)
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),

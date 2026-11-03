@@ -14,6 +14,12 @@ All notable changes to DIRA are listed here. The format follows
   captions) and `notes` (`write_memory`). All three are on by default. A capability that is off
   leaves its tool off the tool server and its rule out of the prompt. `Job.web` turns each CLI's
   web tools on or off; sampler `ask` jobs keep the web.
+- `Pipeline.sites`: WGS84 points the first iteration labels, all of them, before any sampler
+  picks. Without samplers the run stops once they are labeled. `check` reports how many sites
+  fall on units with imagery.
+- `Pipeline.encoder` and `Pipeline.trainer` are optional, as a pair: a pipeline with neither
+  only labels. Its run skips `train`, makes no map and writes no `map.tif`, and the samplers get
+  `first` every iteration. `Pipeline.samplers` defaults to none.
 
 ### Changed
 
@@ -47,6 +53,8 @@ All notable changes to DIRA are listed here. The format follows
 - `Pipeline.subclasses`, sow's date keys (`iso_time`), the model bundle (`save_bundle`,
   `load_bundle`, `predict_tiles`) and `Dataset.attach` left DIRA; the bundle and sow dates live
   in a separate web client.
+- `dira export` before any map writes the labels, report and diagnostics instead of failing.
+  `status`'s `latest` is the last finished iteration, so it updates after the sample step.
 
 ### Added
 

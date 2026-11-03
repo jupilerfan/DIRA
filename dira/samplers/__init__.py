@@ -99,9 +99,10 @@ class Sampler(ABC):
     ```
 
     `Pipeline.samplers` is a list. The loop asks each sampler in order for the batch slots that
-    remain. Before the first map it calls `first(ctx, n)` instead of `pick`, with
-    `predicted_probs` and `features` None: the default picks random units with imagery. Override
-    it for another first batch, e.g. a fixed list of sites.
+    remain. When there is no map, before the first one and in every iteration of a run without
+    a trainer, it calls `first(ctx, n)` instead of `pick`, with `predicted_probs` and `features`
+    None: the default picks random units with imagery. Override it for another first batch. A run
+    with `Pipeline.sites` labels those first and asks no sampler for its first batch.
     """
 
     @abstractmethod

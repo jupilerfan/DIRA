@@ -3,7 +3,8 @@
 
 """The contract between the loop and a user's pipeline: `Pipeline` composes the `Dataset`s the
 agents read, the `Encoder` that turns units into features, the `Trainer` that learns the map and
-the `Sampler`s that pick where to label next."""
+the `Sampler`s that pick where to label next. Without an encoder and trainer a run makes no map
+and only labels: its `sites`, then whatever its samplers pick."""
 
 from __future__ import annotations
 
@@ -57,10 +58,22 @@ class Pipeline:
     name: str
     classes: list[str]
     datasets: list[Dataset]  # what `read` serves; the first is the pipeline's own imagery
-    encoder: Encoder
-    trainer: Trainer
-    samplers: list[Sampler]  # asked in order after each training step; their picks fill the batch
+    encoder: Encoder | None = None  # with the trainer, or neither: a run that only labels
+    trainer: Trainer | None = None
+    samplers: list[Sampler] = field(default_factory=list)  # asked in order; picks fill the batch
     colors: list[str] = field(default_factory=list)
+    sites: list[tuple[float, float]] = field(default_factory=list)  # WGS84 (lon, lat), first
+
+    def __post_init__(self):
+        self.sites = [(float(lon), float(lat)) for lon, lat in self.sites]
+        if (self.encoder is None) != (self.trainer is None):
+            raise ValueError("set both an encoder and a trainer, or neither to only label")
+        if not self.sites and not self.samplers:
+            raise ValueError("nothing to label: give sites or samplers")
+
+    @property
+    def makes_map(self) -> bool:
+        return self.trainer is not None
 
     def codes(self) -> dict[str, int]:
         """Lower-cased class names to the class code an answer is stored as."""
@@ -87,6 +100,11 @@ class Pipeline:
         if self.unit_xy is None:
             raise ValueError(f"pipeline {self.name} has no unit_xy")
         return self.unit_xy
+
+    def site_units(self) -> list[int]:
+        units = [self.dataset.unit_of(lon, lat) for lon, lat in self.sites]
+        units = [u for u in dict.fromkeys(units) if u is not None]
+        return [u for u, ok in zip(units, self.dataset.valid_at(units)) if ok]
 
     def site(self, unit: int, map_class=None, unc=None) -> dict:
         """A task's site fields: tile and coordinates, plus the map's class and uncertainty at

@@ -93,6 +93,8 @@ class MySampler(dira.Sampler):
 def build(cfg) -> dira.Pipeline:
     p = cfg["project"]
     data = MyDataset(...)
+    # to only label given places and make no map, leave out encoder, trainer and samplers
+    # and pass sites=[(lon, lat), ...]
     return dira.Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data],
                          encoder=MyEncoder(), trainer=MyTrainer(), samplers=[MySampler()])
 ```

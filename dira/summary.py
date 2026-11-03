@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dira.core import read_json
-
 
 def run_state(exists: bool, running: bool, prog: dict) -> str:
     """An end mark wins over the lock: a worker holds the lock a moment after it writes one,
@@ -22,20 +20,17 @@ def run_state(exists: bool, running: bool, prog: dict) -> str:
 
 
 def latest(project) -> dict | None:
-    """The last iteration with a trained model: its labels, how much of the map changed, and
-    what its jobs used."""
-    from dira.train import SUMMARY
+    """The last finished iteration: its labels, how much of the map changed, and what its jobs
+    used."""
+    from dira.stop import history
 
-    rows = []
-    for t, d in reversed(project.iterations()):  # the last two trained, newest first
-        if (d / SUMMARY).exists():
-            rows.append((t, d, read_json(d / SUMMARY)))
-            if len(rows) == 2:
-                break
+    done = project.finished()
+    rows = [r for r in history(project) if r["iteration"] in done]
     if not rows:
         return None
-    t, d, summary = rows[0]
-    before = rows[1][2].get("n_labels", 0) if len(rows) > 1 else 0
+    summary = rows[-1]
+    t = summary["iteration"]
+    before = rows[-2]["n_labels"] if len(rows) > 1 else 0
     mine = [e for e in project.ledger_entries() if e.get("iteration") == t]
     return {
         "iteration": t,
@@ -54,8 +49,13 @@ def next_step(state: str, trial: bool, outputs: list[str]) -> str:
     if state == "running":
         return "status(wait=true)"
     if state == "done":
+        shown = (
+            "labels and map"
+            if any(o.endswith(("map.tif", "tiles.json")) for o in outputs)
+            else "labels"
+        )
         return (
-            "show the trial's labels and map, and on a yes call run()"
+            f"show the trial's {shown}, and on a yes call run()"
             if trial
             else ("summarize report.md" if outputs else "run() to resume")
         )

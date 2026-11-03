@@ -253,20 +253,23 @@ class Project:
     def features(self) -> Any:
         if self._features is not None:
             return self._features
+        encoder = self.pipeline.encoder
+        if encoder is None:
+            raise ValueError("the pipeline has no encoder: its run only labels")
         if self.tiled:
             from dira.tilestore import FeatureStore
 
             ds = self.pipeline.dataset
             root = self.snapshot.cache_dir / "tiles"
             cap = int(self.k["cache_gb"] * 1e9)
-            store = FeatureStore(ds, self.pipeline.encoder, root, max_bytes=cap)
+            store = FeatureStore(ds, encoder, root, max_bytes=cap)
             self._features = store
             return store
         path = self.root / "features.npy"
         if path.exists():
             self._features = np.load(path, mmap_mode="r")
             return self._features
-        X = self.pipeline.encoder.encode_all()
+        X = encoder.encode_all()
         if not isinstance(X, np.memmap):  # an encoder without its own cache: keep one in the run
             np.save(path, np.asarray(X, dtype=np.float32))
             X = np.load(path, mmap_mode="r")
@@ -323,13 +326,18 @@ class Project:
         iterations (those that sampled, or whose stop check stopped the run) every time."""
         cur = self.read_progress()
         cur |= fields
-        its = self.root / "iterations"
-        done = {f.parent for f in its.glob("*/next.json")}
-        done |= {f.parent for f in its.glob("*/stop.json") if read_json(f, {}).get("stop")}
-        cur["iterations_done"] = len(done)
+        cur["iterations_done"] = len(self.finished())
         cur["t"] = round(time.time(), 3)
         write_atomic(self.root / PROGRESS, json.dumps(cur, indent=1))
         return cur
+
+    def finished(self) -> set[int]:
+        """The iterations that sampled, or whose stop check stopped the run."""
+        return {
+            t
+            for t, d in self.iterations()
+            if (d / "next.json").exists() or read_json(d / "stop.json", {}).get("stop")
+        }
 
     def read_progress(self) -> dict:
         try:

@@ -140,6 +140,8 @@ class MySampler(dira.Sampler):
 def build(cfg) -> dira.Pipeline:
     p = cfg["project"]
     data = MyDataset(...)
+    # to only label given places and make no map, leave out encoder, trainer and samplers
+    # and pass sites=[(lon, lat), ...]
     return dira.Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data],
                          encoder=MyEncoder(), trainer=MyTrainer(), samplers=[MySampler()])
 ```
@@ -170,7 +172,19 @@ agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
 `Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls
 each sampler's `first(ctx, n)` instead: random units with imagery by default, or your own first
-batch, e.g. a fixed list of sites.
+batch.
+
+### Sites and runs that only label
+
+`Pipeline(sites=[(lon, lat), ...])` lists WGS84 points to label. The first iteration labels all
+of them, one task at the unit that holds each point; a point off the imagery is skipped, and
+points in one unit are labeled once. A run with `continue_from` labels its sites too, after
+importing the earlier run's labels. The samplers pick after that, and without samplers the run
+stops once its sites are labeled.
+
+The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
+makes no map and no `map.tif`, its samplers (if any) get `first` every iteration, and it stops
+at a cap (`n_max`, `max_iters`) or, without samplers, after its sites.
 
 ### Trainer: learn from the labels
 

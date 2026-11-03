@@ -9,10 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
-from dira import export, loop
+from dira import check, export, loop, pipelinefile, summary
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 from dira.project import Project
+from tests.conftest import make_project_dir
 from tests.fixtures.fake_cli import calls, install
 
 ASK = {"tasks": [{"path": "2", "hint": "find water"}]}
@@ -68,6 +69,11 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert all((out_dir / f).exists() for f in export.FILES.values())
     assert '"stage": "ask"' in (out_dir / "diagnostics.html").read_text()
     assert log[1]["export"]["iteration"] == 1
+    labeled = p.root / "iterations" / "002"  # iteration 2 labeled, its map still training
+    labeled.mkdir()
+    (labeled / "label_summary.json").write_text(json.dumps({"total_labels": 99}))
+    now = summary.latest(p)
+    assert now is not None and now["iteration"] == 1 and now["changed"] is not None
     # the fake's errors are seeded by unit, so the run is deterministic: the map recovers truth
     truth = np.load(Path(p.meta["image"]).with_name("truth.npy")).reshape(-1)
     mc = np.load(p.root / "iterations" / "001" / "map_class.npy")
@@ -86,3 +92,29 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert calls(tmp_path) == n_calls and out["n"] == 0
     assert p2.labels().equals(before)
     assert wall < 90, wall
+
+
+def test_a_run_without_trainer_labels_its_sites_once_and_stops(tmp_path, world, monkeypatch):
+    install(tmp_path, monkeypatch.setenv)
+    ds = pipelinefile.load_pipeline(make_project_dir(tmp_path / "plain", world)).dataset
+    units = [5, 700, 2000]
+    sites = [ds.lonlat(u) for u in (5, 5, 700, 2000)] + [(0.0, 0.0)]  # a repeat, one off the grid
+    cfg = make_project_dir(tmp_path / "dira", world, sites=sites)
+    rep = check.check(cfg)
+    assert rep["ok"] and rep["sites"] == {"given": 5, "units": 3}
+    assert rep["pipeline"]["trainer"] is None and "encoder" not in rep["timings"]
+    loop.create(cfg.run_root, cfg)
+    p = Project(cfg.run_root)
+    log = loop.run(p, 3)
+    assert len(log) == 1 and log[0]["stop"]["stop"] and "sample" not in log[0]
+    assert log[0]["first"]["sites"] == units and log[0]["first"]["skipped"] == 2
+    assert sorted(p.labels()["unit"]) == units and "train" not in log[0]
+    assert log[0]["stop"]["history"][0]["n_labels"] == 3
+    assert not list(p.root.glob("iterations/*/train.json"))
+    out = Path(p.meta["out_dir"])
+    assert not (out / export.FILES["map"]).exists() and (out / export.FILES["labels"]).exists()
+    assert "makes no map" in (out / export.FILES["report"]).read_text()
+    again = make_project_dir(tmp_path / "again", world, sites=sites, continue_from=str(p.root))
+    loop.create(again.run_root, again)
+    log = loop.run(Project(again.run_root), 3)  # the imported labels do not stand in for the sites
+    assert log[0]["first"]["sites"] == units and log[0]["label"]["labeled"] == 3

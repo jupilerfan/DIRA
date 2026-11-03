@@ -49,15 +49,20 @@ def status(project: Project) -> dict:
 
 
 def iterate(project: Project) -> dict:
-    """One full pass: label the open tasks, train, check whether to stop, and unless so sample
-    the next batch; then the outputs of this iteration. A run without any task yet starts with
-    the samplers' first batch."""
+    """One full pass: label the open tasks, train when the run maps, check whether to stop, and
+    unless so sample the next batch; then the outputs of this iteration. A run starts with the
+    pipeline's sites, also after continue_from's labels, or without sites and without any task
+    yet with the samplers' first batch."""
     t = project.iteration
     out = {"iteration": t}
-    if not project.memory().tasks():
+    sites_due = project.pipeline.sites and not (project.it_dir(0) / "first.json").exists()
+    if not project.memory().tasks() or sites_due:  # sites also after continue_from's labels
         project.progress(iteration=t, stage="first", finished=False, started=time.time())
         out["first"] = first(project)
-    for name, fn in (("label", label), ("train", train)):
+    steps = [("label", label)]
+    if project.pipeline.makes_map:
+        steps.append(("train", train))
+    for name, fn in steps:
         stage(project, name)  # each stage's start and, while the map is made, how far it got
         out[name] = fn(project)
     out["stop"] = stop_check(project)

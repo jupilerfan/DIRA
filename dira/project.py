@@ -400,9 +400,9 @@ class Project:
             job.mcp = replace(job.mcp, url=srv.url)
             token = dict(job.mcp.headers)[unit_http.HEADER]
             bound = srv.bound(token, Path(job.run_dir).resolve())
-        with bound as tools:
-            if tools is not None:
-                job.tools = tuple(name for name in job.tools if name in tools)
+        with bound as available_tools:
+            if available_tools is not None:
+                job.tools = tuple(name for name in job.tools if name in available_tools)
             return runner.run_job(
                 job,
                 runners.get(k["runner"]),

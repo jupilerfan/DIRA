@@ -64,9 +64,6 @@ def job_tools(project, run_dir: Path | None) -> dict:
     fns: dict = read.tools(pipeline.datasets, None, ex)
     places = fns["read"].places
     bind = places.site
-    held = mem.held(job)  # the task the harness claimed for this job
-    if held is not None and held.unit is not None:
-        bind(int(held.unit))
     fns |= memory.tools(
         mem,
         job,
@@ -78,7 +75,9 @@ def job_tools(project, run_dir: Path | None) -> dict:
         iteration=project.iteration,
         locate=ex.locate,
     )
+    held = mem.held(job)  # the task the harness claimed for this job
     if held is not None and held.unit is not None:
+        bind(int(held.unit))
         del fns["pin"]
     return {name: logged(fns[name], log) for name in LABELER_TOOLS if name in fns}
 

@@ -194,12 +194,10 @@ class Explorer:
             "The caption gives the zoom, the width in metres and the labels already inside the "
             "view by class"
             + (", and how many notes are filed at this path or above." if self.notes else "."),
+            "Locations without imagery in the mapping region cannot be labeled. When coverage "
+            "is incomplete, the caption gives the imaged share of the view, regardless of "
+            "the dataset shown.",
         ]
-        if ds.valid is not None:
-            lines.append(
-                "Black in a view is ground without imagery: it cannot be labeled; the caption "
-                "gives the imaged share of the view."
-            )
         return "\n".join(lines)
 
     def held(self, st: dict[str, Record] | None = None) -> Record:

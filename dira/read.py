@@ -107,7 +107,7 @@ def describe(
         f"lon, lat: the WGS84 place to read, on every call{every}: {site}, or any other point, "
         "read the same way, e.g. to compare with a place whose class you are sure of."
     )
-    black = any(d.valid is not None for d in datasets)
+    black = ds.valid is not None
     lines.append(
         f"With only lon and lat: a table of every band, the mean over the dataset's square{per} "
         'with n_px, the count of valid pixels ("-" is cloud or no data'

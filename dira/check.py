@@ -14,7 +14,7 @@ import numpy as np
 
 from dira import pipelinefile, read
 from dira.config import Config
-from dira.core import Encoder, Pipeline, Trainer
+from dira.core import Pipeline
 from dira.dataset import Dataset
 
 BUDGET = {"read_s": 0.5, "view_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
@@ -147,7 +147,10 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
     return u
 
 
-def _encoder(pipeline: Pipeline, encoder: Encoder, out: dict, pool: np.ndarray):
+def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray):
+    encoder = pipeline.encoder
+    if encoder is None:
+        raise ValueError("the pipeline has no encoder: its run only labels")
     t0 = time.perf_counter()
     if pipeline.dataset.tiled:
         from dira.domain import UnitMap
@@ -191,10 +194,12 @@ def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> 
     }
 
 
-def _trainer(
-    pipeline: Pipeline, trainer: Trainer, X, out: dict, n_fake: int, rows: np.ndarray
-) -> None:
+def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) -> None:
     from dira.train import fit_model
+
+    trainer = pipeline.trainer
+    if trainer is None:
+        raise ValueError("the pipeline has no trainer: its run only labels")
 
     rng = np.random.default_rng(0)
     units = rng.choice(rows, size=min(n_fake, len(rows)), replace=False)
@@ -288,12 +293,12 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         step = "dataset"
         pool = _pool(pipeline)
         _dataset(pipeline, out, pool)
-        X, encoder, trainer = None, pipeline.encoder, pipeline.trainer
-        if encoder is not None and trainer is not None:
+        X = None
+        if pipeline.makes_map:
             step = "encoder"
-            X = _encoder(pipeline, encoder, out, pool)
+            X = _encoder(pipeline, out, pool)
             step = "trainer"
-            _trainer(pipeline, trainer, X, out, n_fake, pool)
+            _trainer(pipeline, X, out, n_fake, pool)
         if pipeline.sites:
             step = "sites"
             _sites(pipeline, out)

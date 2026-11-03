@@ -168,13 +168,13 @@ class Explorer:
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
 
-    def doc(self) -> str:
-        """What `read` says about its `path` mode."""
+    def doc(self, series: bool) -> str:
+        """What `read` says about its `path` mode; `series` when any dataset has dates."""
         ds = self.ds
         side = int(ds.side)
         km = side * ds.unit_m / 1000
         leaf_m = side * ds.unit_m / 2**self.n
-        apply = "bands, expression and period apply" if ds.times else "bands and expression apply"
+        apply = "bands, expression and period apply" if series else "bands and expression apply"
         wide = ""
         if ds.tiled:
             wide = (

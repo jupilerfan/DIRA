@@ -56,7 +56,9 @@ class Dataset(ABC):
     Every dataset declares these attributes:
 
     - `description`: the first sentence agents read about the imagery.
-    - `bands: dict[str, str]`: band names and their descriptions, in the order `read` returns them.
+    - `bands: dict[str, str]`: band names and what each measures, in the order `read` returns
+      them. Labelers learn a band's meaning only from this, so give the wavelength or quantity
+      and its unit, e.g. `"red 665 nm, reflectance 0-1"`.
     - `unit_m: float`: the side of the square a read at a unit covers, in meters. For the
       pipeline's own imagery it is also the map's pixel.
 

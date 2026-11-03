@@ -120,6 +120,13 @@ All notable changes to DIRA are listed here. The format follows
 ### Changed
 
 - DIRA supports Python 3.14 as well as 3.12 and 3.13.
+- The `read` description lists every dataset the same way, the default marked: its band
+  meanings, its dates (or "One image, no dates."), whether it reads only at the site, and its
+  square and buffer limit. The parameter lines no longer describe the default alone. `period`
+  and `stat` stay in the tool when any dataset has dates, not only the first, and fail on a
+  dataset without them.
+- The `read` description says how an image of several dates looks: one 448 px square per date,
+  all in one image that grows with every date.
 - The server instructions give the goal and pointers, not a script, and speak of imagery, not
   one GeoTIFF. The assistant tells the user its design for each part and waits for a yes before
   it writes pipeline.py. Tiled datasets moved to `dira://contracts/more`. `Encoder`, `Trainer`

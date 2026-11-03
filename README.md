@@ -210,11 +210,8 @@ loaded. Open only projects and runs you trust.
 
 ## Develop
 
-Run `uv sync` to install dependencies, then `make verify` to run all checks: Ruff, ty, pytest,
-Bandit, and pip-audit. The test suite is expected to finish in under 30 seconds.
-
-Tests must never call a real coding CLI. `tests/fixtures/fake_cli.py` stands in for all three
-supported CLIs.
+Run `uv sync`, then `make verify`. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, including
+laptops that block PyPI, a map of the code, real test runs, and pull requests.
 
 DIRA is available under the [MIT license](LICENSE). [NOTICE.md](NOTICE.md) credits the
 third-party imagery and map data in the README's images.

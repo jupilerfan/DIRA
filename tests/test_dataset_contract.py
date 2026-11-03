@@ -48,7 +48,7 @@ def test_declaration(pipeline):
     assert len(ds.tile_ids()) == ds.n_tiles == int(ds.tiles_side) ** 2
     assert ds.tile_of([0, ds.n_units - 1]).tolist() == [ds.tile_ids()[0], ds.tile_ids()[-1]]
     assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
-    doc = read.describe(pipeline.datasets, _unit(ds))
+    doc = read.tools(pipeline.datasets, _unit(ds))["read"].__doc__ or ""
     assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
     ll = ds.center(_unit(ds))
     assert ds.read(*ll, ds.side * ds.unit_m, None, [0], 32).shape == (1, len(ds.bands), 32, 32)
@@ -216,6 +216,30 @@ def test_minimal_custom_dataset_passes_check():
     img = read_(dataset="basemap", buffer=4 * ds.unit_m)
     assert len(img) == 2 and "true color" in img[0]
     assert len(read_().splitlines()) == 2
+
+
+def test_every_dataset_is_described_and_a_later_time_stack_reads_by_date(world, tmp_path):
+    ds = World(world, 10.0)
+    kind = type("Stack", (World,), {"name": "stack", "site_only": True})
+    stack = kind(rasters.stack(tmp_path / "st.tif"), 20.0)
+    stack.bands = {k: f"band {k[1:]} reflectance" for k in stack.bands}
+    u = _unit(ds)
+    tool = read.tools([ds, stack], u)["read"]
+    doc = tool.__doc__ or ""
+    first, second = (x for x in doc.splitlines() if x.startswith("- "))
+    assert first.startswith(f'- "{ds.name}" (default): ') and "One image, no dates." in first
+    assert "square is 10 m across; buffer up to 1000 m." in first
+    assert "Only at your site." in second and "b0 band 0 reflectance" in second
+    assert "2024-06-01, 2024-06-15, 2024-07-01" in second
+    assert "square is 20 m across; buffer up to 2000 m." in second
+    assert "period, for a dataset with dates:" in doc
+    assert {"period", "stat"} <= set(inspect.signature(tool).parameters)
+    read_ = at_site(tool, ds, u)
+    assert len(read_(dataset="stack", period=["2024-06-15"]).splitlines()) == 2
+    assert read_(dataset="stack", expression="b0", stat="peak").startswith("peak of b0")
+    for bad in ({"period": ["2024-06-15"]}, {"stat": "mean"}):
+        with pytest.raises(ValueError, match="no time axis"):
+            read_(**bad)
 
 
 def test_a_read_that_takes_the_io_lock_itself_does_not_deadlock():

@@ -1,6 +1,7 @@
 # Instructions for coding agents
 
-- Follow the project's existing patterns. Start with the root `README.md` for an overview.
+- Follow the project's existing patterns. Start with the root `README.md` for an overview and
+  `CONTRIBUTING.md` for setup, the code map and pull request rules.
 - Read data and external systems without changing them, unless the task explicitly allows
   changes.
 

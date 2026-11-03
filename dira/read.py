@@ -79,29 +79,23 @@ class Places:
 
 def describe(
     datasets: Sequence[Dataset],
+    series: bool,
     unit: int | None = None,
     view_doc: str = "",
 ) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
-    `view_doc` describes the `path` mode when the tool has one."""
-    ds, *others = datasets
+    `series` when any dataset has dates, `view_doc` describes the `path` mode when the tool has
+    one."""
+    ds = datasets[0]
     names = list(ds.bands)
     rgb_names = list(ds.true_color or names[:3])
     rgb = ", ".join(f'"{x}"' for x in rgb_names)
-    box = f"{ds.unit_m:g} m square"
-    series = bool(ds.times)
     per = " per date" if series else ""
-    lines = [ds.description.strip()]
-    if others:
-
-        def only(d: Dataset) -> str:
-            return " Only at your site." if d.site_only else ""
-
-        alt = "; ".join(
-            f'"{d.name}": {d.description.strip()}{only(d)} Bands: {", ".join(d.bands)}'
-            for d in others
-        )
-        lines.append(f'dataset: "{ds.name}" (default) or {alt}.')
+    if len(datasets) > 1:
+        lines = ["dataset: the one to read, by name; omit for the default. The datasets:"]
+    else:
+        lines = ["The dataset:"]
+    lines += [f"- {entry(d, d is ds and len(datasets) > 1, series)}" for d in datasets]
     ll = ds.lonlat(int(unit)) if unit is not None else None
     site = (
         f"your site, lon {ll[0]:.5f}, lat {ll[1]:.5f}"
@@ -113,13 +107,11 @@ def describe(
         f"lon, lat: the WGS84 place to read, on every call{every}: {site}, or any other point, "
         "read the same way, e.g. to compare with a place whose class you are sure of."
     )
-    lines.append("Bands: " + "; ".join(f"{k} {v}" for k, v in ds.bands.items()) + ".")
-    if series:
-        lines.append(f"Dates, one image each: {', '.join(ds.times)}.")
+    black = any(d.valid is not None for d in datasets)
     lines.append(
-        f"With only lon and lat: a table of every band, the mean over the {box}{per} with "
-        'n_px, the count of valid pixels ("-" is cloud or no data'
-        + ("; black in an image is ground without imagery)." if ds.valid is not None else ").")
+        f"With only lon and lat: a table of every band, the mean over the dataset's square{per} "
+        'with n_px, the count of valid pixels ("-" is cloud or no data'
+        + ("; black in an image is ground without imagery)." if black else ").")
     )
     lines.append(
         f'bands: band names, e.g. ["{names[0]}"] or [{rgb}]; one gives one table column or '
@@ -127,16 +119,19 @@ def describe(
         "color (image)."
     )
     lines.append(
-        f"buffer: meters from the location to the image edge, up to {max_buffer(ds):g}; "
-        f"returns an image instead of the table, the {box} to label outlined in red at "
-        "the center."
+        "buffer: meters from the location to the image edge, up to the dataset's limit; returns "
+        "an image instead of the table, the dataset's square to label outlined in red at the "
+        "center."
     )
+    some = "" if all(d.times for d in datasets) else ", for a dataset with dates"
     if series:
         lines.append(
-            'period: dates to read, each a day ("2025-07-20": the image that holds it) or a range '
-            '("2025-06-01/2025-08-31": every image in it), e.g. ["2025-05-20", "2025-07-20"]; an '
-            "image shows the dates side by side, so ask for every date you want to compare in one "
-            "call. Omit for every date."
+            f"period{some}: "
+            'dates to read, each a day ("2025-07-20": the image that holds it) or a range '
+            '("2025-06-01/2025-08-31": every image in it), e.g. ["2025-05-20", "2025-07-20"]. '
+            f"Omit for every date. With buffer, the dates go into one image, each a {OUT_PX} px "
+            "square under its date, so ask for every date you want to compare in one call; the "
+            "image grows with every date."
         )
     lines.append(
         "expression: one formula over band names with + - * / ** ( ) and abs sqrt log exp, "
@@ -144,12 +139,26 @@ def describe(
     )
     if series:
         lines.append(
-            "stat: collapse the table over the period to one number per band or expression: "
+            f"stat{some}: collapse the table over the period to one number per band or expression: "
             f"{', '.join(ex.STATS)} (peak and trough give the date of the max and min)."
         )
     if view_doc:
         lines.append(view_doc)
     return "\n".join(lines)
+
+
+def entry(d: Dataset, default: bool, series: bool) -> str:
+    """One dataset as the agent reads it; every dataset, the default too, the same way."""
+    parts = [f'"{d.name}"{" (default)" if default else ""}: {d.description.strip()}']
+    if d.site_only:
+        parts.append("Only at your site.")
+    parts.append("Bands: " + "; ".join(f"{k} {v}" for k, v in d.bands.items()) + ".")
+    if d.times:
+        parts.append(f"Dates, one image each: {', '.join(d.times)}.")
+    elif series:
+        parts.append("One image, no dates.")
+    parts.append(f"Its square is {d.unit_m:g} m across; buffer up to {max_buffer(d):g} m.")
+    return " ".join(parts)
 
 
 def reader(
@@ -220,6 +229,8 @@ def reader(
 
     def read(bands, buffer, period, expression, stat) -> str | list:
         stat = (stat or "").strip() or None
+        if stat and not ds.times:
+            raise ValueError(f"{ds.name} has no time axis; omit stat")
         if buffer is None:
             what = exprs_of(bands, expression) or tuple(ds.bands)
             return table(what, rows_of(ds, period) or all_rows(ds), stat)
@@ -415,15 +426,16 @@ def tools(
             return out
         return [f"{spot} {out[0]}", *out[1:]] if isinstance(out, list) else f"{spot}\n{out}"
 
-    view_doc = explorer.doc() if explorer is not None else ""
-    read.__doc__ = describe(datasets, unit, view_doc)
+    series = any(d.times for d in datasets)
+    view_doc = explorer.doc(series) if explorer is not None else ""
+    read.__doc__ = describe(datasets, series, unit, view_doc)
     read.places = places  # type: ignore
     drop: set[str] = set()
     if len(datasets) == 1:
         drop.add("dataset")
     if explorer is None:
         drop |= {"path", "x", "y"}
-    if not ds.times:
+    if not series:
         drop |= {"period", "stat"}
     sig = inspect.signature(read)  # the MCP schema is built from __signature__
     params = [p for n, p in sig.parameters.items() if n not in drop]

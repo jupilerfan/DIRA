@@ -19,23 +19,21 @@ LABEL_SCHEMA: dict[str, Any] = {
     "required": ["label", "confidence", "reason"],
     "additionalProperties": False,
 }
-CLAIM_RULE = (
-    "Claim one task with `claim_task`, listing up to five task ids in order of preference, the "
-    "most valuable to the map first. You get the first still open; the reply gives your site's "
-    "lon and lat and your view's path.\n"
+READ_RULE = (
+    "Your task above gives your view's path and, when it has one, your site's lon and lat.\n"
     "`read` names a place on every call: lon and lat, or a path. A path alone moves you to that "
     "view and shows it (drop digits to zoom out, add one to zoom in); a path with x and y, "
     "percent from the left and top of that view, reads that spot. Any dataset reads either way.\n"
 )
 TASK_RULE = (
-    "A task line may carry a hint from the sampler that posted it: what to look for. A task at "
-    "a labeled location shows its earlier labels when you claim it: decide from the imagery "
-    "whether they hold, and answer the class you see.\n"
+    "Your task may carry a hint from the sampler that posted it: what to look for. A task at a "
+    "labeled location lists its earlier labels: decide from the imagery whether they hold, and "
+    "answer the class you see.\n"
 )
 REGION_RULE = (
-    "A task without a unit names a region, its view: move through views inside it to find a "
-    "place that fits the task, then pin your site with `claim_task` again, giving `x` and `y` "
-    "as percent from the left and top of the latest view (the pin must fall inside the region); "
+    "Your task has no site yet: it names a region, its view. Move through views inside it to "
+    "find a place that fits the task, then pin your site with `pin`, giving `x` and `y` as "
+    "percent from the left and top of the latest view (the pin must fall inside the region); "
     "label the site at the lon and lat of the reply.\n"
 )
 LABEL_RULE = (
@@ -49,7 +47,7 @@ WEB_RULE = (
 )
 MEMORY_RULE = (
     "Whenever you need more context, `read_memory` with a `path` shows every note and task at "
-    "that view, above it and inside it; plain, it refreshes the brief and open tasks above and "
+    "that view, above it and inside it; plain, it refreshes the brief and your task above and "
     "adds the labels each view holds and the newest notes.\n"
 )
 NOTE_RULE = (
@@ -65,11 +63,14 @@ def class_line(pipeline: Pipeline) -> str:
     return f"Classes: {', '.join(pipeline.classes)}, or unknown."
 
 
-def labeler(pipeline: Pipeline, briefing: str) -> str:
-    rules = CLAIM_RULE + TASK_RULE + REGION_RULE + LABEL_RULE + WEB_RULE + MEMORY_RULE + NOTE_RULE
+def labeler(pipeline: Pipeline, briefing: str, region: bool = False) -> str:
+    """The prompt of a labeler whose task `briefing` gives; the region rule only for a task
+    without a site (`region`), the one job that gets `pin`."""
+    rules = READ_RULE + TASK_RULE + (REGION_RULE if region else "") + LABEL_RULE
+    rules += WEB_RULE + MEMORY_RULE + NOTE_RULE
     return (
         f"Correctly label one location so that we build an excellent map of {pipeline.name}.\n\n"
         f"{class_line(pipeline)}\n\n"
         f"{briefing}\n\n"
-        "# Task\n" + rules
+        "# How to work\n" + rules
     )

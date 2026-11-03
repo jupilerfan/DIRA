@@ -2,9 +2,10 @@
 # Licensed under the MIT License.
 
 """Where to label next. After training, the pipeline's samplers pick the next batch, in order,
-each filling the slots the ones before left; then the stop check; when the loop continues, the
-picks become the next iteration's label tasks, each naming its sampler, and `next.json` records
-them. Before the first map, `first` asks the samplers' `first` for the run's first batch."""
+each filling the slots the ones before left; the picks become the next iteration's label tasks,
+each naming its sampler, and `next.json` records them. The loop asks them only when the stop
+check lets the run go on. Before the first map, `first` asks the samplers' `first` for the run's
+first batch."""
 
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ import numpy as np
 from dira import domain, meta
 from dira.project import Project
 from dira.samplers import SampleContext, fill, labeled_units
-from dira.stop import stop_check
 
 
 def context(project: Project, mapped: bool = True) -> SampleContext:
@@ -59,15 +59,11 @@ def sample(project: Project) -> dict:
     it = project.it_dir()
     if not (it / domain.MAP).exists():
         raise ValueError(f"iteration {t} has no map yet: run label and train before sample")
-    out = stop_check(project)
-    if out["stop"]:  # the samplers are not asked: their picks would go unused
-        (it / "next.json").write_text(json.dumps(out, indent=1))
-        return out
     ctx = context(project)
     picks, sites, tasks = post(project, ctx, t + 1)
     fresh = [u for u in sites if u not in set(labeled_units(ctx).tolist())]
     got = np.asarray(domain.load_map(it)[np.array(fresh, dtype=int)])
-    out |= {
+    out = {
         "new_sites": fresh,
         "n_relabel": len(sites) - len(fresh),
         "n_region": sum(1 for _, p in picks if p.location is None),

@@ -309,10 +309,13 @@ class Project:
 
     def progress(self, **fields: Any) -> dict:
         """Merge `fields` into progress.json, the file `status` polls; counts the finished
-        iterations (those with a next.json) every time."""
+        iterations (those that sampled, or whose stop check stopped the run) every time."""
         cur = self.read_progress()
         cur |= fields
-        cur["iterations_done"] = len(list((self.root / "iterations").glob("*/next.json")))
+        its = self.root / "iterations"
+        done = {f.parent for f in its.glob("*/next.json")}
+        done |= {f.parent for f in its.glob("*/stop.json") if read_json(f, {}).get("stop")}
+        cur["iterations_done"] = len(done)
         cur["t"] = round(time.time(), 3)
         write_atomic(self.root / PROGRESS, json.dumps(cur, indent=1))
         return cur
@@ -397,7 +400,9 @@ class Project:
             job.mcp = replace(job.mcp, url=srv.url)
             token = dict(job.mcp.headers)[unit_http.HEADER]
             bound = srv.bound(token, Path(job.run_dir).resolve())
-        with bound:
+        with bound as available_tools:
+            if available_tools is not None:
+                job.tools = tuple(name for name in job.tools if name in available_tools)
             return runner.run_job(
                 job,
                 runners.get(k["runner"]),
@@ -415,8 +420,8 @@ class Project:
         image: Path | None = None,
     ) -> runner.Job:
         """One sub-agent job; the run dir's name is its id in the memory. A labeler gets
-        `LABELER_TOOLS` on the run's HTTP tool server, named by a per-job header (its `read`
-        bound by its claim); a job without tools can get one `image`."""
+        `tools` on the run's HTTP tool server, named by a per-job header (its `read` bound to
+        its task's site); a job without tools can get one `image`."""
         mcp = None
         if tools:
             import uuid

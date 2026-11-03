@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The spatial memory: replay, atomic claims, ranked picks, reopenings, queries, tools."""
+"""The spatial memory: replay, atomic claims, reopenings, queries, tools."""
 
 import multiprocessing as mp
 import re
@@ -56,96 +56,81 @@ def test_ids_are_padded_sequential_and_lines_regex_friendly(tmp_path):
         m.add("thread", "", "system", 0)
 
 
-def test_pick_is_atomic_under_threads(tmp_path):
+def test_claim_is_atomic_under_threads(tmp_path):
     m = Memory(tmp_path)
     ids = _tasks(m, 8)
 
     def job(i):
         try:
-            return m.pick(ids[i % 3 :], f"j0_{i:02d}")[0].id
-        except ToolError as e:
-            assert "no open task" in str(e)
+            return m.claim(ids[i % 8], f"j0_{i:02d}").id
+        except ValueError as e:
+            assert "is not an open task" in str(e)
             return None
 
     with ThreadPoolExecutor(16) as ex:
         got = [g for g in ex.map(job, range(16)) if g]
-    assert sorted(got) == ids  # eight winners, eight told nothing is open
+    assert sorted(got) == ids  # eight winners, eight told the task is taken
     st = m.state()
     assert len({st[t].by for t in ids}) == 8 and m.tasks("open") == []
 
 
-def _pick_once(args):
+def _claim_once(args):
     root, tid, job = args
     try:
-        Memory(root).pick([tid], job)
+        Memory(root).claim(tid, job)
         return True
-    except ToolError:
+    except ValueError:
         return False
 
 
-def test_pick_is_atomic_across_processes(tmp_path):
+def test_claim_is_atomic_across_processes(tmp_path):
     m = Memory(tmp_path)
     (tid,) = _tasks(m, 1)
     ctx = mp.get_context("forkserver")
     with ctx.Pool(4) as pool:
-        wins = pool.map(_pick_once, [(tmp_path, tid, f"j0_{i:02d}") for i in range(8)])
+        wins = pool.map(_claim_once, [(tmp_path, tid, f"j0_{i:02d}") for i in range(8)])
     assert sum(wins) == 1
 
 
-def test_pick_grants_first_open_preference_then_falls_back(tmp_path):
+def test_claim_gives_an_open_task_to_a_job_holding_none(tmp_path):
     m = Memory(tmp_path)
-    a, c, d = _tasks(m, 3)
-    rec, note = m.pick([a, c], "j0_00")
-    assert rec.id == a and note == "" and rec.unit == 100
-    rec, note = m.pick([a, c, "M9999"], "j0_01")
-    assert rec.id == c and note == f"{a} was taken"
-    rec, note = m.pick([a, c], "j0_02")
-    assert (
-        rec.id == d
-        and note
-        == f"{a}, {c} were taken; none of your choices was open, so the first open task is yours"
-    )
-    rec, note = m.pick([a], "j0_02")
-    assert rec.id == d and note == f"you already hold {d}"
-    assert [e["op"] for e in m.state()[d].events] == ["add", "claim"]  # a re-pick records nothing
-    with pytest.raises(ToolError, match="no open task"):
-        m.pick([a], "j0_03")
+    a, c = _tasks(m, 2)
+    rec = m.claim(a, "j0_00")
+    assert rec.id == a and rec.status == "claimed" and rec.by == "j0_00" and rec.unit == 100
+    with pytest.raises(ValueError, match="is not an open task"):
+        m.claim(a, "j0_01")
+    with pytest.raises(ValueError, match="already holds a task"):
+        m.claim(c, "j0_00")
+    with pytest.raises(ValueError, match="is not an open task"):
+        m.claim("M9999", "j0_01")
+    m.claim(c, "j0_01")
     held = m.held("j0_00")
     assert held is not None and held.id == a
-    assert m.claims() == {"j0_00": m.state()[a], "j0_01": m.state()[c], "j0_02": m.state()[d]}
-    assert m.unit_of_jobs() == {"j0_00": 100, "j0_01": 101, "j0_02": 102}
+    assert m.claims() == {"j0_00": m.state()[a], "j0_01": m.state()[c]}
+    assert m.unit_of_jobs() == {"j0_00": 100, "j0_01": 101}
 
 
 def test_release_reopens_and_done_closes(tmp_path):
     m = Memory(tmp_path)
     (a,) = _tasks(m, 1)
-    m.pick([a], "j0_00")
+    m.claim(a, "j0_00")
     m.release(a)
     assert [x.id for x in m.tasks("open")] == [a] and m.claims() == {}
     m.release(a)  # a no-op on an open task
-    m.pick([a], "j0_01")
+    m.claim(a, "j0_01")
     m.done(a, "j0_01", "label: water (high).")
     rec = m.state()[a]
     assert rec.status == "done" and rec.events[-1]["op"] == "done"
     assert rec.jobs == ["j0_00", "j0_01"]
     assert m.claims() == {"j0_01": rec}  # j0_00 released it: no claim of its own
-    with pytest.raises(ToolError, match="no open task"):
-        m.pick([a], "j0_02")
-
-
-def test_order_is_per_job_and_repeatable_with_region_tasks_last(tmp_path):
-    m = Memory(tmp_path)
-    ids = _tasks(m, 12)
-    gid = m.add("label", "2/4", "Asker", 1, meta={"hint": "find water"})
-    seen = {tuple(x.id for x in m.order(f"j0_{i:02d}")) for i in range(6)}
-    assert len(seen) > 1 and all(o[-1] == gid and sorted(o[:-1]) == ids for o in seen)
-    assert m.order("j0_00") == m.order("j0_00")
+    with pytest.raises(ValueError, match="is not an open task"):
+        m.claim(a, "j0_02")
 
 
 def test_a_location_that_comes_back_reopens_its_record(tmp_path):
     m = Memory(tmp_path)
     (a,) = _tasks(m, 1)
-    m.pick([a], "j0_00")
+    m.claim(a, "j0_00")
     m.done(a, "j0_00", "label: field (high).")
     m.reopen(a, 2, {"tile": "r0c1", "hint": "the map disagrees"})
     rec = m.state()[a]
@@ -157,7 +142,7 @@ def test_a_location_that_comes_back_reopens_its_record(tmp_path):
     assert m.line(rec).endswith("hint: the map disagrees · reopened: 1")
     assert m.by_unit()[100].id == a and m.tasks("open") == [rec]
     assert m.claims() == {"j0_00": rec}  # the earlier labeler keeps its claim on the unit
-    m.pick([a], "j2_00")
+    m.claim(a, "j2_00")
     assert m.state()[a].jobs == ["j0_00", "j2_00"] and set(m.claims()) == {"j0_00", "j2_00"}
     assert "earlier opening 1: label, iteration 0" in m.render(m.state()[a])
 
@@ -176,22 +161,28 @@ def test_at_walks_ancestors_and_descendants_and_skips_torn_lines(tmp_path):
     assert len(m.notes()) == 5 and m.live_units() == set()
 
 
-def test_digest_shows_brief_census_tasks_and_capped_notes(tmp_path):
+def test_digest_shows_brief_census_the_jobs_task_and_capped_notes(tmp_path):
     m = Memory(tmp_path)
     m.add("brief", "", "system", 0, "# Area brief\n\ntoy world\n")
     ids = _tasks(m, 6)
     gid = m.add("label", "3", "Asker", 2, meta={"hint": "find the pond"})
     for i in range(32):
         m.add("note", "1" if i % 2 else "", f"j0_{i:02d}", 0, f"note {i}")
-    bound: list[int] = []
+    m.claim(ids[1], "j0_00")
     earlier = {101: ["iteration 0: forest (high) green canopy"]}
-    tools = _tools(m, bound=bound, earlier=lambda u: earlier.get(u, []))
+    tools = _tools(m, earlier=lambda u: earlier.get(u, []))
     text = tools["read_memory"]()
     assert text.startswith("# Brief\n# Area brief") and "toy world" in text and "Judge" not in text
     assert "# Labels by zoom-2 view" in text and "2/1: 2 labels (water 1, forest 1)" in text
-    section = text.split("# Open tasks (7)", 1)[1].split("# Labels by zoom", 1)[0]
-    assert sorted(re.findall(r"^(M\d{4}) · ", section, re.M)) == sorted([*ids, gid])
-    assert section.rstrip().endswith(f"{gid} · label · path: 3 · hint: find the pond")
+    section = text.split("# Your task", 1)[1].split("# Labels by zoom", 1)[0]
+    path = m.state()[ids[1]].path
+    assert section == (
+        f"\n{ids[1]} · label · unit: 101 · tile: r0c1 · path: {path}\n"
+        f'Your site: unit 101, lon -76.10100, lat 38.50000. Your view: path "{path}".\n'
+        "Earlier labels at your site, oldest first; decide from the imagery:\n"
+        "iteration 0: forest (high) green canopy\n"
+    )
+    assert gid not in text and ids[0] not in text  # the other tasks are not this job's
     assert "# Notes (30, 2 older: `read_memory(path=...)` scopes them), shallowest first" in text
     shown = re.findall(r"· note (\d+)$", text, re.M)
     assert sorted(map(int, shown)) == list(range(2, 32))  # the 30 newest; 0 and 1 fell off
@@ -208,19 +199,33 @@ def test_digest_shows_brief_census_tasks_and_capped_notes(tmp_path):
         tools["read_memory"](id="M9999")
     one = tools["read_memory"](id=ids[0])
     assert one.startswith(f"# {ids[0]} · label · path 1/1/1 · by system · open")
-    granted = tools["claim_task"]([ids[1], ids[0]])
-    assert granted.startswith(f"granted {ids[1]}\n# {ids[1]} · label") and bound == [101]
-    path = m.state()[ids[1]].path
-    assert granted.endswith(
-        f'Your site: unit 101, lon -76.10100, lat 38.50000. Your view: path "{path}".\n'
-        "Earlier labels at your site, oldest first; decide from the imagery:\n"
-        "iteration 0: forest (high) green canopy"
-    )
-    assert "[j0_00 claim" in granted
-    assert f"# You hold {ids[1]}; `read` serves unit 101" in tools["read_memory"]()
     m.done(ids[1], "j0_00", "label: forest (high).")
-    memo = tools["read_memory"]()
-    assert "# You hold" not in memo and "# Open tasks (6)" in memo
+    assert "# Your task\nnone: you hold no task" in tools["read_memory"]()
+
+
+def test_pin_places_the_jobs_region_task_and_binds_read(tmp_path):
+    m = Memory(tmp_path)
+    gid = m.add("label", "3", "Asker", 0, meta={"hint": "find the pond"})
+    bound: list[int] = []
+    pin = lambda rec, x, y: m.locate(rec.id, "j0_00", 7, "3/1/2", {"x": x, "y": y})  # noqa: E731
+    tools = memory.tools(
+        m,
+        "j0_00",
+        bound.append,
+        ds=DS,
+        classes=CLASSES,
+        labels=lambda: (np.array([], int), np.array([], int)),
+        earlier=lambda u: [],
+        iteration=0,
+        locate=pin,
+    )
+    with pytest.raises(ToolError, match="you hold no task"):
+        tools["pin"](50.0, 50.0)
+    m.claim(gid, "j0_00")
+    assert "No site yet." in tools["read_memory"]() and "`pin` a spot" in tools["read_memory"]()
+    out = tools["pin"](50.0, 50.0)
+    assert out.startswith(f"pinned {gid}\n# {gid} · label · path 3/1/2") and bound == [7]
+    assert out.endswith('Your site: unit 7, lon -76.00700, lat 38.50000. Your view: path "3/1/2".')
 
 
 def test_a_user_edits_and_retracts_notes_without_moving_ids(tmp_path):
@@ -264,18 +269,13 @@ def test_write_memory_validates_path_and_takes_any_length(tmp_path):
     assert rows[0]["op"] == "add" and rows[0]["creator"] == "j2_03" and "t" in rows[0]
 
 
-def test_briefing_carries_the_brief_and_tasks_with_paths_in_the_jobs_order(tmp_path):
+def test_briefing_carries_the_brief_and_only_the_jobs_task(tmp_path):
     m = Memory(tmp_path)
     m.add("brief", "", "system", 0, "# Area brief\n\ntoy world\n")
     ids = _tasks(m, 6)
-    for i in range(3):
-        m.add("note", "", f"j0_{i:02d}", 0, f"note {i}")
-    a, b = ("\n".join(memory.briefing(m, j)) for j in ("j1_00", "j1_01"))
-    for text in (a, b):
-        assert text.startswith("# Brief\n# Area brief\n\ntoy world\n# Open tasks (6)")
-        assert "# Notes" not in text and "# Labels by zoom" not in text and "note 0" not in text
-        lines = text.split("# Open tasks (6)", 1)[1].strip().splitlines()[1:]
-        assert sorted(re.findall(r"^(M\d{4}) · ", "\n".join(lines), re.M)) == sorted(ids)
-        assert all(re.search(r" · path: \d(/\d)*$", ln) for ln in lines)
-    assert a != b  # each job ranks from its own order
-    assert "\n".join(memory.briefing(m, "j1_00")) == a  # a rerun sees the same
+    m.add("note", "", "j0_00", 0, "note 0")
+    m.claim(ids[2], "j1_00")
+    text = "\n".join(memory.briefing(m, "j1_00", DS, lambda u: []))
+    assert text.startswith(f"# Brief\n# Area brief\n\ntoy world\n# Your task\n{ids[2]} · label")
+    assert "# Notes" not in text and "note 0" not in text
+    assert [t for t in ids if t in text] == [ids[2]]

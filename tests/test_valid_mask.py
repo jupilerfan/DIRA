@@ -70,7 +70,7 @@ def test_pin_refuses_the_void_and_the_caption_says_so(synthetic_project):
     m = Memory(p.root)
     pick = Pick(hint="water")
     (gid,) = meta.post(p, m, [("JudgeSampler", pick)], 0)
-    m.pick([gid], "j0_00")
+    m.claim(gid, "j0_00")
     ex = spatial.Explorer(p, pipeline, m, "j0_00")
     cap, _ = ex.view()
     assert "75% imaged" in cap and "without imagery" in ex.doc(False)

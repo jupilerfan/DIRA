@@ -107,12 +107,12 @@ def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
     job = it / "runs" / "label" / "j0_00"
     result(job, 1, 19, {"label": "forest", "confidence": "high", "reason": "green"}, 0.1)
     with (job / "tools.jsonl").open("w") as f:
-        for tool, at, ms in (("read_memory", 4, 5), ("claim_task", 6, 1), ("read", 9, 40)):
+        for tool, at, ms in (("read_memory", 4, 5), ("pin", 6, 1), ("read", 9, 40)):
             f.write(json.dumps({"t": t0 + at, "tool": tool, "dur_ms": ms}) + "\n")
     result(it / "runs" / "ask" / "a0_00", 22, 29, {"tasks": []}, 0.2)
     m = Memory(p.root)
     tid = m.add("label", "1/1/1", "LeastSure", 0, unit=650, meta={"tile": "r0c1"})
-    m.pick([tid], "j0_00")
+    m.claim(tid, "j0_00")
     m.done(tid, "j0_00", "label: forest (high). green")
     m.add("note", "1/1", "j0_00", 0, "green is forest")
     m.add("label", "2", "Asker", 1, meta={"hint": "find water"})

@@ -7,8 +7,8 @@
 (imagery only, the job's site marked) for a job holding a task; `read` serves it as its `path`
 mode, and the latest view is where the job stands. Its `locate` turns a spot of the latest view
 (the task's own view before any), as `x` and `y` percent, into a region task's location;
-`claim_task` calls it. The geometry is in `dira.quadtree`, the store and the `read_memory`,
-`claim_task` and `write_memory` tools in `dira.memory`.
+`pin` calls it. The geometry is in `dira.quadtree`, the store and the `read_memory`, `pin` and
+`write_memory` tools in `dira.memory`.
 """
 
 from __future__ import annotations
@@ -158,7 +158,7 @@ def view_image(
 
 class Explorer:
     """One job's spatial context: the region views a labeler reads through `read(path=...)`, the
-    latest of them the place it stands, and the pin (`claim_task` with `x` and `y`) that turns a
+    latest of them the place it stands, and the pin (`pin` with `x` and `y`) that turns a
     spot of that view into a region task's location. No view shows the map."""
 
     def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
@@ -185,7 +185,7 @@ class Explorer:
             f"path: a view of the region ({km:.1f} km across), cut into four quadrants, "
             f"{QUADRANTS}, numbered on the image. Quadrant digits from the whole region joined "
             f'by "/": "" (whole), "2", "2/4/1"; at most {self.n} digits, zoom {self.n} is a leaf '
-            f"about {leaf_m:.0f} m wide. Your task's view is the path `claim_task` gives: drop "
+            f"about {leaf_m:.0f} m wide. Your task's view is the path your task gives: drop "
             "digits to zoom out, add one to zoom in. A path alone moves you to that view and "
             f"shows it, of `dataset` if given, your site outlined in red; {apply}; buffer is "
             "ignored. With x and y, percent from the left and top of that view, the path names a "
@@ -203,7 +203,7 @@ class Explorer:
     def held(self, st: dict[str, Record] | None = None) -> Record:
         rec = self.mem.held(self.job, st)
         if rec is None:
-            raise ToolError("claim a task first with `claim_task`; its reply gives your view")
+            raise ToolError("you hold no task")
         return rec
 
     def view(

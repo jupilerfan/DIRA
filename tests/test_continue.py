@@ -14,7 +14,8 @@ from tests.fixtures.fake_cli import install
 def test_set_brief_replaces_the_brief_in_the_next_prompt(synthetic_project):
     mem = Memory(synthetic_project.root)
     mem.set_brief("Water is dark blue; fields are yellow.")
-    text = "\n".join(memory.briefing(mem, "j0_00"))
+    ds = synthetic_project.pipeline.dataset
+    text = "\n".join(memory.briefing(mem, "j0_00", ds, lambda u: []))
     assert "Water is dark blue" in text and len(mem.of_kind("brief")) == 2
 
 
@@ -45,7 +46,7 @@ def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, mon
     r = loop.iterate(q)  # nothing left to label at iteration 0: it trains on the carried labels
     assert r["label"]["n"] == 0 and r["train"]["n_labels"] == len(after)
     assert q.k["n_max"] == q.k["batch_size"] * q.k["max_iters"] + len(after)
-    assert not r["sample"]["stop"], r["sample"]["reason"]
+    assert not r["stop"]["stop"], r["stop"]["reason"]
 
 
 def test_a_failed_continue_from_leaves_no_run(synthetic_project):

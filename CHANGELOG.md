@@ -8,6 +8,14 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Changed
 
+- DIRA assigns each labeler job its task before the job starts, and the prompt shows it under
+  "# Your task". `claim_task` is gone, and so are the open-task list in the briefing, the
+  preference order and the `unclaimed` count in the label summary. A region task's labeler
+  places its site with the new `pin(x, y)`, which only region-task jobs get.
+- The stop check runs in the loop after training, and the samplers run only when the run goes
+  on. `sample` no longer returns `stop` and `reason`; the loop's result has them under `stop`,
+  and a stopping iteration writes `stop.json` but no `next.json`. `iterations_done` counts
+  iterations with a `next.json` or a `stop.json` that stopped the run.
 - One task kind: every task is a label task at a unit or in a region, with an optional `hint`.
   `review`, `explore`, `review_mistake`, defend and correct are gone. A labeled unit can be picked
   again; its labeler sees the earlier labels, and the newest label wins (older labels stay in

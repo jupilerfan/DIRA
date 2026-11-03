@@ -51,14 +51,14 @@ def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_project
 def _explorer(p, job="j0_00", text="find water"):
     m = Memory(p.root)
     gid = m.add("label", "", "Asker", p.iteration, meta={"hint": text})
-    m.pick([gid], job)
+    m.claim(gid, job)
     return gid, m, spatial.Explorer(p, p.pipeline, m, job)
 
 
 def test_view_renders_grid_mark_and_caption(synthetic_project):
     p = synthetic_project
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
-    with pytest.raises(ToolError, match="claim a task first"):
+    with pytest.raises(ToolError, match="you hold no task"):
         ex.view()
     gid, m, ex = _explorer(p)
     cap, img = ex.view()
@@ -83,7 +83,7 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
     assert "drop digits to zoom out" in doc and "x and y" in doc
     lid = m.add("label", "1/1/1", "system", 0, unit=260)
     lab = spatial.Explorer(p, p.pipeline, m, "j0_01")
-    m.pick([lid], "j0_01")
+    m.claim(lid, "j0_01")
     cap, img = lab.view("1/1/1")
     assert "your site outlined in red" in cap and is_red(png_array(img.data)).sum() > 100
     cap, img = lab.view("4")
@@ -144,7 +144,7 @@ def test_pin_without_a_view_uses_the_tasks_view(synthetic_project):
         ex2.locate(m.state()[gid2], 0.0, 0.0)
     m2 = Memory(p.root)
     g3 = m2.add("label", "4", "Asker", p.iteration, meta={"hint": "find roofs"})
-    m2.pick([g3], "j0_02")
+    m2.claim(g3, "j0_02")
     ex3 = spatial.Explorer(p, p.pipeline, m2, "j0_02")
     ex3.view("1")  # a view outside the task's region: no pin there
     with pytest.raises(ToolError, match='outside your task.s region "4"'):

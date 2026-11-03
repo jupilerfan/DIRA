@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """A stand-in for the run's HTTP tool server in runner tests: plain JSON-RPC over HTTP, the tools
-a labeler calls (read_memory, claim_task, read, write_memory), a tools.jsonl log in the run dir
+a labeler calls (read_memory, pin, read, write_memory), a tools.jsonl log in the run dir
 the job's `X-Dira-Session` token names, no dataset behind it. `read` with a buffer returns a
 water-blue chip with the red frame the fake CLIs classify."""
 
@@ -17,8 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DIGEST = (
-    "# Brief\nA stub.\n\n# Open tasks (1); claim with `claim_task`\n"
-    "M0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n\n# Notes (0)\n"
+    "# Brief\nA stub.\n# Your task\nM0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n# Notes (0)\n"
 )
 TOOLS = [
     {
@@ -27,13 +26,13 @@ TOOLS = [
         "params": {"path": "string"},
     },
     {
-        "name": "claim_task",
-        "description": "Claim one task.",
-        "params": {"tasks": "array", "x": "number", "y": "number"},
+        "name": "pin",
+        "description": "Pin a region task's site.",
+        "params": {"x": "number", "y": "number"},
     },
     {
         "name": "read",
-        "description": "Imagery at the claimed unit. Its square is 10 m across; outlined in red.",
+        "description": "Imagery at the task's unit. Its square is 10 m across; outlined in red.",
         "params": {"path": "string", "buffer": "number"},
     },
     {
@@ -61,8 +60,6 @@ def schema(params) -> dict:
 def call(name, args, png) -> list[dict]:
     if name == "read_memory":
         return [{"type": "text", "text": DIGEST}]
-    if name == "claim_task":
-        return [{"type": "text", "text": "granted M0001 · label · unit: 5 · tile: r0c0"}]
     if name == "read":
         if args.get("buffer") is None:
             return [

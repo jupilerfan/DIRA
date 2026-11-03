@@ -56,7 +56,7 @@ def test_diagnostics_page(synthetic_project):
     assert len(d["corners"]) == 4 and all(-180 <= lon <= 180 for lon, _ in d["corners"])
     job = d["jobs"]["j0_00"]
     assert job["iteration"] == 0 and job["answer"]["label"] == "forest"
-    assert [s["name"] for s in job["steps"]] == ["read_memory", "claim_task", "read"]
+    assert [s["name"] for s in job["steps"]] == ["read_memory", "pin", "read"]
     assert all(s["t"] and s["ms"] is not None for s in job["steps"])
     ev = {}
     for e in d["events"]:
@@ -72,7 +72,7 @@ def test_diagnostics_page(synthetic_project):
     lane = [s for s in spans if s["lane"] == "0/j0_00"]
     assert {s["cat"] for s in lane} == {"boot", "tool", "model", "exit", "job"}
     names = [s["name"] for s in lane if s["cat"] == "tool"]
-    assert names == ["read_memory", "claim_task", "read"]
+    assert names == ["read_memory", "pin", "read"]
     boot = next(s for s in lane if s["cat"] == "boot")
     assert boot["t1"] - boot["t0"] == 3.0 and boot["stage"] == "label"
     assert [s["cat"] for s in spans if s["lane"] == "0/a0_00"] == ["job"]

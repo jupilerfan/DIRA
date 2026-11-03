@@ -20,7 +20,7 @@ def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_proje
     p = synthetic_project
     mem = Memory(p.root)
     tid = mem.add("label", "", "system", 0, unit=0)
-    mem.pick([tid], "j0_00")
+    mem.claim(tid, "j0_00")
     job = p.it_dir() / "runs" / "label" / "j0_00"
     job.mkdir(parents=True)
     res = Result(True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.25)
@@ -50,7 +50,7 @@ def test_a_label_a_client_set_during_the_iteration_outranks_the_labeler(syntheti
     mem = Memory(p.root)
     for unit, job in ((0, "j0_00"), (1, "j0_01")):
         tid = mem.add("label", "", "system", 0, unit=unit)
-        mem.pick([tid], job)
+        mem.claim(tid, job)
         run = p.it_dir() / "runs" / "label" / job
         run.mkdir(parents=True)
         res = Result(
@@ -80,7 +80,7 @@ def _answered(p, unit: int, job: str, answer: str) -> None:
         tid = mem.add("label", "", "system", p.iteration, unit=unit)
     else:
         mem.reopen(tid, p.iteration, {})
-    mem.pick([tid], job)
+    mem.claim(tid, job)
     run = p.it_dir() / "runs" / "label" / job
     run.mkdir(parents=True)
     res = Result(True, {"label": answer, "confidence": "high", "reason": answer}, 0.1)
@@ -102,6 +102,29 @@ def test_the_newest_class_at_a_unit_wins_and_older_labels_stay_as_history(synthe
     got = list(zip(rows["unit"], rows["label"], rows["dropped"], strict=True))
     assert got == [(0, 0, True), (0, 1, False), (1, 0, False), (1, -1, False)]
     assert sorted(p.active_labels()["label"]) == [0, 1]
+
+
+@pytest.mark.parametrize("runner", ["copilot", "claude", "codex"])
+def test_resume_numbers_new_jobs_after_the_highest_existing_index(
+    synthetic_project, tmp_path, monkeypatch, runner
+):
+    from tests.fixtures.fake_cli import install
+
+    p = synthetic_project
+    p.k["runner"] = runner
+    install(tmp_path, monkeypatch.setenv, cli=runner)
+    water = p.meta["classes"][0]
+    for unit, job in ((0, "j0_00"), (1, "j0_01"), (2, "j0_03")):
+        _answered(p, unit, job, water)
+    mem = Memory(p.root)
+    mem.add("label", "", "system", 0, unit=3)
+    mem.add("label", "", "system", 0, meta={"hint": "find a site"})
+    out = label.label(p)
+    assert out["n"] == 5 and out["failed"] == 0 and out["unlocated"] == 0
+    assert set(p.labels()["job"]) == {"j0_00", "j0_01", "j0_03", "j0_04", "j0_05"}
+    assert p.accounted_jobs() == set(p.labels()["job"])
+    again = label.label(Project(p.root))
+    assert again["n"] == 0 and len(p.labels()) == 5
 
 
 def test_labelers_that_never_reach_the_tool_server_stop_the_run(tmp_path, world, monkeypatch):

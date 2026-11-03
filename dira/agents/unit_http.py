@@ -6,17 +6,19 @@ labeler job of the run, so a job starts without booting a Python process of its 
 
 A session names its job with the `X-Dira-Session` header on every request; the tools dispatch
 to that job's closures (`unit_server.job_tools`), created by `bind` when the job starts and
-dropped by `unbind` when it ends. Tool schemas and descriptions are the same for every job of a
-run, so one template job provides them."""
+dropped by `unbind` when it ends. One template job provides tool schemas and descriptions;
+each session lists only the tools its job has."""
 
 from __future__ import annotations
 
 import inspect
 import threading
 import time
+from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -56,11 +58,12 @@ class UnitHttpServer:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}/mcp"
 
-    def bind(self, token: str, run_dir: Path) -> None:
+    def bind(self, token: str, run_dir: Path) -> dict:
         Path(run_dir).mkdir(parents=True, exist_ok=True)  # the tool log lives there
         fns = job_tools(self.project, Path(run_dir))
         with self._lock:
             self.jobs[token] = fns
+        return fns
 
     def unbind(self, token: str) -> None:
         with self._lock:
@@ -69,20 +72,17 @@ class UnitHttpServer:
     @contextmanager
     def bound(self, token: str, run_dir: Path):
         """Bind `token` to the job for the body's duration, unbind after."""
-        self.bind(token, run_dir)
+        fns = self.bind(token, run_dir)
         try:
-            yield
+            yield fns
         finally:
             self.unbind(token)
 
     def _dispatcher(self, name: str, template):
         def tool(ctx: Context, **kwargs):
-            headers = ctx.headers or {}
-            token = headers.get(HEADER.lower()) or headers.get(HEADER)
-            with self._lock:
-                fns = self.jobs.get(str(token))
-            if fns is None:
-                raise ToolError("this session is bound to no job")
+            fns = self._tools_for(ctx.headers)
+            if name not in fns:
+                raise ToolError(f"this job has no {name} tool")
             return fns[name](**kwargs)
 
         sig = inspect.signature(template)
@@ -91,12 +91,33 @@ class UnitHttpServer:
         tool.__doc__ = template.__doc__
         return tool
 
+    def _tools_for(self, headers: Mapping[str, str] | None) -> dict:
+        headers = headers or {}
+        token = headers.get(HEADER.lower()) or headers.get(HEADER)
+        with self._lock:
+            fns = self.jobs.get(str(token))
+        if fns is None:
+            raise ToolError("this session is bound to no job")
+        return fns
+
+    async def _list_job_tools(
+        self, ctx: ServerRequestContext, call_next: CallNext
+    ) -> HandlerResult:
+        if ctx.method != "tools/list":
+            return await call_next(ctx)
+        fns = self._tools_for(ctx.request.headers if ctx.request is not None else None)
+        result = await call_next(ctx)
+        if not isinstance(result, dict):
+            raise TypeError("tools/list returned no tool list")
+        return result | {"tools": [t for t in result["tools"] if t["name"] in fns]}
+
     def start(self) -> UnitHttpServer:
         import uvicorn
 
         template = job_tools(self.project, None)
         fns = {name: self._dispatcher(name, template[name]) for name in template}
         server = make_server(self.project.pipeline.name, fns)
+        server.middleware.append(self._list_job_tools)
         app = server.streamable_http_app(stateless_http=True, json_response=True)
         config = uvicorn.Config(  # port 0: the OS picks a free one, no probe-then-bind race
             app, host="127.0.0.1", port=0, log_level="warning", access_log=False

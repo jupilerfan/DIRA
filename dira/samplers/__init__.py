@@ -71,7 +71,7 @@ class Sampler(ABC):
       newest label wins.
     - `path`: with no location, a region to search, as quadrant digits from the whole region
       (1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; `"2/4"`; `""` is the whole region).
-      The labeler zooms in and pins one unit with `claim_task`.
+      The labeler zooms in and pins one unit with `pin`.
     - `hint`: optional, the line the labeler reads on what to look for.
 
     Every task names the sampler that posted it (its class name).

@@ -4,9 +4,9 @@
 """One labeler job's tools: `read` over the pipeline's datasets plus the spatial memory tools,
 served over HTTP by `dira.agents.unit_http`.
 
-Every `read` names its place; the job's `read.Places` allow list takes the site when the job
-claims a task, when `claim_task` pins a region task at x and y of a view, or at start when an
-earlier attempt of the same job already holds one.
+Every `read` names its place; the job's `read.Places` allow list takes the site of the task the
+harness claimed for the job at its start, or of a region task when `pin` pins it at x and y of a
+view.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def logged(fn, log_path: Path | None):
 
 def job_tools(project, run_dir: Path | None) -> dict:
     """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the pipeline's datasets
-    (its allow list holding the task the job already holds, or later a claim's) and the
+    (its allow list holding the site of the job's task, or later of its pin) and the
     memory tools (`LABELER_TOOLS`). `project` is shared: the pipeline and its GDAL handles load
     once per process."""
     pipeline = project.pipeline
@@ -64,9 +64,6 @@ def job_tools(project, run_dir: Path | None) -> dict:
     fns: dict = read.tools(pipeline.datasets, None, ex)
     places = fns["read"].places
     bind = places.site
-    held = mem.held(job)  # a claim left by the harness or an earlier attempt of this job
-    if held is not None and held.unit is not None:
-        bind(int(held.unit))
     fns |= memory.tools(
         mem,
         job,
@@ -78,7 +75,11 @@ def job_tools(project, run_dir: Path | None) -> dict:
         iteration=project.iteration,
         locate=ex.locate,
     )
-    return {name: logged(fns[name], log) for name in LABELER_TOOLS}
+    held = mem.held(job)  # the task the harness claimed for this job
+    if held is not None and held.unit is not None:
+        bind(int(held.unit))
+        del fns["pin"]
+    return {name: logged(fns[name], log) for name in LABELER_TOOLS if name in fns}
 
 
 def make_server(case_name: str, fns: dict) -> MCPServer:

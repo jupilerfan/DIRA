@@ -610,7 +610,7 @@ function session(key, r) {
 }
 const TOOL = {  // name -> (args) -> [head, body]: the labeler tools whose arguments tell the story
   read_memory: a => [a.path ? `view ${esc(a.path)}` : [a.kind, a.creator, a.id].filter(Boolean).map(esc).join(' · ') || 'digest', ''],
-  claim_task: a => [(a.tasks || []).map(esc).join(', ') || (a.x != null ? `pin at ${a.x}%, ${a.y}%` : ''), ''],
+  pin: a => [`pin at ${esc(a.x)}%, ${esc(a.y)}%`, ''],
   read: a => [[a.bands ? [].concat(a.bands).join(', ') : 'true color', a.buffer ? `${a.buffer} m` : '', a.path ? `view ${a.path}` : '', a.expression || '', a.stat || ''].filter(Boolean).map(esc).join(' · '), ''],
   write_memory: a => [a.path ? `view ${esc(a.path)}` : 'whole region', `<div>${esc(a.text || '')}</div>`],
 };

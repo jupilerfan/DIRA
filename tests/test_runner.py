@@ -18,7 +18,7 @@ from dira.agents.runner import Job, McpSpec, kill_live, read_jsonl, run_job
 from tests.fixtures.fake_cli import CLIS, calls, install
 from tests.fixtures.stub_unit_server import Stub
 
-TOOLS = ("read", "read_memory", "claim_task", "write_memory")
+TOOLS = ("read", "read_memory", "pin", "write_memory")
 ASK_SCHEMA = {
     "type": "object",
     "properties": {"score": {"type": "integer"}},
@@ -27,8 +27,8 @@ ASK_SCHEMA = {
 LABEL_PROMPT = (
     "Correctly label one location so that we build an excellent map of demo.\n\n"
     "Classes: water, forest, field, built, or unknown.\n\n"
-    "# Brief\nA stub.\n# Open tasks (1); claim with `claim_task`\n"
-    "M0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n\n# Task\nClaim one task with `claim_task`."
+    "# Brief\nA stub.\n# Your task\nM0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n\n"
+    "# How to work\nLabel the square outlined in red."
 )
 
 
@@ -85,7 +85,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch, stub):
     assert res.runner == cli
     lines = (job.run_dir / "tools.jsonl").read_text().splitlines()
     logged = [json.loads(x)["tool"] for x in lines]
-    assert logged[:3] == ["claim_task", "read", "read"]  # briefed by the prompt, no memory read
+    assert logged[:2] == ["read", "read"]  # the task is in the prompt: no memory read
     argv = argv_of(job)
     if cli == "copilot":
         assert after(argv, "--model") == "gpt-6-astra"

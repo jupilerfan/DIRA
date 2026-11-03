@@ -144,7 +144,7 @@ def run(
     except Exception as exc:
         project.progress(error=f"{type(exc).__name__}: {exc}", stage="error")
         raise
-    _echo([{k: r[k] for k in ("iteration",)} | {"stop": r["sample"]["stop"]} for r in log])
+    _echo([{k: r[k] for k in ("iteration",)} | {"stop": r["stop"]["stop"]} for r in log])
 
 
 @main.command()

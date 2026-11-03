@@ -62,7 +62,7 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
         return tools.tools, res
 
     tools, res = _call(env, fn)
-    assert [t.name for t in tools] == list(LABELER_TOOLS)
+    assert [t.name for t in tools] == [name for name in LABELER_TOOLS if name != "pin"]
     read = next(t for t in tools if t.name == "read")
     assert "path" in read.input_schema["properties"] and "path:" in str(read.description)
     assert not res.is_error

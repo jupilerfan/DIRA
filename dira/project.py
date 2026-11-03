@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
 # every tool a labeler's tool server serves (`agents.unit_server`)
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS)
-PIN = "pin"  # a region task's tool: a job with a unit task goes without it
 LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
 LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
 PROGRESS = "progress.json"
@@ -401,7 +400,9 @@ class Project:
             job.mcp = replace(job.mcp, url=srv.url)
             token = dict(job.mcp.headers)[unit_http.HEADER]
             bound = srv.bound(token, Path(job.run_dir).resolve())
-        with bound:
+        with bound as tools:
+            if tools is not None:
+                job.tools = tuple(name for name in job.tools if name in tools)
             return runner.run_job(
                 job,
                 runners.get(k["runner"]),

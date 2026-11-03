@@ -40,10 +40,10 @@ def test_header_routes_each_call_to_its_job(server, synthetic_project, tmp_path)
     m = Memory(p.root)
     tid = m.add("label", "", "system", 0, unit=5)
     m.claim(tid, "ja")  # the harness claims before the job starts; the job's id is its run dir's
-    names = {t["name"] for t in post(server, "any", "tools/list", {})["tools"]}
-    assert names == {"read", "read_memory", "pin", "write_memory"}
     server.bind("a", tmp_path / "ja")
     server.bind("b", tmp_path / "jb")
+    names = {t["name"] for t in post(server, "a", "tools/list", {})["tools"]}
+    assert names == {"read", "read_memory", "write_memory"}
     unbound = post(server, "b", "tools/call", {"name": "read", "arguments": {}})
     assert unbound["isError"] and "no site yet" in text(unbound)
     lon, lat = p.pipeline.dataset.center(5)
@@ -57,3 +57,26 @@ def test_header_routes_each_call_to_its_job(server, synthetic_project, tmp_path)
     server.unbind("a")
     gone = post(server, "a", "tools/call", {"name": "read", "arguments": {}})
     assert gone["isError"] and "bound to no job" in text(gone)
+
+
+def test_tool_discovery_and_calls_are_scoped_to_each_task(server, synthetic_project, tmp_path):
+    m = Memory(synthetic_project.root)
+    unit = m.add("label", "", "system", 0, unit=5)
+    region = m.add("label", "", "system", 0)
+    m.claim(unit, "unit")
+    m.claim(region, "region")
+    server.bind("unit-token", tmp_path / "unit")
+    server.bind("region-token", tmp_path / "region")
+    for token, expected in (
+        ("unit-token", {"read", "read_memory", "write_memory"}),
+        ("region-token", {"read", "read_memory", "pin", "write_memory"}),
+        ("unit-token", {"read", "read_memory", "write_memory"}),
+    ):
+        names = {t["name"] for t in post(server, token, "tools/list", {})["tools"]}
+        assert names == expected
+    denied = post(
+        server, "unit-token", "tools/call", {"name": "pin", "arguments": {"x": 50, "y": 50}}
+    )
+    assert denied["isError"] and "this job has no pin tool" in text(denied)
+    claims = m.claims()
+    assert claims["unit"].unit == 5 and claims["region"].unit is None

@@ -104,6 +104,29 @@ def test_the_newest_class_at_a_unit_wins_and_older_labels_stay_as_history(synthe
     assert sorted(p.active_labels()["label"]) == [0, 1]
 
 
+@pytest.mark.parametrize("runner", ["copilot", "claude", "codex"])
+def test_resume_numbers_new_jobs_after_the_highest_existing_index(
+    synthetic_project, tmp_path, monkeypatch, runner
+):
+    from tests.fixtures.fake_cli import install
+
+    p = synthetic_project
+    p.k["runner"] = runner
+    install(tmp_path, monkeypatch.setenv, cli=runner)
+    water = p.meta["classes"][0]
+    for unit, job in ((0, "j0_00"), (1, "j0_01"), (2, "j0_03")):
+        _answered(p, unit, job, water)
+    mem = Memory(p.root)
+    mem.add("label", "", "system", 0, unit=3)
+    mem.add("label", "", "system", 0, meta={"hint": "find a site"})
+    out = label.label(p)
+    assert out["n"] == 5 and out["failed"] == 0 and out["unlocated"] == 0
+    assert set(p.labels()["job"]) == {"j0_00", "j0_01", "j0_03", "j0_04", "j0_05"}
+    assert p.accounted_jobs() == set(p.labels()["job"])
+    again = label.label(Project(p.root))
+    assert again["n"] == 0 and len(p.labels()) == 5
+
+
 def test_labelers_that_never_reach_the_tool_server_stop_the_run(tmp_path, world, monkeypatch):
     """Labelers that answer without a tool call (the CLI lost its MCP tools) fail; a whole
     iteration of them raises instead of leaving the run to retry a growing batch every iteration."""

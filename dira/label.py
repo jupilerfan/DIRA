@@ -18,7 +18,7 @@ from dira import memory, meta, spatial
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.memory import Memory
-from dira.project import LABEL_COLUMNS, LABELER_TOOLS, PIN, Project
+from dira.project import LABEL_COLUMNS, LABELER_TOOLS, Project
 
 
 def import_run(project: Project, donor: Path) -> dict:
@@ -79,7 +79,14 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
             mem.release(rec.id)
     pipeline, st = project.pipeline, mem.state()
     due = [x for x in mem.tasks("open", st=st) if x.iteration <= t]
-    start = len(list(run_root.glob("j*"))) if run_root.exists() else 0  # job ids: j<t>_<n>
+    start = 1 + max(
+        (
+            int(p.name.split("_", 1)[1])
+            for p in run_root.glob(f"j{t}_[0-9]*")
+            if p.is_dir() and p.name.split("_", 1)[1].isdecimal()
+        ),
+        default=-1,
+    )
     jobs = []
     earlier = functools.partial(spatial.earlier_labels, project)
     for i, rec in enumerate(due, start):
@@ -88,8 +95,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
         region = rec.unit is None
         briefing = "\n".join(memory.briefing(mem, job, pipeline.dataset, earlier))
         prompt = prompts.labeler(pipeline, briefing, region)
-        tools = LABELER_TOOLS if region else tuple(x for x in LABELER_TOOLS if x != PIN)
-        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, tools))
+        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, LABELER_TOOLS))
     if jobs:
         results |= fan_out(jobs, workers=int(project.k["workers"]), run=project.run)
     return results

@@ -78,7 +78,9 @@ def job_tools(project, run_dir: Path | None) -> dict:
         iteration=project.iteration,
         locate=ex.locate,
     )
-    return {name: logged(fns[name], log) for name in LABELER_TOOLS}
+    if held is not None and held.unit is not None:
+        del fns["pin"]
+    return {name: logged(fns[name], log) for name in LABELER_TOOLS if name in fns}
 
 
 def make_server(case_name: str, fns: dict) -> MCPServer:

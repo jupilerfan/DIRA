@@ -3,7 +3,7 @@
 
 """Stop rule: the map stopped changing (under `eps` of its units changed class, `WINDOW`
 iterations in a row), or a cap on labels or iterations. With `early_stop` off only the caps end
-a run. A pipeline without samplers stops once its sites are labeled."""
+a run. A pipeline without samplers stops once its sites are labeled, none of them open."""
 
 from __future__ import annotations
 
@@ -40,6 +40,8 @@ def stop_check(project: Project) -> dict:
         out |= {"stop": True, "reason": f"label budget {k['n_max']} reached"}
     elif t >= k["max_iters"]:
         out |= {"stop": True, "reason": f"{k['max_iters']} iterations reached"}
+    elif not project.pipeline.samplers and (n_open := len(project.memory().tasks("open"))):
+        out["reason"] = f"{n_open} tasks are open: the next iteration labels them again"
     elif not project.pipeline.samplers:
         out |= {"stop": True, "reason": "the sites are labeled and no sampler picks more"}
     elif not project.pipeline.makes_map:

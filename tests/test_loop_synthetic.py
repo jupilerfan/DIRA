@@ -125,3 +125,17 @@ def test_a_run_without_trainer_labels_its_sites_once_and_stops(tmp_path, world, 
     log = loop.run(Project(small.run_root), 3)
     assert log[0]["first"]["sites"] == units[:2] and log[0]["first"]["held_back"] == 1
     assert log[0]["stop"]["stop"]
+
+
+def test_a_run_without_samplers_labels_its_failed_sites_again(tmp_path, world, monkeypatch):
+    install(tmp_path, monkeypatch.setenv)
+    ds = pipelinefile.load_pipeline(make_project_dir(tmp_path / "plain", world)).dataset
+    cfg = make_project_dir(tmp_path / "dira", world, sites=[ds.lonlat(u) for u in (5, 700)])
+    loop.create(cfg.run_root, cfg)
+    monkeypatch.setenv("FAKE_MODE", "error")
+    log = loop.run(Project(cfg.run_root), 1)
+    assert log[0]["label"]["failed"] == 2 and not log[0]["stop"]["stop"]
+    assert log[0]["stop"]["reason"].startswith("2 tasks are open")
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    log = loop.run(Project(cfg.run_root), 3)
+    assert len(log) == 1 and log[0]["label"]["labeled"] == 2 and log[0]["stop"]["stop"]

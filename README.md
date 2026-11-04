@@ -184,7 +184,8 @@ batch.
 of them, one task at the unit that holds each point; a point off the imagery is skipped, and
 points in one unit are labeled once. A trial labels only its first `labelers` sites, and a run
 with `continue_from` only the sites the earlier run left unlabeled. The samplers pick after
-that, and without samplers the run stops once its sites are labeled.
+that. Without samplers, the run stops once its sites are labeled; a site whose job failed is
+labeled again in the next iteration, up to `max_iters`.
 
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
 makes no map and no `map.tif`, its samplers (if any) get `first` every iteration, and it stops

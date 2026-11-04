@@ -150,8 +150,8 @@ class MySampler(dira.Sampler):
 def build(cfg) -> dira.Pipeline:
     p = cfg["project"]
     data = MyDataset(...)
-    # to only label given places and make no map, leave out encoder, trainer and samplers
-    # and pass sites=[(lon, lat), ...]
+    # to only label given places and make no map, leave out encoder and trainer and pass
+    # samplers=[dira.samplers.Sites([(lon, lat), ...])]
     return dira.Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data],
                          encoder=MyEncoder(), trainer=MyTrainer(), samplers=[MySampler()])
 ```
@@ -186,17 +186,21 @@ batch.
 
 ### Sites and runs that only label
 
-`Pipeline(sites=[(lon, lat), ...])` lists WGS84 points to label. The first iteration labels all
-of them, one task at the unit that holds each point; a point off the imagery is skipped, and
-points in one unit are labeled once. Sites count against the label budget like any other label.
-A trial labels only its first `labelers` sites, and a run with `continue_from` only the sites
-the earlier run left unlabeled. The samplers pick after that. Without samplers, the run stops
-once its sites are labeled; a site whose job failed is labeled again in the next iteration, up
-to `max_iters`.
+The `dira.samplers.Sites([(lon, lat), ...])` sampler labels given WGS84 points, one task at
+the unit that holds each point. A point off the imagery is skipped, points in one unit are
+labeled once, and a unit that already has a label, also one from `continue_from`, is not picked
+again. Like any sampler it fills at most a batch, `labelers` tasks, per iteration, so 40 sites
+with 4 labelers take 10 iterations, and sites count against the label budget like any other
+label. Put it first in `Pipeline.samplers` to label the sites before the other samplers pick.
+A site whose job failed stays an open task and is labeled again in the next iteration. A site
+on a tile that has not arrived waits for it: a run that stopped before then labels it when
+started again. `dira check` warns when the caps leave sites unlabeled.
 
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
-makes no map and no `map.tif`, its samplers (if any) get `first` every iteration, and it stops
-at a cap (`n_max`, `max_iters`) or, without samplers, after its sites.
+makes no map and no `map.tif`, and its samplers get `first` every iteration. Any run stops
+when its samplers return no pick and no task is open, so a run with only `Sites` stops once its
+sites are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks DIRA cannot use,
+such as a site off a mapping run's tiles, keep the run going.
 
 ### Trainer: learn from the labels
 

@@ -106,8 +106,9 @@ class Sampler(ABC):
     `Pipeline.samplers` is a list. The loop asks each sampler in order for the batch slots that
     remain. When there is no map, before the first one and in every iteration of a run without
     a trainer, it calls `first(ctx, n)` instead of `pick`, with `predicted_probs` and `features`
-    None: the default picks random units with imagery. Override it for another first batch. A run
-    with `Pipeline.sites` labels those first and asks no sampler for its first batch.
+    None: the default picks random units with imagery. Override it for another first batch.
+    `dira.samplers.Sites` picks a fixed list of places. A run stops when its samplers return no
+    pick and no task is open.
     """
 
     @abstractmethod
@@ -149,6 +150,32 @@ def open_units(ctx: SampleContext) -> np.ndarray:
         units = np.intersect1d(units, pool) if len(units) else pool  # no map yet: anywhere
         drop = np.union1d(drop, sorted(p.memory().live_units()))
     return units[~np.isin(units, drop)]
+
+
+class Sites(Sampler):
+    """Given places, WGS84 (lon, lat) points, labeled at the units they fall in, in order and
+    `batch_size` a round. A unit that has a label is not picked, also one from continue_from;
+    points off the imagery, or on a tile not arrived yet, are left out until they have imagery.
+    Put it first in `Pipeline.samplers` to label the places before the other samplers pick; as
+    the only sampler of a run without a trainer, the run labels the places and stops."""
+
+    def __init__(self, points):
+        self.points = [(float(lon), float(lat)) for lon, lat in points]
+
+    def units(self, dataset) -> list[int]:
+        """The units with imagery that the points fall in, each once."""
+        units = [dataset.unit_of(lon, lat) for lon, lat in self.points]
+        units = [u for u in dict.fromkeys(units) if u is not None]
+        return [u for u, ok in zip(units, dataset.valid_at(units)) if ok]
+
+    def first(self, ctx: SampleContext, n: int) -> list[Pick]:
+        if ctx.project is None:  # inside `check`, which maps the points itself
+            return []
+        done = set(labeled_units(ctx).tolist())  # units asked again: a tile may have arrived
+        return [Pick(u) for u in self.units(ctx.project.pipeline.dataset) if u not in done]
+
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
+        return self.first(ctx, n)
 
 
 def scores(ctx: SampleContext, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

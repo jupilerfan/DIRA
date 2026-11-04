@@ -17,7 +17,7 @@ from dira import train as _train
 from dira.config import Config
 from dira.memory import Memory
 from dira.project import Project, timed
-from dira.stop import stop_check
+from dira.stop import ran_out, stop_check
 
 label = timed(_label.label, "label")
 train = timed(_train.train, "train")
@@ -50,13 +50,14 @@ def status(project: Project) -> dict:
 
 def iterate(project: Project) -> dict:
     """One full pass: label the open tasks, train when the run maps, check whether to stop, and
-    unless so sample the next batch; then the outputs of this iteration. A run starts with the
-    pipeline's sites, also after continue_from's labels, or without sites and without any task
-    yet with the samplers' first batch."""
+    unless so sample the next batch; then the outputs of this iteration. A run without any task
+    yet starts with the samplers' first batch, and so does a run without a map after
+    continue_from's labels. Samplers that return no pick, with no task open, end the run."""
     t = project.iteration
     out = {"iteration": t}
-    sites_due = project.pipeline.sites and not (project.it_dir(0) / "first.json").exists()
-    if not project.memory().tasks() or sites_due:  # sites also after continue_from's labels
+    # without a map continue_from's labels give nothing to do: the samplers pick from the start
+    due = not project.pipeline.makes_map and not (project.it_dir(0) / "first.json").exists()
+    if not project.memory().tasks() or due:
         project.progress(iteration=t, stage="first", finished=False, started=time.time())
         out["first"] = first(project)
     steps = [("label", label)]
@@ -69,6 +70,8 @@ def iterate(project: Project) -> dict:
     if not out["stop"]["stop"]:  # a run that stops asks no sampler: their picks would go unused
         stage(project, "sample")
         out["sample"] = sample(project)
+        if not any(out["sample"]["returned"].values()) and not project.memory().tasks("open"):
+            out["stop"] = ran_out(project, out["stop"], t)
     project.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(project, t)
     project.tidy()

@@ -3,7 +3,8 @@
 
 """Stop rule: the map stopped changing (under `eps` of its units changed class, `WINDOW`
 iterations in a row), or a cap on labels or iterations. With `early_stop` off only the caps end
-a run. A pipeline without samplers stops once its sites are labeled, none of them open."""
+a run. Any run also stops when its samplers return no pick and no task is open (`ran_out`);
+picks DIRA cannot use, such as units off a tiled run's domain, keep it going to a cap."""
 
 from __future__ import annotations
 
@@ -40,12 +41,8 @@ def stop_check(project: Project) -> dict:
         out |= {"stop": True, "reason": f"label budget {k['n_max']} reached"}
     elif t >= k["max_iters"]:
         out |= {"stop": True, "reason": f"{k['max_iters']} iterations reached"}
-    elif not project.pipeline.samplers and (n_open := len(project.memory().tasks("open"))):
-        out["reason"] = f"{n_open} tasks are open: the next iteration labels them again"
-    elif not project.pipeline.samplers:
-        out |= {"stop": True, "reason": "the sites are labeled and no sampler picks more"}
     elif not project.pipeline.makes_map:
-        out["reason"] = "no map: the run goes to its label or iteration cap"
+        out["reason"] = "no map: the run goes on until its samplers pick nothing or a cap"
     elif not k.get("early_stop", True):
         out["reason"] = "early stop off: the run goes to its iteration cap"
     elif len(recent) == WINDOW and None not in recent and max(recent) < k["eps"]:
@@ -56,4 +53,12 @@ def stop_check(project: Project) -> dict:
     out["history"] = rows
     if rows:
         (project.it_dir(rows[-1]["iteration"]) / "stop.json").write_text(json.dumps(out, indent=1))
+    return out
+
+
+def ran_out(project: Project, out: dict, t: int) -> dict:
+    """Iteration `t`'s stop check once its samplers returned no pick and no task is open:
+    nothing is left to label."""
+    out = out | {"stop": True, "reason": "the samplers returned no pick and no task is open"}
+    (project.it_dir(t) / "stop.json").write_text(json.dumps(out, indent=1))
     return out

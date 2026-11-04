@@ -94,22 +94,23 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert wall < 90, wall
 
 
-def test_a_run_without_trainer_labels_its_sites_once_and_stops(tmp_path, world, monkeypatch):
+def test_a_run_without_trainer_labels_its_sites_in_batches_and_stops(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     ds = pipelinefile.load_pipeline(make_project_dir(tmp_path / "plain", world)).dataset
     units = [5, 700, 2000]
     sites = [ds.lonlat(u) for u in (5, 5, 700, 2000)] + [(0.0, 0.0)]  # a repeat, one off the grid
-    cfg = make_project_dir(tmp_path / "dira", world, sites=sites)
+    cfg = make_project_dir(tmp_path / "dira", world, sites=sites, labelers=2)
     rep = check.check(cfg)
     assert rep["ok"] and rep["sites"] == {"given": 5, "units": 3}
+    assert "Sites" not in rep["untested"]
     assert rep["pipeline"]["trainer"] is None and "encoder" not in rep["timings"]
     loop.create(cfg.run_root, cfg)
     p = Project(cfg.run_root)
     log = loop.run(p, 3)
-    assert len(log) == 1 and log[0]["stop"]["stop"] and "sample" not in log[0]
-    assert log[0]["first"]["sites"] == units and log[0]["first"]["skipped"] == 2
+    assert len(log) == 2 and log[0]["first"]["sites"] == units[:2]  # a batch is 2 labelers
+    assert log[0]["sample"]["next_sites"] == units[2:] and not log[0]["stop"]["stop"]
+    assert log[1]["stop"]["stop"] and "returned no pick" in log[1]["stop"]["reason"]
     assert sorted(p.labels()["unit"]) == units and "train" not in log[0]
-    assert log[0]["stop"]["history"][0]["n_labels"] == 3
     assert not list(p.root.glob("iterations/*/train.json"))
     out = Path(p.meta["out_dir"])
     assert not (out / export.FILES["map"]).exists() and (out / export.FILES["labels"]).exists()
@@ -118,18 +119,17 @@ def test_a_run_without_trainer_labels_its_sites_once_and_stops(tmp_path, world, 
     again = make_project_dir(tmp_path / "again", world, sites=more, continue_from=str(p.root))
     loop.create(again.run_root, again)
     log = loop.run(Project(again.run_root), 3)  # the imported labels stand in for their sites
-    assert log[0]["first"]["sites"] == [1500] and log[0]["first"]["already_labeled"] == 3
-    assert log[0]["label"]["labeled"] == 1 and log[0]["stop"]["stop"]
-    small = config.trial(cfg, labelers=2)
+    assert log[0]["first"]["sites"] == [1500] and log[0]["label"]["labeled"] == 1
+    assert len(log) == 1 and log[0]["stop"]["stop"]
+    small = config.trial(cfg, labelers=1)  # a trial's batch is its own labelers
     loop.create(small.run_root, small)
     log = loop.run(Project(small.run_root), 3)
-    assert log[0]["first"]["sites"] == units[:2] and log[0]["first"]["held_back"] == 1
-    assert log[0]["stop"]["stop"]
+    assert [r["label"]["n"] for r in log] == [1, 1] and log[1]["stop"]["stop"]
     tight = make_project_dir(tmp_path / "tight", world, sites=sites, labelers=1, max_iters=2)
-    assert any("exceed the label budget of 2" in w for w in check.check(tight)["warnings"])
+    assert any("labels at most 1 a round" in w for w in check.check(tight)["warnings"])
 
 
-def test_a_run_without_samplers_labels_its_failed_sites_again(tmp_path, world, monkeypatch):
+def test_a_run_without_trainer_labels_its_failed_sites_again(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     ds = pipelinefile.load_pipeline(make_project_dir(tmp_path / "plain", world)).dataset
     cfg = make_project_dir(tmp_path / "dira", world, sites=[ds.lonlat(u) for u in (5, 700)])
@@ -137,7 +137,7 @@ def test_a_run_without_samplers_labels_its_failed_sites_again(tmp_path, world, m
     monkeypatch.setenv("FAKE_MODE", "error")
     log = loop.run(Project(cfg.run_root), 1)
     assert log[0]["label"]["failed"] == 2 and not log[0]["stop"]["stop"]
-    assert log[0]["stop"]["reason"].startswith("2 tasks are open")
+    assert not log[0]["sample"]["tasks"]  # the failed sites are open tasks, not picked again
     monkeypatch.setenv("FAKE_MODE", "ok")
     log = loop.run(Project(cfg.run_root), 3)
     assert len(log) == 1 and log[0]["label"]["labeled"] == 2 and log[0]["stop"]["stop"]

@@ -4,9 +4,9 @@
 """Where to label next. After training, the pipeline's samplers pick the next batch, in order,
 each filling the slots the ones before left; the picks become the next iteration's label tasks,
 each naming its sampler, and `next.json` records them. The loop asks them only when the stop
-check lets the run go on. The run's first batch is the pipeline's sites, all of them (a trial's
-first `batch_size`), or without sites the samplers' `first` picks. A run without a trainer has
-no map, so it asks the samplers' `first` in every iteration."""
+check lets the run go on. Before the first map, `first` asks the samplers' `first` for the run's
+first batch. A run without a trainer has no map, so it asks the samplers' `first` in every
+iteration."""
 
 from __future__ import annotations
 
@@ -16,9 +16,7 @@ import numpy as np
 
 from dira import domain, meta
 from dira.project import Project
-from dira.samplers import Pick, SampleContext, fill, labeled_units
-
-SITES_CREATOR = "sites"  # the creator of the site tasks, where picks carry their sampler's name
+from dira.samplers import SampleContext, fill, labeled_units
 
 
 def context(project: Project, mapped: bool = True) -> SampleContext:
@@ -43,31 +41,19 @@ def post(project: Project, picks: list, iteration: int) -> tuple[list[int], dict
     return [int(p.location) for _, p in picks if p.location is not None], tasks
 
 
-def batch(project: Project, ctx: SampleContext) -> list:
+def batch(project: Project, ctx: SampleContext, returned: dict | None = None) -> list:
     mem = project.memory()
     n = int(project.k["batch_size"])
-    return fill(project.pipeline.samplers, ctx, project.candidates(), n, mem.live_units())
+    pool = project.candidates()
+    return fill(project.pipeline.samplers, ctx, pool, n, mem.live_units(), returned)
 
 
 def first(project: Project) -> dict:
-    """The run's first batch: every site of the pipeline with imagery, or without sites the
-    samplers' `first` picks (random units with imagery by default). Sites that continue_from's
-    labels cover are not labeled again, and a trial labels only its first `batch_size` sites."""
-    t, pipeline = project.iteration, project.pipeline
-    out: dict = {"iteration": t}
-    if pipeline.sites:
-        units = pipeline.site_units()
-        out["skipped"] = len(pipeline.sites) - len(units)  # off the imagery, or a unit's second
-        labeled = set(project.active_labels()["unit"].astype(int))
-        out["already_labeled"] = sum(u in labeled for u in units)
-        units = [u for u in units if u not in labeled]
-        if project.snapshot.project.get("trial"):
-            out["held_back"] = max(len(units) - int(project.k["batch_size"]), 0)
-            units = units[: int(project.k["batch_size"])]
-        picks = [(SITES_CREATOR, Pick(u)) for u in units]
-    else:
-        picks = batch(project, context(project, mapped=False))
-    out["sites"], out["tasks"] = post(project, picks, t)
+    """The run's first batch, before any map: the samplers' `first` picks (random units with
+    imagery by default) become this iteration's tasks."""
+    t = project.iteration
+    sites, tasks = post(project, batch(project, context(project, mapped=False)), t)
+    out = {"iteration": t, "sites": sites, "tasks": tasks}
     (project.it_dir() / "first.json").write_text(json.dumps(out, indent=1))
     return out
 
@@ -79,7 +65,8 @@ def sample(project: Project) -> dict:
     if pipeline.makes_map and not has_map:
         raise ValueError(f"iteration {t} has no map yet: run label and train before sample")
     ctx = context(project, mapped=has_map)
-    picks = batch(project, ctx)
+    returned: dict[str, int] = {}
+    picks = batch(project, ctx, returned)
     sites, tasks = post(project, picks, t + 1)
     fresh = [u for u in sites if u not in set(labeled_units(ctx).tolist())]
     out: dict = {
@@ -94,7 +81,7 @@ def sample(project: Project) -> dict:
             pipeline.classes[c]: int(n)
             for c, n in zip(*np.unique(got[got >= 0], return_counts=True))
         }
-    out |= {"next_sites": sorted(set(sites)), "tasks": tasks}
+    out |= {"next_sites": sorted(set(sites)), "tasks": tasks, "returned": returned}
     (it / "next.json").write_text(json.dumps(out, indent=1))
     project.meta["iteration"] = t + 1
     project.save()

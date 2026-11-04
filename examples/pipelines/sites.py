@@ -1,7 +1,9 @@
 """One GeoTIFF, labeled only at the sites that `[project] sites` lists as [lon, lat]: no
-encoder, trainer or samplers, so the run makes no map and stops once the sites are labeled."""
+encoder or trainer, and the `Sites` sampler as the only one, so the run makes no map and stops
+once the sites are labeled."""
 
 from dira import Pipeline
+from dira.samplers import Sites
 from dira_examples.raster import RasterDataset
 
 
@@ -22,5 +24,5 @@ def build(cfg) -> Pipeline:
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
         datasets=[data],
-        sites=[(lon, lat) for lon, lat in p["sites"]],
+        samplers=[Sites([(lon, lat) for lon, lat in p["sites"]])],
     )

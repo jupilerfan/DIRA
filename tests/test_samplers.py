@@ -168,3 +168,31 @@ def test_a_stopping_iteration_asks_no_sampler(synthetic_project, monkeypatch):
     out = loop.iterate(p)
     assert out["stop"]["stop"] and "label budget" in out["stop"]["reason"]
     assert "sample" not in out and (p.it_dir(0) / "stop.json").exists()
+
+
+def test_a_run_stops_only_once_its_samplers_return_no_pick(synthetic_project, monkeypatch):
+    class Scripted(Sampler):
+        def __init__(self, rounds):
+            self.rounds = rounds
+
+        def pick(self, ctx, n):
+            return self.rounds.pop(0)
+
+        first = pick  # the run makes no map
+
+    p = synthetic_project
+    off = len(p.pipeline.dataset.valid_units) + 5  # off the grid: DIRA drops it
+    p.pipeline.encoder = p.pipeline.trainer = None
+    p.pipeline.samplers = [Scripted([[Pick(3)], [], [Pick(off)], []])]
+    monkeypatch.setattr(loop, "label", lambda project: {})  # tasks stay open until done here
+    first = loop.iterate(p)
+    assert not first["stop"]["stop"] and not first["sample"]["returned"]["Scripted"]  # 3 is open
+    m = Memory(p.root)
+    task = m.tasks("open")[0]
+    m.claim(task.id, "j0")
+    m.done(task.id, "j0", "label: water (high).")
+    dropped = loop.iterate(p)  # a pick DIRA cannot use keeps the run going
+    assert not dropped["stop"]["stop"] and not dropped["sample"]["tasks"]
+    out = loop.iterate(p)
+    assert out["stop"]["stop"] and "returned no pick" in out["stop"]["reason"]
+    assert (p.it_dir(2) / "stop.json").exists() and not p.pipeline.samplers[0].rounds

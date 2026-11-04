@@ -16,6 +16,7 @@ from dira import pipelinefile, read
 from dira.config import Config, constants_for
 from dira.core import Pipeline
 from dira.dataset import Dataset
+from dira.samplers import Sites
 
 BUDGET = {"read_s": 0.5, "view_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
 
@@ -246,28 +247,34 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
         if name_of(s) not in returned:
             returned[name_of(s)] = len(picks_of(s, ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
-    if n and not picked and pipeline.makes_map:  # without a map `first` needs the run: untested
+    # without a map `first` needs the run, and `Sites` picks only in a run: both stay untested
+    if n and not picked and pipeline.makes_map and "sites" not in out:
         raise ValueError("no sampler picked a unit")
     names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
     before = replace(ctx, predicted_probs=None, features=None)  # the first batch, before a map
     out["sampler"]["first"] = len(fill(pipeline.samplers, before, cand, n))
-    # a sampler that needs the run (an agent, its files) picks nothing here
-    out["untested"] += [name for name in names if not returned[name]]
+    # a sampler that needs the run (an agent, its files) picks nothing here; `_sites` checks Sites
+    out["untested"] += [
+        name
+        for name, s in zip(names, pipeline.samplers)
+        if not returned[name] and not isinstance(s, Sites)
+    ]
 
 
-def _sites(pipeline: Pipeline, out: dict, n_max: int) -> None:
-    units = pipeline.site_units()
-    n = len(pipeline.sites)
+def _sites(sites: Sites, pipeline: Pipeline, out: dict, k: dict) -> None:
+    units = sites.units(pipeline.dataset)
+    n = len(sites.points)
     out["sites"] = {"given": n, "units": len(units)}
     if not units:
         raise ValueError("no site falls on a unit with imagery")
     if len(units) < n:
         out["warnings"].append(f"{n - len(units)} sites are off the imagery or share a unit")
-    if len(units) > n_max:
+    batch, iters, n_max = int(k["batch_size"]), int(k["max_iters"]), int(k["n_max"])
+    if len(units) > min(batch * iters, n_max):
         out["warnings"].append(
-            f"{len(units)} sites exceed the label budget of {n_max}: the run labels them all, "
-            "then stops before any sampler picks"
+            f"{len(units)} sites, but the run labels at most {batch} a round for {iters} rounds "
+            f"and {n_max} in all: raise labelers or max_iters to label them all"
         )
 
 
@@ -304,12 +311,14 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             X = _encoder(pipeline, out, pool)
             step = "trainer"
             _trainer(pipeline, X, out, n_fake, pool)
-        if pipeline.sites:
+        sites = [s for s in pipeline.samplers if isinstance(s, Sites)]
+        if sites:
             step = "sites"
-            _sites(pipeline, out, int(constants_for(cfg)["n_max"]))
-        if pipeline.samplers:
-            step = "samplers"
-            _sampler(pipeline, X, out, pool)
+            k = constants_for(cfg)
+            for s in sites:
+                _sites(s, pipeline, out, k)
+        step = "samplers"
+        _sampler(pipeline, X, out, pool)
     except Exception as exc:  # the report is the point; every failure is named
         tb = traceback.format_exc(limit=-3)
         out["errors"].append(f"{step}: {type(exc).__name__}: {exc}\n{tb}")

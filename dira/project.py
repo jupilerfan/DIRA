@@ -224,9 +224,13 @@ class Project:
 
     def candidates(self) -> np.ndarray:
         """Units a sampler may pick from: the valid units; on a tiled grid those of this
-        iteration's domain."""
+        iteration's domain, or of every arrived tile in a run without a map, which encodes
+        nothing and so needs no domain."""
         if not self.tiled:
             return self.pipeline.dataset.valid_units
+        if not self.pipeline.makes_map:
+            ds = self.pipeline.dataset
+            return ds.units_of_tiles(ds.tile_ids())
         from dira.domain import DOMAIN
 
         path = self.it_dir() / DOMAIN

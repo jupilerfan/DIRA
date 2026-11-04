@@ -276,6 +276,17 @@ def _sites(sites: Sites, pipeline: Pipeline, out: dict, k: dict) -> None:
             f"{len(units)} sites, but the run labels at most {batch} a round for {iters} rounds "
             f"and {n_max} in all: raise labelers or max_iters to label them all"
         )
+    ds = pipeline.dataset
+    if ds.tiled and pipeline.makes_map:
+        ids, _, at = ds.tile_lookup(units)
+        full = set(ds.full_tiles())
+        clipped = sum(ids[j] not in full for j in at if j >= 0)
+        if clipped or k["max_tiles"]:
+            out["warnings"].append(
+                "a tiled run that maps labels a site only once the iteration's tiles include it: "
+                f"max_tiles {k['max_tiles'] or 'off'}, {clipped} sites on tiles the area clips, "
+                "which the first iteration leaves out"
+            )
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:

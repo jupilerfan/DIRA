@@ -194,13 +194,16 @@ with 4 labelers take 10 iterations, and sites count against the label budget lik
 label. Put it first in `Pipeline.samplers` to label the sites before the other samplers pick.
 A site whose job failed stays an open task and is labeled again in the next iteration. A site
 on a tile that has not arrived waits for it: a run that stopped before then labels it when
-started again. `dira check` warns when the caps leave sites unlabeled.
+started again. On a tiled grid, a run that maps labels a site only once the iteration's tiles
+include it: with `max_tiles` that can take many iterations, and the first iteration maps only
+tiles the area does not clip. `dira check` warns when the caps leave sites unlabeled.
 
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
-makes no map and no `map.tif`, and its samplers get `first` every iteration. Any run stops
-when its samplers return no pick and no task is open, so a run with only `Sites` stops once its
-sites are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks DIRA cannot use,
-such as a site off a mapping run's tiles, keep the run going.
+makes no map and no `map.tif`, and its samplers get `first` every iteration. On a tiled grid it
+encodes nothing, so its samplers may pick on every arrived tile and `max_tiles` does not apply.
+Any run stops when its samplers return no pick and no task is open, so a run with only `Sites`
+stops once its sites are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks
+DIRA cannot use, such as a site off a mapping run's tiles, keep the run going.
 
 ### Trainer: learn from the labels
 

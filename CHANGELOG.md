@@ -24,7 +24,8 @@ All notable changes to DIRA are listed here. The format follows
 - `Pipeline.encoder` and `Pipeline.trainer` are optional, as a pair: a pipeline with neither
   only labels. Its run skips `train`, makes no map and writes no `map.tif`, and the samplers get
   `first` every iteration.
-- A run stops when its samplers return no pick and no task is open.
+- A run stops when its samplers return no pick and no task is open. On a tiled grid, a run
+  without a map may pick on every arrived tile; `max_tiles` caps only the tiles a run maps.
 - A trial ignores the big run's `[advanced]` `batch_size`, `workers`, `n_max` and `max_iters`,
   so only its own `iters` and `labelers` size it.
 - `examples/pipelines/sites.py`: one GeoTIFF labeled only at the sites in `[project] sites`.

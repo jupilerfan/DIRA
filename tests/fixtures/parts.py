@@ -258,8 +258,8 @@ def build(cfg) -> Pipeline:
         description=p.get("description", ""),
         stretch=p.get("stretch"),
     )
-    if "sites" in p:  # a run that only labels these points
-        sites = [Sites([(lon, lat) for lon, lat in p["sites"]])]
+    sites = [Sites([(lon, lat) for lon, lat in p["sites"]])] if "sites" in p else []
+    if sites and not p.get("maps"):  # a run that only labels these points
         return Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data], samplers=sites)
     return Pipeline(
         name=cfg.name,
@@ -268,7 +268,7 @@ def build(cfg) -> Pipeline:
         datasets=[data],
         encoder=UnitMeans(data),
         trainer=Forest(),
-        samplers=[Asker(), Disputed(), LeastSure()],
+        samplers=sites or [Asker(), Disputed(), LeastSure()],
     )
 
 

@@ -25,10 +25,10 @@ ASK_SCHEMA = {
     "required": ["score"],
 }
 LABEL_PROMPT = (
-    "Correctly label one location so that we build an excellent map of demo.\n\n"
-    "Classes: water, forest, field, built, or unknown.\n\n"
+    "Correctly annotate one task so that we build an excellent map of demo.\n\n"
     "# Brief\nA stub.\n# Your task\nM0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n\n"
-    "# How to work\nLabel the square outlined in red."
+    "# What to answer\nClasses: water, forest, field, built, or unknown.\n"
+    "Label the square outlined in red.\n\n# How to work\n"
 )
 
 
@@ -136,7 +136,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch, stub):
         assert 'mcp_servers.unit.default_tools_approval_mode="approve"' in confs
         assert "mcp_servers.unit.required=true" in confs
         assert f'mcp_servers.unit.url="{stub.url}"' in confs
-        assert argv[1].startswith("Correctly label one location")  # prompt first, before -i
+        assert argv[1].startswith("Correctly annotate one task")  # prompt first, before -i
         assert res.tokens == {
             "input": 1000,
             "output": 500,

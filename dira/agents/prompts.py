@@ -1,7 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The labeler prompt; the pipeline's annotator gives the task's rule and the answer's schema."""
+"""The labeler prompt, in sections: the run's purpose, the task, what to answer (the pipeline's
+annotator) and how to work."""
 
 from __future__ import annotations
 
@@ -17,8 +18,7 @@ READ_RULE = (
 )
 TASK_RULE = (
     "Your task may carry a hint from the sampler that posted it: what to look for. A task at a "
-    "labeled location lists its earlier labels: decide from the imagery whether they hold, and "
-    "answer the class you see.\n"
+    "labeled location lists its earlier labels.\n"
 )
 REGION_RULE = (
     "Your task has no site yet: it names a region, its view. Move through views inside it to "
@@ -61,25 +61,25 @@ CAPABILITIES = {
 ROLES = {"labeler": tuple(CAPABILITIES), "sampler": ("web",)}
 
 
-def class_line(pipeline: Pipeline) -> str:
-    """The answers a labeler may give: the classes, or unknown."""
-    return f"Classes: {', '.join(pipeline.classes)}, or unknown."
-
-
 def labeler(
     pipeline: Pipeline,
     briefing: str,
     region: bool = False,
     capabilities: tuple[str, ...] = tuple(CAPABILITIES),
 ) -> str:
-    """The prompt of a labeler whose task `briefing` gives; the region rule only for a task
-    without a site (`region`), the one job that gets `pin`; the annotator's rule; a
-    capability's rule only when the run has it."""
-    rules = READ_RULE + TASK_RULE + (REGION_RULE if region else "") + pipeline.annotator.rule
+    """The prompt of a labeler whose task `briefing` gives: a map only when the pipeline makes
+    one; the annotator's instructions; the region rule only for a task without a site (`region`),
+    the one job that gets `pin`; a capability's rule only when the run has it."""
+    purpose = (
+        f"so that we build an excellent map of {pipeline.name}"
+        if pipeline.makes_map
+        else f"for {pipeline.name}"
+    )
+    rules = READ_RULE + TASK_RULE + (REGION_RULE if region else "")
     rules += "".join(c.rule for name, c in CAPABILITIES.items() if name in capabilities)
     return (
-        f"Correctly label one location so that we build an excellent map of {pipeline.name}.\n\n"
-        f"{class_line(pipeline)}\n\n"
+        f"Correctly annotate one task {purpose}.\n\n"
         f"{briefing}\n\n"
+        "# What to answer\n" + pipeline.annotator.instructions(pipeline) + "\n"
         "# How to work\n" + rules
     )

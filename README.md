@@ -208,18 +208,19 @@ DIRA cannot use, such as a site off a mapping run's tiles, keep the run going.
 
 ### Annotator: what a labeler answers
 
-An `Annotator` decides what a labeler makes of its task and how DIRA saves the answer. It
-declares the prompt's `rule` for the task and the `schema` of the job's answer, and its
-`ingest` turns one finished job into label rows and the note that closes the task.
+An `Annotator` decides what a labeler makes of its task and how DIRA saves the answer. Its
+`instructions` are the prompt's "What to answer" section, its `schema` shapes the job's answer,
+and its `ingest` turns one finished job into label rows and the note that closes the task.
 `Pipeline.annotator` defaults to `dira.Classify`, which asks for one class for the unit at the
-task's site. To change only the rule, subclass it:
+task's site. To add to its instructions, subclass it:
 
 ```python
 import dira
 
 
 class Careful(dira.Classify):
-    rule = dira.Classify.rule + "Answer unknown unless you can see the field's edges.\n"
+    def instructions(self, pipeline):
+        return super().instructions(pipeline) + "Answer unknown unless you see the field's edges.\n"
 
 
 # dira.Pipeline(..., annotator=Careful())

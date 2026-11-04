@@ -19,19 +19,21 @@ class Annotator(ABC):
     """
     One kind of annotation: what a labeler is asked to make of its task and how its answer is
     saved. Pass one as `Pipeline(annotator=...)`; the default is `dira.Classify`, one class for
-    the unit at the task's site. Declare:
+    the unit at the task's site. Declare `schema`, the JSON schema of the job's final answer,
+    and implement:
 
-    - `rule`: the labeler prompt's rule for the task.
-    - `schema`: the JSON schema of the job's final answer.
-
-    Implement `ingest(pipeline, res, unit, iteration, run_dir) -> (rows, note)`: the label rows
+    - `instructions(pipeline) -> str`: the prompt's "What to answer" section, everything the
+      labeler needs to know about the answer (the classes, how to decide).
+    - `ingest(pipeline, res, unit, iteration, run_dir) -> (rows, note)`: the label rows
     (`dira.project.LABEL_COLUMNS`) that one finished job `res` gives its task at `unit`, and the
     note that closes the task in the memory. `res.data` is the answer, checked against `schema`;
     a failed job never reaches `ingest`. `run_dir` is the job's directory, named by its id.
     """
 
-    rule: ClassVar[str]
     schema: ClassVar[dict[str, Any]]
+
+    @abstractmethod
+    def instructions(self, pipeline: Pipeline) -> str: ...
 
     @abstractmethod
     def ingest(
@@ -42,11 +44,6 @@ class Annotator(ABC):
 class Classify(Annotator):
     """One class, or unknown, for the unit at the center of the labeler's site."""
 
-    rule = (
-        "Label the square outlined in red at the center only, not its surroundings.\n"
-        "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
-        "Give a reason naming what you saw.\n"
-    )
     schema = {
         "type": "object",
         "properties": {
@@ -57,6 +54,16 @@ class Classify(Annotator):
         "required": ["label", "confidence", "reason"],
         "additionalProperties": False,
     }
+
+    def instructions(self, pipeline: Pipeline) -> str:
+        return (
+            f"Classes: {', '.join(pipeline.classes)}, or unknown.\n"
+            "Label the square outlined in red at the center only, not its surroundings.\n"
+            "If your task lists earlier labels, decide from the imagery whether they hold, and "
+            "answer the class you see.\n"
+            "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
+            "Give a reason naming what you saw.\n"
+        )
 
     def ingest(
         self, pipeline: Pipeline, res: Result, unit: int, iteration: int, run_dir: Path

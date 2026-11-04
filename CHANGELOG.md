@@ -28,14 +28,17 @@ All notable changes to DIRA are listed here. The format follows
   without a map may pick on every arrived tile; `max_tiles` caps only the tiles a run maps.
 - A trial ignores the big run's `[advanced]` `batch_size`, `workers`, `n_max` and `max_iters`,
   so only its own `iters` and `labelers` size it.
-- `dira.Annotator`: what a labeler is asked to make of its task (`rule`), the schema of its
-  answer (`schema`) and the label rows its answer gives (`ingest`). `Pipeline.annotator`
+- `dira.Annotator`: what a labeler is asked to make of its task (`instructions`), the schema
+  of its answer (`schema`) and the label rows its answer gives (`ingest`). `Pipeline.annotator`
   chooses one; the default, `dira.Classify`, labels one class per unit as before. `check`
   reports it.
 - `examples/pipelines/sites.py`: one GeoTIFF labeled only at the sites in `[project] sites`.
 
 ### Changed
 
+- The labeler prompt opens with "Correctly annotate one task", gives the annotator's
+  instructions in a "What to answer" section, and speaks of a map only when the pipeline
+  makes one.
 - DIRA assigns each labeler job its task before the job starts, and the prompt shows it under
   "# Your task". `claim_task` is gone, and so are the open-task list in the briefing, the
   preference order and the `unclaimed` count in the label summary. A region task's labeler

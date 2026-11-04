@@ -141,15 +141,17 @@ def test_labelers_that_never_reach_the_tool_server_stop_the_run(tmp_path, world,
     assert len(p.labels()) == 0 and p.iteration == 0
 
 
-def test_the_pipelines_annotator_sets_the_rule_the_schema_and_the_saved_rows(
+def test_the_pipelines_annotator_sets_the_instructions_the_schema_and_the_saved_rows(
     synthetic_project, tmp_path, monkeypatch
 ):
     from dira.annotator import Classify
     from tests.fixtures.fake_cli import install
 
     class Edges(Classify):
-        rule = "Answer unknown unless you can see the field's edges.\n"
         schema = {**Classify.schema, "title": "edges"}
+
+        def instructions(self, pipeline):
+            return "Classes: edge, or unknown.\n"
 
         def ingest(self, pipeline, res, unit, iteration, run_dir):
             rows, _ = super().ingest(pipeline, res, unit, iteration, run_dir)
@@ -162,6 +164,7 @@ def test_the_pipelines_annotator_sets_the_rule_the_schema_and_the_saved_rows(
     Memory(p.root).add("label", "", "system", 0, unit=3)
     assert label.label(p)["failed"] == 0
     prompt = (p.it_dir() / "runs" / "label" / "j0_00" / "prompt.md").read_text()
-    assert Edges.rule in prompt and Classify.rule not in prompt and '"title": "edges"' in prompt
+    assert "# What to answer\nClasses: edge, or unknown.\n\n# How to work" in prompt
+    assert "answer the class you see" not in prompt and '"title": "edges"' in prompt
     assert p.labels()["reason"].tolist() == ["edges"]
     assert Memory(p.root).tasks()[0].events[-1]["text"] == "edges at 3"

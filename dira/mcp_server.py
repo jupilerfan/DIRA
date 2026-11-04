@@ -261,8 +261,8 @@ def run(
 
     With `trial`, start a new small run of the same pipeline.py, `<name>-trial`: `iters`
     (2 by default, 2 or more), `labelers` (2 by default), and optionally another model or
-    effort. Without `trial`, start or resume the big run; `iters` caps this start, and the
-    other values are trial only.
+    effort. A trial labels only its first `labelers` sites. Without `trial`, start or resume
+    the big run; `iters` caps this start, and the other values are trial only.
     """
     cfg = config.load(home())
     if not cfg.pipeline_path.exists():

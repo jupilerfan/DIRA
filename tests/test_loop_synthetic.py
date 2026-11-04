@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dira import check, export, loop, pipelinefile, summary
+from dira import check, config, export, loop, pipelinefile, summary
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 from dira.project import Project
@@ -120,3 +120,8 @@ def test_a_run_without_trainer_labels_its_sites_once_and_stops(tmp_path, world, 
     log = loop.run(Project(again.run_root), 3)  # the imported labels stand in for their sites
     assert log[0]["first"]["sites"] == [1500] and log[0]["first"]["already_labeled"] == 3
     assert log[0]["label"]["labeled"] == 1 and log[0]["stop"]["stop"]
+    small = config.trial(cfg, labelers=2)
+    loop.create(small.run_root, small)
+    log = loop.run(Project(small.run_root), 3)
+    assert log[0]["first"]["sites"] == units[:2] and log[0]["first"]["held_back"] == 1
+    assert log[0]["stop"]["stop"]

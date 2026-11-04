@@ -4,9 +4,9 @@
 """Where to label next. After training, the pipeline's samplers pick the next batch, in order,
 each filling the slots the ones before left; the picks become the next iteration's label tasks,
 each naming its sampler, and `next.json` records them. The loop asks them only when the stop
-check lets the run go on. The run's first batch is the pipeline's sites, all of them, or without
-sites the samplers' `first` picks. A run without a trainer has no map, so it asks the samplers'
-`first` in every iteration."""
+check lets the run go on. The run's first batch is the pipeline's sites, all of them (a trial's
+first `batch_size`), or without sites the samplers' `first` picks. A run without a trainer has
+no map, so it asks the samplers' `first` in every iteration."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def batch(project: Project, ctx: SampleContext) -> list:
 def first(project: Project) -> dict:
     """The run's first batch: every site of the pipeline with imagery, or without sites the
     samplers' `first` picks (random units with imagery by default). Sites that continue_from's
-    labels cover are not labeled again."""
+    labels cover are not labeled again, and a trial labels only its first `batch_size` sites."""
     t, pipeline = project.iteration, project.pipeline
     out: dict = {"iteration": t}
     if pipeline.sites:
@@ -61,6 +61,9 @@ def first(project: Project) -> dict:
         labeled = set(project.active_labels()["unit"].astype(int))
         out["already_labeled"] = sum(u in labeled for u in units)
         units = [u for u in units if u not in labeled]
+        if project.snapshot.project.get("trial"):
+            out["held_back"] = max(len(units) - int(project.k["batch_size"]), 0)
+            units = units[: int(project.k["batch_size"])]
         picks = [(SITES_CREATOR, Pick(u)) for u in units]
     else:
         picks = batch(project, context(project, mapped=False))

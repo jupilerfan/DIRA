@@ -8,12 +8,15 @@ All notable changes to DIRA are listed here. The format follows
 
 ### Added
 
-- `[labeler] capabilities` in config.toml (set by `setup(capabilities=...)` or
-  `dira setup --capabilities`) chooses what labelers may do beyond reading and labeling: `web`
-  (the CLI's web search and fetch), `memory` (`read_memory`, and the count of notes in view
-  captions) and `notes` (`write_memory`). All three are on by default. A capability that is off
-  leaves its tool off the tool server and its rule out of the prompt. `Job.web` turns each CLI's
-  web tools on or off; sampler `ask` jobs keep the web.
+- `[labeler] capabilities` in config.toml (set by `setup(labeler_capabilities=...)`
+  or `dira setup --labeler-capabilities`) chooses what labelers may do beyond reading and
+  labeling: `web` (the CLI's web search and fetch), `memory` (`read_memory`, and the count of
+  notes in view captions) and `notes` (`write_memory`). All three are on by default. A
+  capability that is off leaves its tool off the tool server and its rule out of the prompt.
+  `Job.web` turns each CLI's web tools on or off.
+- `[sampler] capabilities` (`--sampler-capabilities`) does the same for a sampler's `ask` jobs,
+  which have no DIRA tools: `web` or nothing, `web` by default. `SampleContext.capabilities`
+  lists it, and the example judge says it may search the web only when it can.
 - `Pipeline.sites`: WGS84 points the first iteration labels, all of them, before any sampler
   picks. Without samplers the run stops once they are labeled. `check` reports how many sites
   fall on units with imagery.

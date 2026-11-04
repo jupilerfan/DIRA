@@ -72,6 +72,9 @@ CAPABILITIES = {
     "memory": Capability(("read_memory",), MEMORY_RULE),
     "notes": Capability(("write_memory",), NOTE_RULE),
 }
+# the capabilities each agent role can have, all on by default; a sampler's `ask` job has no
+# DIRA tools, so only the web
+ROLES = {"labeler": tuple(CAPABILITIES), "sampler": ("web",)}
 
 
 def class_line(pipeline: Pipeline) -> str:

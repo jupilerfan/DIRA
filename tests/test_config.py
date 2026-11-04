@@ -119,9 +119,13 @@ def test_capabilities_keep_known_names_in_order(tmp_path, monkeypatch):
     home = tmp_path / "dira"
     project = {"imagery": ["a.tif"], "classes": ["x", "y"]}
     config.save(home, project=project, labeler={"capabilities": ["notes", "web"]})
-    assert config.constants_for(config.load(home))["capabilities"] == ["web", "notes"]
-    typo = {"labeler": {"capabilities": []}, "advanced": {"capabilities": ["memroy"]}}
+    k = config.constants_for(config.load(home))
+    assert k["labeler_capabilities"] == ["web", "notes"] and k["sampler_capabilities"] == ["web"]
+    typo = {"labeler": {"capabilities": []}, "advanced": {"labeler_capabilities": ["memroy"]}}
     for bad in ({"labeler": {"capabilities": ["web", "browse"]}}, typo):
         config.save(home, **bad)
         with pytest.raises(ValueError, match="capabilities must list some of web, memory, notes"):
             config.constants_for(config.load(home))
+    config.save(tmp_path / "s", project=project, sampler={"capabilities": ["notes"]})
+    with pytest.raises(ValueError, match=r"\[sampler\] capabilities must list some of web:"):
+        config.constants_for(config.load(tmp_path / "s"))

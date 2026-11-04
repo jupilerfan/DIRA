@@ -99,8 +99,12 @@ capabilities = ["web", "memory", "notes"]  # web search and fetch, read notes, w
 
 Without `memory`, the tool server leaves out `read_memory`, the prompt leaves out its rule,
 and view captions leave out the count of notes. Without `notes`, it leaves out `write_memory`
-and its rule. Without `web`, the CLI's web tools are off. `dira setup --capabilities` and the
-`setup` tool set the list; an existing run keeps the list it was created with.
+and its rule. Without `web`, the CLI's web tools are off. `dira setup --labeler-capabilities`
+and the `setup` tool set the list; an existing run keeps the list it was created with.
+
+A sampler's agent jobs (`ctx.ask`) have no DIRA tools, so `[sampler] capabilities` has only
+`web`, on by default; `--sampler-capabilities ""` turns it off. A sampler reads the list from
+`ctx.capabilities` to write its prompt; the example judge mentions the web only when it's on.
 
 Starting an existing run resumes it without repeating finished jobs, with the settings it was
 created with: to map the same imagery differently, give the new run its own `name`. A trial run
@@ -219,7 +223,8 @@ dollars only where the CLI reports it (Claude Code does).
 DIRA runs your coding CLI unattended, many jobs at once, so each job gets only DIRA's own tools:
 `read`, `pin` for a region task, and `read_memory` and `write_memory` when `[labeler]
 capabilities` has `memory` and `notes`. It also gets the CLI's web search and page fetch unless
-`capabilities` leaves out `web`. DIRA's tool server serves its tools over HTTP
+`capabilities` leaves out `web`. A sampler's `ask` job gets none of DIRA's tools, and the web
+unless `[sampler] capabilities` leaves it out. DIRA's tool server serves its tools over HTTP
 on `127.0.0.1`, with a token for each job. No job gets a shell or file edits:
 
 | CLI | How |

@@ -57,6 +57,10 @@ class SampleContext:
             return None
         return p.ask(prompt, schema, image)
 
+    @property
+    def capabilities(self) -> tuple[str, ...]:
+        return () if self.project is None else self.project.capabilities("sampler")
+
 
 class Sampler(ABC):
     """
@@ -82,10 +86,11 @@ class Sampler(ABC):
     `confidence`, `reason`, `iteration`, `dropped` for a unit's older labels, ...), and `project`:
     the whole run, for anything else (config `project.k`, the dataset `project.pipeline.dataset`,
     the trainer `project.pipeline.trainer`, memory, files). `ctx.ask(prompt, schema, image)` runs
-    one agent job on the run's CLI, for a sampler that needs a VLM. `project` is `None` inside
-    `check`, where a sampler that needs it returns nothing. Put a sampler's own settings, such as
-    a minimum distance, in its constructor. `dira.samplers.open_units(ctx)` lists the unlabeled
-    units a new task can go to.
+    one agent job on the run's CLI, for a sampler that needs a VLM; `ctx.capabilities` lists what
+    that job may do (`"web"`, from `[sampler] capabilities`), for its prompt. `project` is `None`
+    inside `check`, where a sampler that needs it returns nothing. Put a sampler's own settings,
+    such as a minimum distance, in its constructor. `dira.samplers.open_units(ctx)` lists the
+    unlabeled units a new task can go to.
 
     ```python
     from dira import Pick, Sampler

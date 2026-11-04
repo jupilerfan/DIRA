@@ -118,8 +118,9 @@ last batch can go past it.
 
 ## Customize DIRA
 
-DIRA ships the contracts of the loop's parts and no implementation of them: your assistant
-writes each part for your task in `dira/pipeline.py`. The `dira://contracts` resource has the
+DIRA ships the contracts of the loop's parts and, apart from the `Sites` sampler and the
+`Classify` annotator, no implementation of them: your assistant writes each part for your task
+in `dira/pipeline.py`. The `dira://contracts` resource has the
 full reference. [examples/](examples/README.md) holds parts that earlier versions shipped, as
 code to read or copy, not to import.
 
@@ -204,6 +205,25 @@ encodes nothing, so its samplers may pick on every arrived tile and `max_tiles` 
 Any run stops when its samplers return no pick and no task is open, so a run with only `Sites`
 stops once its sites are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks
 DIRA cannot use, such as a site off a mapping run's tiles, keep the run going.
+
+### Annotator: what a labeler answers
+
+An `Annotator` decides what a labeler makes of its task and how DIRA saves the answer. It
+declares the prompt's `rule` for the task and the `schema` of the job's answer, and its
+`ingest` turns one finished job into label rows and the note that closes the task.
+`Pipeline.annotator` defaults to `dira.Classify`, which asks for one class for the unit at the
+task's site. To change only the rule, subclass it:
+
+```python
+import dira
+
+
+class Careful(dira.Classify):
+    rule = dira.Classify.rule + "Answer unknown unless you can see the field's edges.\n"
+
+
+# dira.Pipeline(..., annotator=Careful())
+```
 
 ### Trainer: learn from the labels
 

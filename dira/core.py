@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from dira.annotator import Annotator, Classify
 from dira.dataset import Dataset
 from dira.samplers import Sampler
 
@@ -62,6 +63,7 @@ class Pipeline:
     trainer: Trainer | None = None
     samplers: list[Sampler] = field(default_factory=list)  # asked in order; picks fill the batch
     colors: list[str] = field(default_factory=list)
+    annotator: Annotator = field(default_factory=Classify)  # what a labeler makes of its task
 
     def __post_init__(self):
         if (self.encoder is None) != (self.trainer is None):

@@ -13,7 +13,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from dira import Dataset, Encoder, Sampler, Trainer, config, facts, runctl
+from dira import Annotator, Dataset, Encoder, Sampler, Trainer, config, facts, runctl
 from dira import check as _check
 from dira.agents import runners
 
@@ -57,8 +57,9 @@ def section(cls: type) -> str:
 SKELETON = """\
 # DIRA interface reference
 
-Define `build(cfg) -> dira.Pipeline` in `dira/pipeline.py`. DIRA ships the interfaces below and
-no implementation of them: write each part for the task. `cfg` is a `dira.config.Config`:
+Define `build(cfg) -> dira.Pipeline` in `dira/pipeline.py`. DIRA ships the interfaces below and,
+apart from `dira.samplers.Sites` and the default annotator `dira.Classify`, no implementation of
+them: write each part for the task. `cfg` is a `dira.config.Config`:
 `cfg["project"]` is the `[project]` section of `dira/config.toml`, `cfg.imagery` the saved
 imagery paths (files, folders or patterns), `cfg.image` the first of them, `cfg.name` the run
 name, and `cfg.cache_dir` a folder for caches.
@@ -110,7 +111,7 @@ BRIEF_AND_MORE = """\
 dira://contracts/more covers tiled datasets: a map built tile by tile, never as one array.
 """
 CONTRACTS = "\n".join(
-    [SKELETON, *map(section, (Dataset, Encoder, Trainer, Sampler)), BRIEF_AND_MORE]
+    [SKELETON, *map(section, (Dataset, Encoder, Trainer, Sampler, Annotator)), BRIEF_AND_MORE]
 )
 MORE = """\
 # DIRA interface reference: more

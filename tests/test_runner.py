@@ -13,8 +13,8 @@ import pytest
 from PIL import Image
 
 from dira.agents import runners
-from dira.agents.prompts import LABEL_SCHEMA
 from dira.agents.runner import Job, McpSpec, kill_live, read_jsonl, run_job
+from dira.annotator import Classify
 from tests.fixtures.fake_cli import CLIS, calls, install
 from tests.fixtures.stub_unit_server import Stub
 
@@ -53,7 +53,7 @@ def labeler(tmp_path, stub, name="j1"):
     token = uuid.uuid4().hex
     stub.bind(token, run_dir)
     mcp = McpSpec(url=stub.url, headers=(("X-Dira-Session", token),))
-    return Job(LABEL_PROMPT, run_dir, LABEL_SCHEMA, mcp=mcp, tools=TOOLS)
+    return Job(LABEL_PROMPT, run_dir, Classify.schema, mcp=mcp, tools=TOOLS)
 
 
 def ask(tmp_path, name="ask"):
@@ -106,7 +106,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch, stub):
     elif cli == "claude":
         assert after(argv, "--model") == "sonnet" and after(argv, "--effort") == "high"
         assert after(argv, "--output-format") == "stream-json" and "--verbose" in argv
-        assert json.loads(after(argv, "--json-schema")) == LABEL_SCHEMA
+        assert json.loads(after(argv, "--json-schema")) == Classify.schema
         assert after(argv, "--mcp-config") == str(job.run_dir / "mcp.json")
         assert "--strict-mcp-config" in argv and "--bare" not in argv
         assert after(argv, "--allowedTools") == "WebSearch,WebFetch,mcp__unit__*"

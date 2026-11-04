@@ -1,0 +1,81 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+"""What a labeler is asked to make of its task and how its answer is saved. `Classify`, one
+class for the unit at the task's site, is every pipeline's default annotator."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar, cast
+
+if TYPE_CHECKING:
+    from dira.agents.runner import Result
+    from dira.core import Pipeline
+
+
+class Annotator(ABC):
+    """
+    One kind of annotation: what a labeler is asked to make of its task and how its answer is
+    saved. Pass one as `Pipeline(annotator=...)`; the default is `dira.Classify`, one class for
+    the unit at the task's site. Declare:
+
+    - `rule`: the labeler prompt's rule for the task.
+    - `schema`: the JSON schema of the job's final answer.
+
+    Implement `ingest(pipeline, res, unit, iteration, run_dir) -> (rows, note)`: the label rows
+    (`dira.project.LABEL_COLUMNS`) that one finished job `res` gives its task at `unit`, and the
+    note that closes the task in the memory. `res.data` is the answer, checked against `schema`;
+    a failed job never reaches `ingest`. `run_dir` is the job's directory, named by its id.
+    """
+
+    rule: ClassVar[str]
+    schema: ClassVar[dict[str, Any]]
+
+    @abstractmethod
+    def ingest(
+        self, pipeline: Pipeline, res: Result, unit: int, iteration: int, run_dir: Path
+    ) -> tuple[list[dict], str]: ...
+
+
+class Classify(Annotator):
+    """One class, or unknown, for the unit at the center of the labeler's site."""
+
+    rule = (
+        "Label the square outlined in red at the center only, not its surroundings.\n"
+        "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
+        "Give a reason naming what you saw.\n"
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "label": {"type": "string"},
+            "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+            "reason": {"type": "string"},
+        },
+        "required": ["label", "confidence", "reason"],
+        "additionalProperties": False,
+    }
+
+    def ingest(
+        self, pipeline: Pipeline, res: Result, unit: int, iteration: int, run_dir: Path
+    ) -> tuple[list[dict], str]:
+        data = cast(dict, res.data)
+        answer = str(data["label"]).strip()
+        row = {
+            "unit": int(unit),
+            "label": pipeline.codes().get(answer.lower(), -1),
+            "answer": answer,
+            "confidence": data["confidence"],
+            "reason": data["reason"],
+            "iteration": iteration,
+            "dropped": False,
+            "job": run_dir.name,
+        }
+        return [row], self.note(row)
+
+    @staticmethod
+    def note(row: dict) -> str:
+        """The memory note of one label row."""
+        return f"label: {row['answer']} ({row['confidence']}). {row['reason']}"

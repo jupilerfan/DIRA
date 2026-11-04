@@ -34,7 +34,7 @@ The [README](README.md) explains what DIRA does. Here is where to start reading:
 
 | Area | Files |
 |---|---|
-| Contracts users implement | `dira/core.py` (Encoder, Trainer, Pipeline), `dira/dataset.py`, `dira/samplers/__init__.py` |
+| Contracts users implement | `dira/core.py` (Encoder, Trainer, Pipeline), `dira/dataset.py`, `dira/samplers/__init__.py`, `dira/annotator.py` |
 | What the coding assistant calls | `dira/mcp_server.py` (MCP tools), `dira/cli.py` (the same steps as commands) |
 | The loop | `dira/loop.py` runs label, train and sample; `dira/runctl.py` starts and stops runs |
 | Labeling | `dira/label.py`, `dira/agents/` (one runner per CLI, the tool server labelers use, prompts) |

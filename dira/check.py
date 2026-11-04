@@ -311,6 +311,7 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             "classes": pipeline.classes,
             "encoder": type(pipeline.encoder).__name__ if pipeline.makes_map else None,
             "trainer": type(pipeline.trainer).__name__ if pipeline.makes_map else None,
+            "annotator": type(pipeline.annotator).__name__,
             "path": str(cfg.pipeline_path),
         }
         step = "dataset"

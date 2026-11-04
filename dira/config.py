@@ -162,6 +162,7 @@ def save(config_dir: Path, **sections: dict) -> Path:
 
 
 TRIAL = {"max_iters": 2, "labelers": 2}  # the default trial: every part runs once
+SIZE_KEYS = ("batch_size", "workers", "n_max", "max_iters")  # a trial's own, from its knobs
 
 
 def trial(
@@ -171,7 +172,8 @@ def trial(
     labeler_model: str | None = None,
     effort: str | None = None,
 ) -> Config:
-    """`cfg` as a small run of its own, `<name>-trial`: the same pipeline.py. The samplers'
+    """`cfg` as a small run of its own, `<name>-trial`: the same pipeline.py, sized only by its
+    own `iters` and `labelers`, so the big run's `[advanced]` sizes stay out. The samplers'
     `pick` acts only between iterations, so a trial has 2 or more."""
     n = TRIAL["max_iters"] if iters is None else int(iters)
     if n < 2:
@@ -184,7 +186,9 @@ def trial(
     }
     run = {"labeler_model": labeler_model, "effort": effort}
     run = {k: v for k, v in run.items() if v}
-    return Config(cfg.project_dir, merge(cfg.data, {"project": project, "runner": run}), cfg.layers)
+    data = merge(cfg.data, {"project": project, "runner": run})
+    data["advanced"] = {k: v for k, v in data.get("advanced", {}).items() if k not in SIZE_KEYS}
+    return Config(cfg.project_dir, data, cfg.layers)
 
 
 def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:

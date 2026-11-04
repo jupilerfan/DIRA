@@ -108,7 +108,7 @@ A sampler's agent jobs (`ctx.ask`) have no DIRA tools, so `[sampler] capabilitie
 
 Starting an existing run resumes it without repeating finished jobs, with the settings it was
 created with: to map the same imagery differently, give the new run its own `name`. A trial run
-is `<name>-trial` and starts fresh each time.
+is `<name>-trial`, starts fresh each time and is sized only by its own `iters` and `labelers`.
 
 `[project] labelers` is how many tasks each iteration labels, and `max_iters` caps the
 iterations. The label budget, `labelers × max_iters` unless `[advanced] n_max` sets it, counts

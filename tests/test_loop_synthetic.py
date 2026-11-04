@@ -125,6 +125,8 @@ def test_a_run_without_trainer_labels_its_sites_once_and_stops(tmp_path, world, 
     log = loop.run(Project(small.run_root), 3)
     assert log[0]["first"]["sites"] == units[:2] and log[0]["first"]["held_back"] == 1
     assert log[0]["stop"]["stop"]
+    tight = make_project_dir(tmp_path / "tight", world, sites=sites, labelers=1, max_iters=2)
+    assert any("exceed the label budget of 2" in w for w in check.check(tight)["warnings"])
 
 
 def test_a_run_without_samplers_labels_its_failed_sites_again(tmp_path, world, monkeypatch):

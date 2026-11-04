@@ -13,7 +13,7 @@ from dataclasses import replace
 import numpy as np
 
 from dira import pipelinefile, read
-from dira.config import Config
+from dira.config import Config, constants_for
 from dira.core import Pipeline
 from dira.dataset import Dataset
 
@@ -256,7 +256,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     out["untested"] += [name for name in names if not returned[name]]
 
 
-def _sites(pipeline: Pipeline, out: dict) -> None:
+def _sites(pipeline: Pipeline, out: dict, n_max: int) -> None:
     units = pipeline.site_units()
     n = len(pipeline.sites)
     out["sites"] = {"given": n, "units": len(units)}
@@ -264,6 +264,11 @@ def _sites(pipeline: Pipeline, out: dict) -> None:
         raise ValueError("no site falls on a unit with imagery")
     if len(units) < n:
         out["warnings"].append(f"{n - len(units)} sites are off the imagery or share a unit")
+    if len(units) > n_max:
+        out["warnings"].append(
+            f"{len(units)} sites exceed the label budget of {n_max}: the run labels them all, "
+            "then stops before any sampler picks"
+        )
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:
@@ -301,7 +306,7 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             _trainer(pipeline, X, out, n_fake, pool)
         if pipeline.sites:
             step = "sites"
-            _sites(pipeline, out)
+            _sites(pipeline, out, int(constants_for(cfg)["n_max"]))
         if pipeline.samplers:
             step = "samplers"
             _sampler(pipeline, X, out, pool)

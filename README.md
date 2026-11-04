@@ -110,6 +110,12 @@ Starting an existing run resumes it without repeating finished jobs, with the se
 created with: to map the same imagery differently, give the new run its own `name`. A trial run
 is `<name>-trial` and starts fresh each time.
 
+`[project] labelers` is how many tasks each iteration labels, and `max_iters` caps the
+iterations. The label budget, `labelers × max_iters` unless `[advanced] n_max` sets it, counts
+the units with a label: a relabel or a failed job adds none, and labels imported with
+`continue_from` raise the budget by their count. The stop check runs once per iteration, so the
+last batch can go past it.
+
 ## Customize DIRA
 
 DIRA ships the contracts of the loop's parts and no implementation of them: your assistant
@@ -182,10 +188,11 @@ batch.
 
 `Pipeline(sites=[(lon, lat), ...])` lists WGS84 points to label. The first iteration labels all
 of them, one task at the unit that holds each point; a point off the imagery is skipped, and
-points in one unit are labeled once. A trial labels only its first `labelers` sites, and a run
-with `continue_from` only the sites the earlier run left unlabeled. The samplers pick after
-that. Without samplers, the run stops once its sites are labeled; a site whose job failed is
-labeled again in the next iteration, up to `max_iters`.
+points in one unit are labeled once. Sites count against the label budget like any other label.
+A trial labels only its first `labelers` sites, and a run with `continue_from` only the sites
+the earlier run left unlabeled. The samplers pick after that. Without samplers, the run stops
+once its sites are labeled; a site whose job failed is labeled again in the next iteration, up
+to `max_iters`.
 
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
 makes no map and no `map.tif`, its samplers (if any) get `first` every iteration, and it stops

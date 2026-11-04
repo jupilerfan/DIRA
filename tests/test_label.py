@@ -168,3 +168,21 @@ def test_the_pipelines_annotator_sets_the_instructions_the_schema_and_the_saved_
     assert "answer the class you see" not in prompt and '"title": "edges"' in prompt
     assert p.labels()["reason"].tolist() == ["edges"]
     assert Memory(p.root).tasks()[0].events[-1]["text"] == "edges at 3"
+
+
+def test_an_annotator_that_saves_no_row_stops_the_run(synthetic_project, tmp_path, monkeypatch):
+    from dira.annotator import Classify
+    from tests.fixtures.fake_cli import install
+
+    class Nothing(Classify):
+        def ingest(self, pipeline, res, unit, iteration, run_dir):
+            return [], "nothing here"
+
+    p = synthetic_project
+    p.k["runner"] = "copilot"
+    install(tmp_path, monkeypatch.setenv, cli="copilot")
+    monkeypatch.setattr(p.pipeline, "annotator", Nothing())
+    Memory(p.root).add("label", "", "system", 0, unit=3)
+    with pytest.raises(ValueError, match="Nothing.ingest gave no label rows"):
+        label.label(p)
+    assert Memory(p.root).tasks()[0].status != "done"

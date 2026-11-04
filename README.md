@@ -210,8 +210,9 @@ DIRA cannot use, such as a site off a mapping run's tiles, keep the run going.
 
 An `Annotator` decides what a labeler makes of its task and how DIRA saves the answer. Its
 `instructions` are the prompt's "What to answer" section, its `schema` shapes the job's answer,
-and its `ingest` turns one finished job into label rows and the note that closes the task.
-`Pipeline.annotator` defaults to `dira.Classify`, which asks for one class for the unit at the
+and its `ingest` turns one finished job into label rows and the note that closes the task. It
+returns at least one row, also for an answer such as "nothing here", because samplers pick a
+unit without rows again. `Pipeline.annotator` defaults to `dira.Classify`, which asks for one class for the unit at the
 task's site. To add to its instructions, subclass it:
 
 ```python

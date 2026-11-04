@@ -29,9 +29,9 @@ All notable changes to DIRA are listed here. The format follows
 - A trial ignores the big run's `[advanced]` `batch_size`, `workers`, `n_max` and `max_iters`,
   so only its own `iters` and `labelers` size it.
 - `dira.Annotator`: what a labeler is asked to make of its task (`instructions`), the schema
-  of its answer (`schema`) and the label rows its answer gives (`ingest`). `Pipeline.annotator`
-  chooses one; the default, `dira.Classify`, labels one class per unit as before. `check`
-  reports it.
+  of its answer (`schema`) and the label rows its answer gives (`ingest`, at least one).
+  `Pipeline.annotator` chooses one; the default, `dira.Classify`, labels one class per unit as
+  before. `check` reports it.
 - `examples/pipelines/sites.py`: one GeoTIFF labeled only at the sites in `[project] sites`.
 
 ### Changed

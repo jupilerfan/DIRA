@@ -26,8 +26,10 @@ class Annotator(ABC):
       labeler needs to know about the answer (the classes, how to decide).
     - `ingest(pipeline, res, unit, iteration, run_dir) -> (rows, note)`: the label rows
     (`dira.project.LABEL_COLUMNS`) that one finished job `res` gives its task at `unit`, and the
-    note that closes the task in the memory. `res.data` is the answer, checked against `schema`;
-    a failed job never reaches `ingest`. `run_dir` is the job's directory, named by its id.
+    note that closes the task in the memory. Return at least one row, also for an answer such as
+    "nothing here": a unit without a row is picked again. `res.data` is the answer, checked
+    against `schema`; a failed job never reaches `ingest`. `run_dir` is the job's directory,
+    named by its id.
     """
 
     schema: ClassVar[dict[str, Any]]

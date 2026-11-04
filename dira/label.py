@@ -134,6 +134,11 @@ def label(project: Project) -> dict:
             continue
         run_dir = it / "runs" / "label" / job
         new, note = pipeline.annotator.ingest(pipeline, res, int(rec.unit), t, run_dir)
+        if not new:
+            raise ValueError(
+                f"{type(pipeline.annotator).__name__}.ingest gave no label rows for job {job}; "
+                "return at least one, also for an answer such as 'nothing here'"
+            )
         rows += new
         if rec.status != "done":
             mem.done(rec.id, job, note)

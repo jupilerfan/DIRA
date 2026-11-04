@@ -1,8 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The labeler prompt; the pipeline's annotator gives the task's rule and the answer's schema.
-It stays under 400 words."""
+"""The labeler prompt; the pipeline's annotator gives the task's rule and the answer's schema."""
 
 from __future__ import annotations
 

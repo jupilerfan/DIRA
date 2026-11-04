@@ -55,7 +55,6 @@ def iterate(project: Project) -> dict:
     continue_from's labels. Samplers that return no pick, with no task open, end the run."""
     t = project.iteration
     out = {"iteration": t}
-    # without a map continue_from's labels give nothing to do: the samplers pick from the start
     due = not project.pipeline.makes_map and not (project.it_dir(0) / "first.json").exists()
     if not project.memory().tasks() or due:
         project.progress(iteration=t, stage="first", finished=False, started=time.time())
@@ -70,8 +69,7 @@ def iterate(project: Project) -> dict:
     if not out["stop"]["stop"]:  # a run that stops asks no sampler: their picks would go unused
         stage(project, "sample")
         out["sample"] = sample(project)
-        if not any(out["sample"]["returned"].values()) and not project.memory().tasks("open"):
-            out["stop"] = ran_out(project, out["stop"], t)
+        out["stop"] = ran_out(project, out["stop"], out["sample"], t)
     project.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(project, t)
     project.tidy()

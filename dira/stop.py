@@ -56,9 +56,11 @@ def stop_check(project: Project) -> dict:
     return out
 
 
-def ran_out(project: Project, out: dict, t: int) -> dict:
-    """Iteration `t`'s stop check once its samplers returned no pick and no task is open:
-    nothing is left to label."""
+def ran_out(project: Project, out: dict, sampled: dict, t: int) -> dict:
+    """Iteration `t`'s stop check `out` after its sample step `sampled`: the run stops when its
+    samplers returned no pick and no task is open, as nothing is left to label."""
+    if any(sampled["returned"].values()) or project.memory().tasks("open"):
+        return out
     out = out | {"stop": True, "reason": "the samplers returned no pick and no task is open"}
     (project.it_dir(t) / "stop.json").write_text(json.dumps(out, indent=1))
     return out

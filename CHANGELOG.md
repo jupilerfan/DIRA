@@ -20,6 +20,7 @@ All notable changes to DIRA are listed here. The format follows
 - `Pipeline.encoder` and `Pipeline.trainer` are optional, as a pair: a pipeline with neither
   only labels. Its run skips `train`, makes no map and writes no `map.tif`, and the samplers get
   `first` every iteration. `Pipeline.samplers` defaults to none.
+- `examples/pipelines/sites.py`: one GeoTIFF labeled only at the sites in `[project] sites`.
 
 ### Changed
 

@@ -21,7 +21,7 @@ keep your parts in it.
 | World | `dira_examples/demo.py` | A synthetic GeoTIFF of four land-cover regions and a project for it. |
 
 `pipelines/` holds whole `pipeline.py` files that connect them: one GeoTIFF, a Sentinel-2
-image, and a folder of tiles. To run one as it is, clone this repository and register the
+image, a folder of tiles, and one GeoTIFF labeled only at given sites, without a map. To run one as it is, clone this repository and register the
 server with `examples/` on its `PYTHONPATH`, for example
 `claude mcp add dira -e PYTHONPATH=/path/to/DIRA/examples -- dira serve`.
 

@@ -23,7 +23,7 @@ import numpy as np
 
 from dira import config, memory, pipelinefile, read
 from dira.agents import runner
-from dira.agents.prompts import CAPABILITIES
+from dira.agents.prompts import CAPABILITIES, ROLES
 from dira.core import Pipeline, part_path, read_json, write_atomic
 
 if TYPE_CHECKING:
@@ -162,13 +162,14 @@ class Project:
     def k(self) -> dict:
         return self.meta["constants"]
 
-    @property
-    def capabilities(self) -> tuple[str, ...]:
-        return tuple(self.k.get("capabilities", CAPABILITIES))  # a run from before has them all
+    def capabilities(self, role: str) -> tuple[str, ...]:
+        # a run from before has them all
+        return tuple(self.k.get(f"{role}_capabilities", ROLES[role]))
 
     @property
     def labeler_tools(self) -> tuple[str, ...]:
-        off = {t for n, c in CAPABILITIES.items() if n not in self.capabilities for t in c.tools}
+        on = self.capabilities("labeler")
+        off = {t for n, c in CAPABILITIES.items() if n not in on for t in c.tools}
         return tuple(t for t in LABELER_TOOLS if t not in off)
 
     @property
@@ -452,7 +453,8 @@ class Project:
         with _ASKS_LOCK:  # the n-th ask of an iteration keeps its name: a resume reuses it
             n = self._asks[t] = self._asks.get(t, -1) + 1
         run_dir = self.it_dir() / "runs" / "ask" / f"a{t}_{n:02d}"
-        res = self.run(self.unit_job(prompt, run_dir, schema, image=image))
+        web = "web" in self.capabilities("sampler")
+        res = self.run(self.unit_job(prompt, run_dir, schema, image=image, web=web))
         if run_dir.name not in self.accounted_jobs():
             self.ledger_jobs("ask", {run_dir.name: res})
         return res.data if res.ok else None

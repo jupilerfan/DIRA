@@ -27,6 +27,10 @@ WEB_TOOLS = ("web_search", "web_fetch")
 # built-in MCPs stay on for `web_search`, off without the web; `--available-tools` hides the
 # rest of them
 WEB_FLAGS = ["--allow-tool", "github-mcp-server", "--allow-tool", "web_fetch", "--allow-all-urls"]
+# An empty `--available-tools` leaves every built-in tool on, and a name no tool has leaves
+# none. Copilot has no documented way to turn all tools off:
+# https://github.com/github/copilot-cli/issues/5306
+NO_TOOLS = "dira-none"
 
 
 class CopilotRunner(Runner):
@@ -53,7 +57,7 @@ class CopilotRunner(Runner):
         cmd += ["--disable-mcp-server", "dira"]
         cmd += ["--no-custom-instructions", "--no-auto-update"]
         cmd += ["--log-dir", str(run), "--usage-output-file", str(run / "usage.json")]
-        cmd += ["--available-tools", *self.tool_list(job.tools, job.web)]
+        cmd += ["--available-tools", *(self.tool_list(job.tools, job.web) or [NO_TOOLS])]
         if job.mcp is not None:
             cmd += ["--additional-mcp-config", f"@{run / 'mcp.json'}"]
         if job.image is not None:

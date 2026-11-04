@@ -89,7 +89,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
     )
     jobs = []
     earlier = functools.partial(spatial.earlier_labels, project)
-    caps = project.capabilities
+    caps = project.capabilities("labeler")
     web = "web" in caps
     for i, rec in enumerate(due, start):
         job = f"j{t}_{i:02d}"

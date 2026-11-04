@@ -167,7 +167,7 @@ class Explorer:
         self.n = depth(int(self.ds.side))
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
-        self.notes = "memory" in project.capabilities  # captions count notes it can read
+        self.notes = "memory" in project.capabilities("labeler")  # captions count notes it can read
 
     def doc(self, series: bool) -> str:
         """What `read` says about its `path` mode; `series` when any dataset has dates."""

@@ -18,8 +18,9 @@ All notable changes to DIRA are listed here. The format follows
   which have no DIRA tools: `web` or nothing, `web` by default. `SampleContext.capabilities`
   lists it, and the example judge says it may search the web only when it can.
 - `Pipeline.sites`: WGS84 points the first iteration labels, all of them, before any sampler
-  picks. Without samplers the run stops once they are labeled. `check` reports how many sites
-  fall on units with imagery.
+  picks; with `continue_from` only the sites the earlier run left unlabeled. Without samplers
+  the run stops once they are labeled. `check` reports how many sites fall on units with
+  imagery.
 - `Pipeline.encoder` and `Pipeline.trainer` are optional, as a pair: a pipeline with neither
   only labels. Its run skips `train`, makes no map and writes no `map.tif`, and the samplers get
   `first` every iteration. `Pipeline.samplers` defaults to none.

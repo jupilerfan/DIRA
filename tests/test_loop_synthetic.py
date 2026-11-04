@@ -114,7 +114,9 @@ def test_a_run_without_trainer_labels_its_sites_once_and_stops(tmp_path, world, 
     out = Path(p.meta["out_dir"])
     assert not (out / export.FILES["map"]).exists() and (out / export.FILES["labels"]).exists()
     assert "makes no map" in (out / export.FILES["report"]).read_text()
-    again = make_project_dir(tmp_path / "again", world, sites=sites, continue_from=str(p.root))
+    more = [*sites, ds.lonlat(1500)]
+    again = make_project_dir(tmp_path / "again", world, sites=more, continue_from=str(p.root))
     loop.create(again.run_root, again)
-    log = loop.run(Project(again.run_root), 3)  # the imported labels do not stand in for the sites
-    assert log[0]["first"]["sites"] == units and log[0]["label"]["labeled"] == 3
+    log = loop.run(Project(again.run_root), 3)  # the imported labels stand in for their sites
+    assert log[0]["first"]["sites"] == [1500] and log[0]["first"]["already_labeled"] == 3
+    assert log[0]["label"]["labeled"] == 1 and log[0]["stop"]["stop"]

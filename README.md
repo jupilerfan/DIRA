@@ -182,9 +182,9 @@ batch.
 
 `Pipeline(sites=[(lon, lat), ...])` lists WGS84 points to label. The first iteration labels all
 of them, one task at the unit that holds each point; a point off the imagery is skipped, and
-points in one unit are labeled once. A run with `continue_from` labels its sites too, after
-importing the earlier run's labels. The samplers pick after that, and without samplers the run
-stops once its sites are labeled.
+points in one unit are labeled once. A run with `continue_from` labels only the sites the
+earlier run left unlabeled. The samplers pick after that, and without samplers the run stops
+once its sites are labeled.
 
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
 makes no map and no `map.tif`, its samplers (if any) get `first` every iteration, and it stops

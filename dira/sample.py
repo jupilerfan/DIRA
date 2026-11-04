@@ -51,16 +51,20 @@ def batch(project: Project, ctx: SampleContext) -> list:
 
 def first(project: Project) -> dict:
     """The run's first batch: every site of the pipeline with imagery, or without sites the
-    samplers' `first` picks (random units with imagery by default)."""
+    samplers' `first` picks (random units with imagery by default). Sites that continue_from's
+    labels cover are not labeled again."""
     t, pipeline = project.iteration, project.pipeline
+    out: dict = {"iteration": t}
     if pipeline.sites:
-        picks = [(SITES_CREATOR, Pick(u)) for u in pipeline.site_units()]
+        units = pipeline.site_units()
+        out["skipped"] = len(pipeline.sites) - len(units)  # off the imagery, or a unit's second
+        labeled = set(project.active_labels()["unit"].astype(int))
+        out["already_labeled"] = sum(u in labeled for u in units)
+        units = [u for u in units if u not in labeled]
+        picks = [(SITES_CREATOR, Pick(u)) for u in units]
     else:
         picks = batch(project, context(project, mapped=False))
-    sites, tasks = post(project, picks, t)
-    out = {"iteration": t, "sites": sites, "tasks": tasks}
-    if pipeline.sites:
-        out["skipped"] = len(pipeline.sites) - len(sites)  # off the imagery, or a unit's second
+    out["sites"], out["tasks"] = post(project, picks, t)
     (project.it_dir() / "first.json").write_text(json.dumps(out, indent=1))
     return out
 

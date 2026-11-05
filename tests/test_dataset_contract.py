@@ -195,6 +195,35 @@ Noise = documented_example()
 Basemap = type("Basemap", (Noise,), {"name": "basemap", "stretch": None})
 
 
+@pytest.mark.parametrize("bounded", [False, True])
+@pytest.mark.parametrize("unit", [None, 0])
+def test_read_tool_does_not_scan_datasets(bounded, unit):
+    class ReadOnlyBasemap(Dataset):
+        description = "A web basemap."
+        bands = {"r": "red", "g": "green", "b": "blue"}
+        unit_m = 1.0
+        reads = 0
+
+        def read(self, lon, lat, width_m, bands=None, times=None, px=None):
+            self.reads += 1
+            n = px or 1
+            return np.ones((1, len(bands or self.bands), n, n), dtype=np.float32)
+
+    ds, base = ReadOnlyBasemap(), ReadOnlyBasemap()
+    ds.name = "imagery"
+    ds.crs, ds.bounds, ds.unit_m = Noise.crs, Noise.bounds, Noise.unit_m
+    if bounded:
+        base.crs, base.bounds, base.unit_m = ds.crs, ds.bounds, ds.unit_m
+    tool = read.tools([ds, base], unit)["read"]
+    assert ds.reads == base.reads == 0
+    assert "Missing pixels render black." in (tool.__doc__ or "")
+    ll = ds.lonlat(0)
+    assert ll is not None
+    table = tool(dataset=base.name, lon=ll[0], lat=ll[1])
+    assert "n_px" in table and base.reads == 1
+    assert "n_px" in tool(lon=ll[0], lat=ll[1]) and ds.reads == 1
+
+
 def test_minimal_custom_dataset_passes_check():
     ds, base = Noise(), Basemap()
     assert (ds.name, base.name) == ("noise", "basemap")

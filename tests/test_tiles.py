@@ -363,10 +363,16 @@ def test_sites_on_tiles_off_the_cap_or_not_arrived(image, tmp_path, monkeypatch)
     cfg = config.load(cfg.project_dir)
     assert not any("tiled run that maps" in w for w in check.check(cfg)["warnings"])
     loop.create(cfg.run_root, cfg)
-    log = loop.run(Project(cfg.run_root), 5)  # no map: max_tiles leaves no site out
+    p = Project(cfg.run_root)
+
+    def whole_grid(*args, **kwargs):
+        raise AssertionError("a labels-only Sites run must not enumerate the grid")
+
+    monkeypatch.setattr(p, "candidates", whole_grid)
+    monkeypatch.setattr(p.pipeline.dataset, "units_of_tiles", whole_grid)
+    log = loop.run(p, 5)  # no map: max_tiles leaves no site out
     assert log[0]["first"]["sites"] == units[:3] and "returned no pick" in log[-1]["stop"]["reason"]
     arrive(image, tiles)
-    p = Project(cfg.run_root)
     p.pipeline.dataset.refresh(force=True)  # the tile arrives; the resumed run labels its site
     log = loop.run(p, 5)
     assert log[0]["sample"]["next_sites"] == units[3:] and log[-1]["stop"]["stop"]

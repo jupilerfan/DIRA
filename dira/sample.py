@@ -44,7 +44,7 @@ def post(project: Project, picks: list, iteration: int) -> tuple[list[int], dict
 def batch(project: Project, ctx: SampleContext, returned: dict | None = None) -> list:
     mem = project.memory()
     n = int(project.k["batch_size"])
-    pool = project.candidates()
+    pool = project.candidates() if project.pipeline.makes_map else None
     return fill(project.pipeline.samplers, ctx, pool, n, mem.live_units(), returned)
 
 

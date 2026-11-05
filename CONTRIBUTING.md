@@ -78,8 +78,9 @@ ls dira/out/demo/         # map.tif, labels.geojson, report.md, diagnostics.html
 ## Pull requests
 
 - **Keep each PR small, one idea per PR.** Small PRs get reviewed and merged quickly.
-- **Start design changes with an issue** or a draft PR with a Before/After sketch, so we agree
-  on the direction before you write much code.
+- **Start design changes to the core contracts or the loop with an issue** or a draft PR with a
+  Before/After sketch, so we agree on the direction before you write much code. After that, it's a
+  normal review.
 - **CI checks every PR in about two minutes:** Ruff, ty, tests, Bandit and pip-audit on Python
   3.12. After merge, `main` is checked on Python 3.12, 3.13 and 3.14.
 - **Don't edit `CHANGELOG.md`.** Fill in "What users will notice" in the PR template instead.
@@ -93,6 +94,16 @@ What every PR needs:
 - Bug fixes and behavior users can see come with a test. The whole suite stays under 30 seconds.
 - Tests never call a real coding CLI. Use the fakes in `tests/fixtures/`.
 - New source files start with the Microsoft copyright and MIT license header the other files use.
+
+How we review and merge:
+
+- **One approval is enough, from anyone on the team.** When you open a PR, assign a suitable
+  reviewer.
+- **Approve when the PR is good to go, even with small comments.** The author fixes them and
+  merges without another round.
+- **The author merges once the PR is approved and CI is green.** Or turn on auto-merge, and the PR
+  merges on its own when both happen.
+- **Keep `main` green.** If a merge breaks something, revert it first and fix it after.
 
 ## Issues
 

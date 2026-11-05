@@ -77,6 +77,39 @@ def test_fill_checks_region_paths():
         fill([Areas()], _ctx(), np.arange(10), 5)
 
 
+def test_labels_only_picks_skip_candidate_enumeration(synthetic_project, monkeypatch):
+    p = synthetic_project
+    ds = p.pipeline.dataset
+    p.pipeline.encoder = p.pipeline.trainer = None
+    ds.valid = np.ones(ds.n_units, dtype=bool)
+    ds.valid[2] = False
+    fabricate(p, n_mistakes=0, units=[0])
+    m = p.memory()
+    m.add("label", "", "Asker", 0, unit=1)
+    seen = []
+    valid_at = ds.valid_at
+
+    def checked(units):
+        seen.extend(units)
+        return valid_at(units)
+
+    def enumerate_candidates():
+        raise AssertionError("labels-only picks do not need a candidate array")
+
+    class Mixed(Sampler):
+        def pick(self, ctx, n):
+            return [Pick(u) for u in [0, 1, 2, -1, ds.n_units, 3, 3, 4]] + [Pick(path="2")]
+
+        first = pick
+
+    p.pipeline.samplers = [Mixed()]
+    monkeypatch.setattr(p, "candidates", enumerate_candidates)
+    monkeypatch.setattr(ds, "valid_at", checked)
+    picks = sample.batch(p, sample.context(p, mapped=False))
+    assert [(pick.location, pick.path) for _, pick in picks] == [(3, ""), (4, ""), (None, "2")]
+    assert seen == [2, 3, 4]
+
+
 def test_a_custom_sampler_fills_the_batch(synthetic_project):
     p = synthetic_project
     p.pipeline.samplers = [Ranked()]  # the cached pipeline object the loop reads

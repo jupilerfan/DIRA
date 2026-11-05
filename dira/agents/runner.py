@@ -61,6 +61,7 @@ class Job:
     mcp: McpSpec | None = None
     tools: tuple[str, ...] = ()
     image: Path | None = None  # one image the agent reads, for a job without tools
+    web: bool = True  # the CLI's own web search and fetch
 
 
 @dataclass

@@ -155,7 +155,7 @@ def inspect(paths: list[str]) -> dict:
     if not out["n_files"]:
         raise ToolError(f"no imagery file found under {', '.join(paths)}")
     return out | {
-        "saved": {"project": cfg.project, "runner": cfg["runner"]},
+        "saved": {"project": cfg.project, "runner": cfg["runner"], "labeler": cfg["labeler"]},
         "runners": runners.detect(),
         "missing": config.missing(cfg),
         "home": str(home()),
@@ -175,14 +175,20 @@ def setup(
     labeler_model: str | None = None,
     effort: str | None = None,
     max_iters: int | None = None,
+    labeler_capabilities: list[str] | None = None,
+    sampler_capabilities: list[str] | None = None,
 ) -> dict:
     """Save the run settings to dira/config.toml. Values not given keep their saved value.
 
     `imagery` lists the files, folders or patterns that the Datasets in dira/pipeline.py read.
     `unit_m` (the map's pixel) and `tile_m` (the width of the tiles that group units) are in
     meters; pipeline.py reads them from cfg. `labelers` is the number of Labelers for each
-    iteration. `brief_text` saves dira/BRIEF.md, the labelers' brief. Other keys of
-    dira/config.toml (colors, a description of the imagery) can be edited in the file.
+    iteration. `labeler_capabilities` lists what labelers may do beyond reading and labeling: "web"
+    (search and fetch), "memory" (read the shared notes and tasks), "notes" (write notes); all
+    three by default, none with []. `sampler_capabilities` lists what a sampler's agent job may
+    do: "web" by default, none with []. `brief_text` saves dira/BRIEF.md, the labelers' brief.
+    Other keys of dira/config.toml (colors, a description of the imagery) can be edited in the
+    file.
     Return any warnings and the next step. DIRA estimates no cost: look up the model's price
     if the user wants one.
     """
@@ -201,6 +207,9 @@ def setup(
         s: {k: v for k, v in d.items() if v is not None}
         for s, d in (("project", project), ("runner", run))
     }
+    for role, caps in (("labeler", labeler_capabilities), ("sampler", sampler_capabilities)):
+        if caps is not None:
+            given[role] = {"capabilities": caps}
     cfg = config.Config(h, config.merge(config.load(h).data, given))
     if not cfg.imagery or not cfg.project.get("classes"):
         raise ToolError("give imagery and classes on the first setup")

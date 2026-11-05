@@ -46,7 +46,8 @@ class JudgeSampler(Sampler):
         if not paths:
             return []
         sheet = self.sheet(p, paths)
-        answer = ctx.ask(self.prompt(p.pipeline, paths), SCHEMA, image=sheet) or {}
+        web = "web" in ctx.capabilities
+        answer = ctx.ask(self.prompt(p.pipeline, paths, web), SCHEMA, image=sheet) or {}
         out = []
         for task in answer.get("tasks") or []:
             hint = " ".join(str(task.get("hint", "")).split())
@@ -96,7 +97,7 @@ class JudgeSampler(Sampler):
         out.save(path)
         return path
 
-    def prompt(self, pipeline, paths: list[str]) -> str:
+    def prompt(self, pipeline, paths: list[str], web: bool = False) -> str:
         quoted = ", ".join(f'"{q}"' for q in paths)
         return (
             f"You review a land-cover map of {pipeline.name}. Classes: "
@@ -108,4 +109,10 @@ class JudgeSampler(Sampler):
             "Name up to three places where new labels would fix the map most: in `path`, a "
             "view's path or a quadrant of it; in `hint`, the class to find and what it looks "
             "like there. Labelers read each hint, search that region and label one unit."
+            + (
+                "\n\nYou may search the web for context, such as the region's crop calendar or "
+                "what each class looks like there."
+                if web
+                else ""
+            )
         )

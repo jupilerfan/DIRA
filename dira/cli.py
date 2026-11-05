@@ -22,6 +22,10 @@ def _home(home: str | None) -> Path:
     return Path(home).resolve() if home else default_home()
 
 
+def _names(text: str | None) -> list[str] | None:
+    return None if text is None else [c.strip() for c in text.split(",") if c.strip()]
+
+
 def _echo(obj) -> None:
     click.echo(json.dumps(obj, indent=1, default=str))
 
@@ -62,6 +66,11 @@ def inspect(paths: tuple[str, ...]) -> None:
 @click.option("--labeler-model")
 @click.option("--effort")
 @click.option("--brief-text", help="Brief text to save in dira/BRIEF.md.")
+@click.option(
+    "--labeler-capabilities",
+    help='web, memory or notes, separated by commas; "" for none of them.',
+)
+@click.option("--sampler-capabilities", help='web, or "" for none: what sampler agent jobs may do.')
 @click.option("--home")
 def setup(
     home: str | None,
@@ -69,6 +78,8 @@ def setup(
     classes: str | None,
     description: str | None,
     colors: str | None,
+    labeler_capabilities: str | None,
+    sampler_capabilities: str | None,
     **kw,
 ) -> None:
     """Save the run settings. dira/pipeline.py is yours to write."""
@@ -83,6 +94,8 @@ def setup(
     out = mcp_server.setup(  # its checks first: nothing is saved for a refused setup
         imagery=list(imagery) or None,
         classes=[c.strip() for c in classes.split(",") if c.strip()] if classes else None,
+        labeler_capabilities=_names(labeler_capabilities),
+        sampler_capabilities=_names(sampler_capabilities),
         **kw,
     )
     if any(v is not None for v in extra.values()):

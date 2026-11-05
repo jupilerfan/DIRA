@@ -191,6 +191,7 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     """The loop constants from the few saved knobs; `[advanced]` overrides any of them.
     `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
     from dira.agents import runners
+    from dira.agents.prompts import ROLES
     from dira.agents.runners.base import EFFORTS
 
     p, r = cfg.project, cfg["runner"]
@@ -217,6 +218,10 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "runner": name,
         "model": model,
         "effort": str(r.get("effort") or "high"),
+        **{
+            f"{role}_capabilities": cfg[role].get("capabilities", list(caps))
+            for role, caps in ROLES.items()
+        },
         "timeout_s": 600,
         "seed": 0,
         "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
@@ -239,4 +244,10 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     unknown = sorted(set(cfg["advanced"]) - set(k))
     if unknown:
         raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}")
-    return k | dict(cfg["advanced"])
+    k |= dict(cfg["advanced"])
+    for role, known in ROLES.items():  # checked after any [advanced] override
+        caps = k[f"{role}_capabilities"]
+        if not isinstance(caps, list) or not all(isinstance(c, str) and c in known for c in caps):
+            raise ValueError(f"[{role}] capabilities must list some of {', '.join(known)}: {caps}")
+        k[f"{role}_capabilities"] = [c for c in known if c in caps]
+    return k

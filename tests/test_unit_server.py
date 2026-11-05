@@ -16,6 +16,7 @@ from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 from dira.project import LABELER_TOOLS
 from tests.fixtures import is_red, png_array
+from tests.fixtures.synthetic_project import project
 
 
 def _job(project, run_dir) -> tuple[str, str]:
@@ -198,3 +199,14 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
     assert _tools(ra)[:10] == [*head, "read", "pin"]
     recs = read_jsonl(ra / "tools.jsonl")
     assert recs[0]["args"]["path"] == "" and recs[0]["ok"] and recs[0]["n_images"] == 1
+
+
+def test_the_server_serves_only_the_runs_capabilities(tmp_path, world):
+    p = project(tmp_path, world, labeler={"capabilities": ["web", "notes"]})
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+
+    async def fn(s):
+        return (await s.list_tools()).tools
+
+    assert [t.name for t in _call(_job(p, run_dir), fn)] == ["read", "pin", "write_memory"]

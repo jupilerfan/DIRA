@@ -65,7 +65,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
     """Finished jobs of an interrupted run are reused until the ledger accounts for them (a
     task marked done before its label and cost were written is ingested again), stale claims
     released; then one fresh job per open task due by this iteration, the task claimed for it and
-    given in its prompt. Only a job with a region task gets `pin`."""
+    given in its prompt. `unit_server.job_tools` decides each job's tools."""
     results: dict[str, runner.Result] = {}
     t, accounted = project.iteration, project.accounted_jobs()
     for rec in mem.tasks("claimed", "done", st=mem.state()):
@@ -89,13 +89,17 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
     )
     jobs = []
     earlier = functools.partial(spatial.earlier_labels, project)
+    caps = project.capabilities("labeler")
+    web = "web" in caps
     for i, rec in enumerate(due, start):
         job = f"j{t}_{i:02d}"
         rec = mem.claim(rec.id, job)
         region = rec.unit is None
         briefing = "\n".join(memory.briefing(mem, job, pipeline.dataset, earlier))
-        prompt = prompts.labeler(pipeline, briefing, region)
-        jobs.append(project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, LABELER_TOOLS))
+        prompt = prompts.labeler(pipeline, briefing, region, caps)
+        jobs.append(
+            project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, LABELER_TOOLS, web=web)
+        )
     if jobs:
         results |= fan_out(jobs, workers=int(project.k["workers"]), run=project.run)
     return results

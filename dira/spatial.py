@@ -167,6 +167,7 @@ class Explorer:
         self.n = depth(int(self.ds.side))
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
+        self.notes = "memory" in project.capabilities("labeler")  # captions count notes it can read
 
     def doc(self, series: bool) -> str:
         """What `read` says about its `path` mode; `series` when any dataset has dates."""
@@ -190,8 +191,9 @@ class Explorer:
             f"shows it, of `dataset` if given, your site outlined in red; {apply}; buffer is "
             "ignored. With x and y, percent from the left and top of that view, the path names a "
             f"spot instead, read like lon and lat. {wide}At most {SEARCH_VIEWS} views per job. "
-            "The caption gives the zoom, the width in metres, the labels already inside the view "
-            "by class, and the notes filed at this path or above.",
+            "The caption gives the zoom, the width in metres and the labels already inside the "
+            "view by class"
+            + (", and how many notes are filed at this path or above." if self.notes else "."),
         ]
         if ds.valid is not None:
             lines.append(
@@ -239,16 +241,18 @@ class Explorer:
         inside = np.isin(units, grid.ravel())
         held = Counter(self.pipeline.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
-        above = [x for x in self.mem.at(q, st) if x.kind == "note"]
-        notes = [x for x in above if len(parse(x.path)) <= len(q)]
+        notes = ""
+        if self.notes:
+            above = [x for x in self.mem.at(q, st) if x.kind == "note"]
+            n = sum(1 for x in above if len(parse(x.path)) <= len(q))
+            notes = f"; {n} notes at this path or above"
         imaged = "" if ds.valid is None else f", {imaged_share(ds, q):.0%} imaged"
         site = "your site outlined in red" if mark is not None else "your site is not in it"
         what = "" if data is ds else f"{data.name}, "
         cap = (
             f'zoom {len(q)} of {self.n}, path "{join(q) or "whole"}", {what}{width:g} m across, '
-            f"{how}{imaged}; {site}; labels inside this view: {have or 'none'}; {len(notes)} notes "
-            f"at this path or above. Quadrants: {QUADRANTS}. `read` with this path and x and y "
-            "reads a spot of it."
+            f"{how}{imaged}; {site}; labels inside this view: {have or 'none'}{notes}. "
+            f"Quadrants: {QUADRANTS}. `read` with this path and x and y reads a spot of it."
         )
         return [cap, Image(data=chips.png(img), format="png")]
 

@@ -70,7 +70,8 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         assert "# Your task\nM" in prompt and "# Brief" in prompt and "Judge" not in prompt
         assert "search and fetch the web" in prompt
     (ask,) = sorted((it / "runs" / "ask").glob("a*"))  # the asker's one job, without tools
-    assert "--additional-mcp-config" not in json.loads((ask / "argv.json").read_text())
+    argv = json.loads((ask / "argv.json").read_text())
+    assert "--additional-mcp-config" not in argv and "--allow-all-urls" in argv
     m = Memory(p.root)
     st = m.state()
     memos = m.notes(st)
@@ -96,3 +97,24 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     assert regions[0].events[-1]["text"].startswith("label: ") and regions[0].path.count("/") == 2
     assert regions[1].status == "open" and regions[1].iteration == 2  # the asker's next task
     assert nx0["min_sep_m"] == 140.0 and not log[0]["stop"]["stop"]
+
+
+def test_a_run_without_capabilities_only_reads_and_labels(tmp_path, world, monkeypatch):
+    install(tmp_path, monkeypatch.setenv, FAKE_NOTE="1")
+    p = project(tmp_path, world, labeler={"capabilities": []}, sampler={"capabilities": []})
+    log = loop.run(p, 1)
+    assert log[0]["label"]["failed"] == 0 and log[0]["label"]["notes"] == 0
+    for d in sorted((p.root / "iterations" / "000" / "runs" / "label").glob("*")):
+        argv = json.loads((d / "argv.json").read_text())
+        avail = argv[argv.index("--available-tools") + 1 :]
+        assert avail[0] == "unit-read" and "--disable-builtin-mcps" in argv
+        off = {"unit-read_memory", "unit-write_memory", "web_search", "web_fetch"}
+        assert not off & set(avail)
+        prompt = (d / "prompt.md").read_text()
+        assert "read_memory" not in prompt and "write_memory" not in prompt
+        assert "search and fetch the web" not in prompt
+        assert {r["tool"] for r in read_jsonl(d / "tools.jsonl")} == {"read"}
+    (ask,) = (p.root / "iterations" / "000" / "runs" / "ask").glob("a*")
+    argv = json.loads((ask / "argv.json").read_text())
+    assert "--disable-builtin-mcps" in argv and "--allow-all-urls" not in argv
+    assert argv[argv.index("--available-tools") + 1] == "dira-none"  # not every built-in tool

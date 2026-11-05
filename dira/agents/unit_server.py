@@ -23,7 +23,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from dira import memory, read, spatial
 from dira.agents.runner import MCP_NAME
-from dira.project import LABELER_TOOLS
 
 
 def logged(fn, log_path: Path | None):
@@ -53,9 +52,10 @@ def logged(fn, log_path: Path | None):
 
 def job_tools(project, run_dir: Path | None) -> dict:
     """One job's tools, each logging to `run_dir`/tools.jsonl: `read` over the pipeline's datasets
-    (its allow list holding the site of the job's task, or later of its pin) and the
-    memory tools (`LABELER_TOOLS`). `project` is shared: the pipeline and its GDAL handles load
-    once per process."""
+    (its allow list holding the site of the job's task, or later of its pin) and the memory
+    tools. This is the one place that decides them: the run's `Project.labeler_tools`, without
+    `pin` when the job's task has a unit. `project` is shared: the pipeline and its GDAL handles
+    load once per process."""
     pipeline = project.pipeline
     log = run_dir / "tools.jsonl" if run_dir else None
     job = run_dir.name if run_dir else "tool"
@@ -79,7 +79,7 @@ def job_tools(project, run_dir: Path | None) -> dict:
     if held is not None and held.unit is not None:
         bind(int(held.unit))
         del fns["pin"]
-    return {name: logged(fns[name], log) for name in LABELER_TOOLS if name in fns}
+    return {name: logged(fns[name], log) for name in project.labeler_tools if name in fns}
 
 
 def make_server(case_name: str, fns: dict) -> MCPServer:

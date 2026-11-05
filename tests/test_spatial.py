@@ -94,6 +94,16 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
     assert cap.startswith('zoom 3 of 3, path "1/1/1", lastyear, 80 m across')
 
 
+def test_captions_count_notes_only_for_a_run_with_memory(synthetic_project):
+    p = synthetic_project
+    _, m, ex = _explorer(p)
+    m.add("note", "", "j0_09", 0, "water is dark")
+    assert "1 notes at this path or above" in ex.view()[0] and "notes" in ex.doc(False)
+    p.k["labeler_capabilities"] = ["web", "notes"]
+    _, _, ex = _explorer(p, job="j0_01")
+    assert "notes" not in ex.view()[0] and "notes" not in ex.doc(False)
+
+
 def test_view_with_a_map_and_the_pin(synthetic_project):
     p = synthetic_project
     pipeline = p.pipeline

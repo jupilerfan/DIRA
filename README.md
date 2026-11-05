@@ -174,12 +174,11 @@ DIRA to memory-map.
 
 A `Sampler` provides `pick(ctx, n)` and returns `dira.Pick`s, best first. Every pick is a label
 task: a unit to label (`location`) or a region to search (`path`), with an optional `hint` on
-what to look for. In a mapping run, a labeled unit can be picked again: its labeler sees the
-earlier labels, and the newest label wins. DIRA keeps the first `n` picks it can use, and each
-task names the sampler that posted it. The `ctx` object holds the model's `predicted_probs`,
-the `features`, the `labels`, a seeded `rng`, and the whole `project`;
-`ctx.ask(prompt, schema, image)` runs one agent job, for a sampler that needs a VLM, such as
-the judge in the examples.
+what to look for. A labeled unit can be picked again: its labeler sees the earlier labels, and
+the newest label wins. DIRA keeps the first `n` picks it can use, and each task names the sampler
+that posted it. The `ctx` object holds the model's `predicted_probs`, the `features`, the
+`labels`, a seeded `rng`, and the whole `project`; `ctx.ask(prompt, schema, image)` runs one
+agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
 `Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls
 each sampler's `first(ctx, n)` instead: random units with imagery by default, or your own first
@@ -202,9 +201,8 @@ tiles the area does not clip. `dira check` warns when the caps leave sites unlab
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
 makes no map and no `map.tif`, and its samplers get `first` every iteration. On a tiled grid it
 encodes nothing, so its samplers may pick on every arrived tile and `max_tiles` does not apply.
-Picks are checked individually for imagery, without listing every unit, and already labeled
-or queued units are skipped. The default random `first` still lists candidates; use `Sites`
-for known points without that enumeration.
+DIRA checks each pick for imagery without listing every unit, but the default random `first`
+still lists them; `Sites` does not.
 Any run stops when its samplers return no pick and no task is open, so a run with only `Sites`
 stops once its sites are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks
 DIRA cannot use, such as a site off a mapping run's tiles, keep the run going.

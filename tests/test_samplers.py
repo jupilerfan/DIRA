@@ -106,8 +106,9 @@ def test_labels_only_picks_skip_candidate_enumeration(synthetic_project, monkeyp
     monkeypatch.setattr(p, "candidates", enumerate_candidates)
     monkeypatch.setattr(ds, "valid_at", checked)
     picks = sample.batch(p, sample.context(p, mapped=False))
-    assert [(pick.location, pick.path) for _, pick in picks] == [(3, ""), (4, ""), (None, "2")]
-    assert seen == [2, 3, 4]
+    want = [(0, ""), (3, ""), (4, ""), (None, "2")]  # labeled 0 may be relabeled; 1 is queued
+    assert [(pick.location, pick.path) for _, pick in picks] == want
+    assert seen == [0, 2, 3, 4]
 
 
 def test_a_custom_sampler_fills_the_batch(synthetic_project):

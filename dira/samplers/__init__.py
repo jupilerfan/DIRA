@@ -71,8 +71,8 @@ class Sampler(ABC):
     A `dira.Pick` is one label task:
 
     - `location`: a unit id, the row of `ctx.predicted_probs` and `ctx.features`, to label there.
-      In a mapping run, a unit that has labels can be picked again; its labeler sees the earlier
-      labels, and the newest label wins. A run without a map skips units that already have labels.
+      A unit that has labels can be picked again; its labeler sees the earlier labels, and the
+      newest label wins.
     - `path`: with no location, a region to search, as quadrant digits from the whole region
       (1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; `"2/4"`; `""` is the whole region).
       The labeler zooms in and pins one unit with `pin`.
@@ -231,13 +231,15 @@ def fill(
 ) -> list[tuple[str, Pick]]:
     """The batch as (sampler name, pick): each sampler in turn is asked for the slots the ones
     before left, and DIRA keeps the first of its picks it can use. A unit pick needs a unit of
-    `pool` that is not queued and not picked already. Without a pool, check each unit's imagery
-    directly and skip labeled units. A region pick needs a quadtree path.
+    `pool` that is not queued and not picked already; with no pool, a unit with imagery, checked
+    pick by pick. A region pick needs a quadtree path.
     `returned`, if given, gets how many picks each sampler that was asked returned."""
     taken = {int(u) for u in queued}
     free = Pool(pool) if pool is not None else None
     if free is None:
-        taken.update(labeled_units(ctx).tolist())
+        if ctx.project is None:
+            raise ValueError("checking picks without a pool requires a project")
+        ds = ctx.project.pipeline.dataset
     out: list[tuple[str, Pick]] = []
     for s in samplers:
         if len(out) >= n:
@@ -257,15 +259,10 @@ def fill(
                 u = int(p.location)
                 if u in taken:
                     continue
-                if free is not None:
-                    if u not in free:
-                        continue
-                else:
-                    if ctx.project is None:
-                        raise ValueError("checking picks without a pool requires a project")
-                    ds = ctx.project.pipeline.dataset
-                    if not 0 <= u < ds.n_units or not ds.valid_at([u])[0]:
-                        continue
+                if free is not None and u not in free:
+                    continue
+                if free is None and not (0 <= u < ds.n_units and ds.valid_at([u])[0]):
+                    continue
                 taken.add(u)
             out.append((name, p))
     return out

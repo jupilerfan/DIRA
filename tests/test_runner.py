@@ -243,9 +243,10 @@ def test_cached_result_is_not_rerun(cli, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("cli", CLIS)
 def test_schema_rejection_and_retry_on_rate_limit(cli, tmp_path, monkeypatch):
+    monkeypatch.setattr("dira.agents.runner.time.sleep", lambda _: None)
     install(tmp_path, monkeypatch.setenv, cli, FAKE_MODE="malformed")
     res = run_job(ask(tmp_path, "bad"), runners.get(cli))
-    assert not res.ok and res.note.startswith("schema")
+    assert not res.ok and res.note.startswith("schema") and res.attempts == 2
     install(tmp_path, monkeypatch.setenv, cli, FAKE_MODE="error")
     res = run_job(ask(tmp_path, "err"), runners.get(cli))
     assert not res.ok and res.attempts == 2 and "rate limit" in res.note

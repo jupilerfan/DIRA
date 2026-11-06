@@ -93,7 +93,7 @@ Each run has 12 labelers for 3 iterations, takes about 2 minutes, and writes
 calls, errors), `<case>-map.png` and `<case>-overlay.png`. It exits 1 when the run crashes, a job
 fails, an output is missing or the loop runs over `--budget-s`. With the default seed and settings,
 it also exits 1 when labeling accuracy or map macro-F1 falls under the case's `floors` in
-`e2e/cases.py`, set a little under the lowest of 5 reference runs. `--seed` picks another box,
+`e2e/cases.py`, the mean minus 3 standard deviations of 6 reference runs. `--seed` picks another box,
 with no floors.
 
 The `E2E` workflow runs both cases on every pull request, and both are required checks on `main`.

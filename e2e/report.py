@@ -219,6 +219,8 @@ def write(
         for j in js
         if not j["ok"]
     ]
+    if not prog.get("finished") and not errors:
+        errors.append(f"the run did not finish: stage {prog.get('stage')}")
     errors += [f"missing output {f}" for f in OUTPUTS if not (out_dir / f).exists()]
     scores: dict = {}
     labels: list[dict] = []
@@ -260,6 +262,8 @@ def write(
         "job_list": js,
         "progress": {k: prog.get(k) for k in ("stage", "iterations_done", "reason", "error")},
     }
+    summary = json.loads(redact(json.dumps(summary, default=str)))  # job notes, args, errors
+    errors = summary["errors"]
     leaks = sas_leaks(folder)
     if leaks:
         errors.append(f"the SAS appears in {', '.join(leaks)}")

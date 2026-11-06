@@ -62,21 +62,30 @@ def dira(*argv: str, env: dict, log: Path) -> subprocess.CompletedProcess:
     return p
 
 
+def progress(run_root: Path) -> dict:
+    try:
+        return json.loads((run_root / "progress.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def ended(prog: dict) -> bool:
+    return bool(prog.get("finished") or prog.get("stopped") or prog.get("error"))
+
+
 def wait(run_root: Path, budget_s: float, t0: float, env: dict, log: Path) -> dict:
     """Wait for the run to end; stop it when `budget_s` has passed since `t0`."""
-    done, prog = 0, {}
+    done = 0
     while True:
-        try:
-            prog = json.loads((run_root / "progress.json").read_text())
-        except (OSError, json.JSONDecodeError):
-            prog = {}
+        prog = progress(run_root)
         if prog.get("iterations_done", 0) > done:
             done = prog["iterations_done"]
             print(f"iter   {done} done                         {time.time() - t0:5.0f} s")
-        if prog.get("finished") or prog.get("stopped") or prog.get("error"):
+        if ended(prog):
             return prog
         if time.time() - t0 > 10 and not runctl.live(run_root):
-            return prog | {"error": "the run process died without a final state"}
+            prog = progress(run_root)  # it may have finished since the read above
+            return prog if ended(prog) else prog | {"error": "the run died without a final state"}
         if time.time() - t0 > budget_s:
             dira("stop", env=env, log=log)
             return prog | {"error": f"time limit: the loop ran over {budget_s:.0f} s"}
@@ -107,7 +116,8 @@ def main() -> int:
     home.mkdir(parents=True)
     log = out / "report" / "commands.log"
     log.parent.mkdir(parents=True)
-    env = os.environ | {
+    # the run and its labelers never get the blob credentials: the imagery is local by then
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DIRA_E2E_")} | {
         "PYTHONPATH": str(ROOT / "examples"),
         "XDG_CONFIG_HOME": str(out / "xdg"),  # never the machine's ~/.config/dira
         "DIRA_HOME": str(home),
@@ -150,7 +160,11 @@ def main() -> int:
         if p.returncode:
             prog = {"error": f"dira run failed to start: {p.stdout.strip()[-500:]}"}
         else:
-            prog = wait(home / "runs" / name, args.budget_s, t, env, log)
+            try:
+                prog = wait(home / "runs" / name, args.budget_s, t, env, log)
+            except KeyboardInterrupt:  # the run and its CLI jobs live in their own sessions
+                dira("stop", env=env, log=log)
+                raise
         times["loop"] = time.time() - t
 
     summary = report.write(case, home / "runs" / name, home / "out" / name, out, prog, meta, times)

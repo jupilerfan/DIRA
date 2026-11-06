@@ -37,7 +37,7 @@ def redact(text: str) -> str:
     sas = os.environ.get("DIRA_E2E_SAS", "").lstrip("?")
     if sas:
         text = text.replace(sas, "<SAS>")
-    return re.sub(r"sig=[^&\s\"']+", "sig=<redacted>", text)
+    return re.sub(r"sig=[^&\s\"'\\]+", "sig=<redacted>", text)
 
 
 class _Redact(logging.Filter):
@@ -140,8 +140,8 @@ def dequantize(q: np.ndarray) -> np.ndarray:
 
 def _write(path: Path, arr: np.ndarray, profile: dict, descriptions=None, tags=None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    keep = ("crs", "transform", "width", "height")
-    meta = {k: profile[k] for k in keep} | dict(
+    keep = ("crs", "transform", "width", "height", "nodata")
+    meta = {k: profile.get(k) for k in keep} | dict(
         driver="GTiff",
         count=arr.shape[0],
         dtype=arr.dtype.name,
@@ -165,6 +165,7 @@ def crop(case: Case, source: str, box: tuple[float, float, float, float], out: P
     tags = None
     if case.dequantize:
         img = dequantize(img)
+        prof["nodata"] = 0
         t = prof["tags"]
         bands = [b.lower() for b in json.loads(t["bands"])]
         spans = {
@@ -175,5 +176,5 @@ def crop(case: Case, source: str, box: tuple[float, float, float, float], out: P
     _write(out / "data" / "imagery.tif", img, prof, prof["descriptions"], tags)
     truth, tprof = read_window(f"{source}/truth/truth.tif", box)
     t = to_classes(truth[0], case)[None]
-    _write(out / "truth" / "truth.tif", t, tprof)
+    _write(out / "truth" / "truth.tif", t, tprof | {"nodata": NODATA})  # class 0 is valid
     return {"source": source, "crs": str(prof["crs"]), "bounds": [round(v, 1) for v in box]}

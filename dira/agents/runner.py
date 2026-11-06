@@ -295,7 +295,6 @@ def run_job(
             # The agent answered without ever seeing the site; never accept that as a label.
             # Startup contention causes this, so allow one more try than other failures get.
             res.note = f"tool server: {failed}"[:300]
-            data = None
             limit = max(limit, max_attempts + 1)
         elif data is not None:
             try:
@@ -305,12 +304,9 @@ def run_job(
                 res.ok, res.data, res.note = True, data, ""
                 break
             except jsonschema.ValidationError as exc:
-                res.note = f"schema: {exc.message}"[:300]
+                res.note = f"schema: {exc.message}"[:300]  # retried: small models slip
         else:
             res.note = f"exit {code}: {stderr.strip()[-300:] or 'no JSON in answer'}"
-        retry = bool(failed) or code == -9 or p.retryable
-        if not retry and data is not None:
-            break
         if p.startup:
             limit = max(limit, STARTUP_ATTEMPTS)
         if attempt < limit:

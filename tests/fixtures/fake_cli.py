@@ -98,7 +98,7 @@ def bind(name):
     global rng, ROLE, CLASSES
     digest = hashlib.md5(name.encode()).hexdigest()[:8]
     rng = random.Random(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(digest, 16))
-    ROLE = "labeler" if "label one location" in prompt else "asker"
+    ROLE = "labeler" if "# What to answer" in prompt else "asker"
     m = re.search(r"Classes: (.+?), or unknown", prompt)
     CLASSES = [c.strip() for c in m.group(1).split(",")] if m else DEFAULT_CLASSES
 

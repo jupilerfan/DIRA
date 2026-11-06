@@ -13,8 +13,8 @@ import pytest
 from PIL import Image
 
 from dira.agents import runners
-from dira.agents.prompts import LABEL_SCHEMA
 from dira.agents.runner import Job, McpSpec, kill_live, read_jsonl, run_job
+from dira.annotator import Classify
 from tests.fixtures.fake_cli import CLIS, calls, install
 from tests.fixtures.stub_unit_server import Stub
 
@@ -25,10 +25,10 @@ ASK_SCHEMA = {
     "required": ["score"],
 }
 LABEL_PROMPT = (
-    "Correctly label one location so that we build an excellent map of demo.\n\n"
-    "Classes: water, forest, field, built, or unknown.\n\n"
+    "Correctly annotate one task so that we build an excellent map of demo.\n\n"
     "# Brief\nA stub.\n# Your task\nM0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n\n"
-    "# How to work\nLabel the square outlined in red."
+    "# What to answer\nClasses: water, forest, field, built, or unknown.\n"
+    "Label the square outlined in red.\n\n# How to work\n"
 )
 
 
@@ -53,7 +53,7 @@ def labeler(tmp_path, stub, name="j1"):
     token = uuid.uuid4().hex
     stub.bind(token, run_dir)
     mcp = McpSpec(url=stub.url, headers=(("X-Dira-Session", token),))
-    return Job(LABEL_PROMPT, run_dir, LABEL_SCHEMA, mcp=mcp, tools=TOOLS)
+    return Job(LABEL_PROMPT, run_dir, Classify.schema, mcp=mcp, tools=TOOLS)
 
 
 def ask(tmp_path, name="ask"):
@@ -106,7 +106,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch, stub):
     elif cli == "claude":
         assert after(argv, "--model") == "sonnet" and after(argv, "--effort") == "high"
         assert after(argv, "--output-format") == "stream-json" and "--verbose" in argv
-        assert json.loads(after(argv, "--json-schema")) == LABEL_SCHEMA
+        assert json.loads(after(argv, "--json-schema")) == Classify.schema
         assert after(argv, "--mcp-config") == str(job.run_dir / "mcp.json")
         assert "--strict-mcp-config" in argv and "--bare" not in argv
         assert after(argv, "--allowedTools") == "WebSearch,WebFetch,mcp__unit__*"
@@ -136,7 +136,7 @@ def test_labeler_flags_answer_and_usage(cli, tmp_path, monkeypatch, stub):
         assert 'mcp_servers.unit.default_tools_approval_mode="approve"' in confs
         assert "mcp_servers.unit.required=true" in confs
         assert f'mcp_servers.unit.url="{stub.url}"' in confs
-        assert argv[1].startswith("Correctly label one location")  # prompt first, before -i
+        assert argv[1].startswith("Correctly annotate one task")  # prompt first, before -i
         assert res.tokens == {
             "input": 1000,
             "output": 500,

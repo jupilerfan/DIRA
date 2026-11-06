@@ -2,9 +2,9 @@
 # Licensed under the MIT License.
 
 """Parallel labeling: one headless sub-agent per open task due this iteration; the harness
-claims each job's task in the spatial memory and gives it in the prompt, and the job answers with a
-class. The newest label at a unit wins; the unit's earlier labels stay in labels.parquet as
-history (`dropped`)."""
+claims each job's task in the spatial memory and gives it in the prompt, and the job answers as
+the pipeline's annotator asks, a class by default. The newest label at a unit wins; the unit's
+earlier labels stay in labels.parquet as history (`dropped`)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import pandas as pd
 from dira import memory, meta, spatial
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
+from dira.annotator import Classify
 from dira.memory import Memory
 from dira.project import LABEL_COLUMNS, LABELER_TOOLS, Project
 
@@ -43,7 +44,7 @@ def import_run(project: Project, donor: Path) -> dict:
     for r in rows.to_dict("records"):
         u = int(r["unit"])
         answer = r["answer"] if isinstance(r["answer"], str) else classes[int(r["label"])]
-        text = f"label: {answer} ({r['confidence']}). {r['reason']}"
+        text = Classify.note(r | {"answer": answer})
         tasks.append((meta.leaf(pipeline.dataset, u), u, pipeline.site(u), text))
     mem.add_answered(tasks, by, 0)
     carried = d.memory().notes()
@@ -98,7 +99,9 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
         briefing = "\n".join(memory.briefing(mem, job, pipeline.dataset, earlier))
         prompt = prompts.labeler(pipeline, briefing, region, caps)
         jobs.append(
-            project.unit_job(prompt, run_root / job, prompts.LABEL_SCHEMA, LABELER_TOOLS, web=web)
+            project.unit_job(
+                prompt, run_root / job, pipeline.annotator.schema, LABELER_TOOLS, web=web
+            )
         )
     if jobs:
         results |= fan_out(jobs, workers=int(project.k["workers"]), run=project.run)
@@ -111,7 +114,6 @@ def label(project: Project) -> dict:
     mem = project.memory()
     results = run_labelers(project, mem, it / "runs" / "label")
     claims = mem.claims()
-    codes = pipeline.codes()
     rows = []
     n = dict.fromkeys(("failed", "unlocated"), 0)
     for job, res in results.items():
@@ -130,25 +132,16 @@ def label(project: Project) -> dict:
             if rec.status != "done":
                 mem.done(rec.id, job, "no site proposed for this task")
             continue
-        data = res.data or {}
-        answer = str(data.get("label", "")).strip()
-        rows.append(
-            {
-                "unit": int(rec.unit),
-                "label": codes.get(answer.lower(), -1),
-                "answer": answer,
-                "confidence": data.get("confidence"),
-                "reason": data.get("reason", res.note),
-                "iteration": t,
-                "dropped": False,
-                "job": job,
-            }
-        )
-        if rec.status != "done":
-            reason = data.get("reason", "")
-            mem.done(
-                rec.id, job, f"label: {data.get('label')} ({data.get('confidence')}). {reason}"
+        run_dir = it / "runs" / "label" / job
+        new, note = pipeline.annotator.ingest(pipeline, res, int(rec.unit), t, run_dir)
+        if not new:
+            raise ValueError(
+                f"{type(pipeline.annotator).__name__}.ingest gave no label rows for job {job}; "
+                "return at least one, also for an answer such as 'nothing here'"
             )
+        rows += new
+        if rec.status != "done":
+            mem.done(rec.id, job, note)
     blind = [j for j, r in results.items() if not r.ok and "no call reached" in str(r.note)]
     if results and len(blind) == len(results) and len(results) >= int(project.k["batch_size"]):
         raise RuntimeError(  # the CLI lost its MCP tools (an expired token): stop, do not retry

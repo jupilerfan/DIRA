@@ -1,25 +1,15 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The labeler prompt and the schema of its answer. It stays under 400 words."""
+"""The labeler prompt, in sections: the run's purpose, the task, what to answer (the pipeline's
+annotator) and how to work."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from dira.core import Pipeline
 
-LABEL_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "label": {"type": "string"},
-        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
-        "reason": {"type": "string"},
-    },
-    "required": ["label", "confidence", "reason"],
-    "additionalProperties": False,
-}
 READ_RULE = (
     "Your task above gives your view's path and, when it has one, your site's lon and lat.\n"
     "`read` names a place on every call: lon and lat, or a path. A path alone moves you to that "
@@ -28,19 +18,13 @@ READ_RULE = (
 )
 TASK_RULE = (
     "Your task may carry a hint from the sampler that posted it: what to look for. A task at a "
-    "labeled location lists its earlier labels: decide from the imagery whether they hold, and "
-    "answer the class you see.\n"
+    "labeled location lists its earlier labels.\n"
 )
 REGION_RULE = (
     "Your task has no site yet: it names a region, its view. Move through views inside it to "
     "find a place that fits the task, then pin your site with `pin`, giving `x` and `y` as "
     "percent from the left and top of the latest view (the pin must fall inside the region); "
     "label the site at the lon and lat of the reply.\n"
-)
-LABEL_RULE = (
-    "Label the square outlined in red at the center only, not its surroundings.\n"
-    "Pick the best class. Answer unknown when the imagery does not let you decide.\n"
-    "Give a reason naming what you saw.\n"
 )
 WEB_RULE = (
     "You may search and fetch the web for context: the region, the season, crop calendars, and "
@@ -77,25 +61,25 @@ CAPABILITIES = {
 ROLES = {"labeler": tuple(CAPABILITIES), "sampler": ("web",)}
 
 
-def class_line(pipeline: Pipeline) -> str:
-    """The answers a labeler may give: the classes, or unknown."""
-    return f"Classes: {', '.join(pipeline.classes)}, or unknown."
-
-
 def labeler(
     pipeline: Pipeline,
     briefing: str,
     region: bool = False,
     capabilities: tuple[str, ...] = tuple(CAPABILITIES),
 ) -> str:
-    """The prompt of a labeler whose task `briefing` gives; the region rule only for a task
-    without a site (`region`), the one job that gets `pin`; a capability's rule only when the
-    run has it."""
-    rules = READ_RULE + TASK_RULE + (REGION_RULE if region else "") + LABEL_RULE
+    """The prompt of a labeler whose task `briefing` gives: a map only when the pipeline makes
+    one; the annotator's instructions; the region rule only for a task without a site (`region`),
+    the one job that gets `pin`; a capability's rule only when the run has it."""
+    purpose = (
+        f"so that we build an excellent map of {pipeline.name}"
+        if pipeline.makes_map
+        else f"for {pipeline.name}"
+    )
+    rules = READ_RULE + TASK_RULE + (REGION_RULE if region else "")
     rules += "".join(c.rule for name, c in CAPABILITIES.items() if name in capabilities)
     return (
-        f"Correctly label one location so that we build an excellent map of {pipeline.name}.\n\n"
-        f"{class_line(pipeline)}\n\n"
+        f"Correctly annotate one task {purpose}.\n\n"
         f"{briefing}\n\n"
+        "# What to answer\n" + pipeline.annotator.instructions(pipeline) + "\n"
         "# How to work\n" + rules
     )

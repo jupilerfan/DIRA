@@ -111,6 +111,8 @@ def test_a_run_without_trainer_labels_its_sites_in_batches_and_stops(tmp_path, w
     assert log[0]["sample"]["next_sites"] == units[2:] and not log[0]["stop"]["stop"]
     assert log[1]["stop"]["stop"] and "returned no pick" in log[1]["stop"]["reason"]
     assert sorted(p.labels()["unit"]) == units and "train" not in log[0]
+    prompt = next(p.root.glob("iterations/000/runs/label/*/prompt.md")).read_text()
+    assert prompt.startswith("Correctly annotate one task for ") and " map" not in prompt
     assert not list(p.root.glob("iterations/*/train.json"))
     out = Path(p.meta["out_dir"])
     assert not (out / export.FILES["map"]).exists() and (out / export.FILES["labels"]).exists()

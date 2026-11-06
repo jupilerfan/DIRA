@@ -1,0 +1,82 @@
+name: E2E
+
+# Real loop runs on real imagery (e2e/): advisory, not a required check. Each case cuts a random
+# box from the staged research cases, labels it with Copilot and scores the map against truth.
+on:
+  pull_request:
+    paths:
+      - "dira/**"
+      - "examples/**"
+      - "e2e/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/e2e.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  copilot-requests: write # Copilot CLI on the built-in token, billed to the org
+
+jobs:
+  case:
+    # forks get no secrets, drafts and Dependabot are skipped
+    if: >-
+      github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [chesapeake, cdl]
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: uv sync --locked
+      - run: npm install -g @github/copilot
+      - name: Copilot answers on the built-in token
+        run: |
+          copilot --version
+          copilot -p "Reply with the single word OK." --model claude-sonnet-5.5 \
+            --no-ask-user --available-tools dira-none
+      - name: Blob secrets are set
+        env:
+          DIRA_E2E_BLOB: ${{ secrets.DIRA_E2E_BLOB }}
+          DIRA_E2E_SAS: ${{ secrets.DIRA_E2E_SAS }}
+        run: |
+          if [ -z "$DIRA_E2E_BLOB" ] || [ -z "$DIRA_E2E_SAS" ]; then
+            echo "::error::Set the repo secrets DIRA_E2E_BLOB and DIRA_E2E_SAS (a read SAS)."
+            exit 1
+          fi
+      - name: Run ${{ matrix.case }}
+        env:
+          DIRA_E2E_BLOB: ${{ secrets.DIRA_E2E_BLOB }}
+          DIRA_E2E_SAS: ${{ secrets.DIRA_E2E_SAS }}
+        run: uv run python -m e2e.run ${{ matrix.case }} --seed ${{ github.run_id }} --out e2e-out/${{ matrix.case }}
+      - name: Report
+        if: always()
+        run: |
+          f=e2e-out/${{ matrix.case }}/report/summary.md
+          if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-${{ matrix.case }}
+          path: |
+            e2e-out/${{ matrix.case }}/report/
+            e2e-out/${{ matrix.case }}/dira/out/
+            e2e-out/${{ matrix.case }}/dira/runs/
+          if-no-files-found: ignore
+          retention-days: 14

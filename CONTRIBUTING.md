@@ -93,6 +93,10 @@ Each run has 12 labelers for 3 iterations, takes about 2 minutes, and writes
 calls, errors), `map.png` and `overlay.png`. It exits 1 when the run crashes, a job fails, an
 output is missing or the loop runs over `--budget-s`.
 
+The `E2E` workflow runs both cases on every pull request that touches `dira/`, `examples/` or
+`e2e/`. It is advisory: it shows `summary.md` in the job summary and uploads the report and the
+run's logs as artifacts, but it does not block a merge.
+
 ## Pull requests
 
 - **Keep each PR small, one idea per PR.** Small PRs get reviewed and merged quickly.

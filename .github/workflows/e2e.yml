@@ -43,35 +43,19 @@ jobs:
           node-version: "22"
       - run: uv sync --locked
       - run: npm install -g @github/copilot
-      - name: Copilot answers on the built-in token
-        run: |
-          copilot --version
-          copilot -p "Reply with the single word OK." --model claude-sonnet-5.5 \
-            --no-ask-user --available-tools dira-none
-      - name: Blob secrets are set
-        env:
-          DIRA_E2E_BLOB: ${{ secrets.DIRA_E2E_BLOB }}
-          DIRA_E2E_SAS: ${{ secrets.DIRA_E2E_SAS }}
-        run: |
-          if [ -z "$DIRA_E2E_BLOB" ] || [ -z "$DIRA_E2E_SAS" ]; then
-            echo "::error::Set the repo secrets DIRA_E2E_BLOB and DIRA_E2E_SAS (a read SAS)."
-            exit 1
-          fi
       - name: Run ${{ matrix.case }}
         env:
           DIRA_E2E_BLOB: ${{ secrets.DIRA_E2E_BLOB }}
           DIRA_E2E_SAS: ${{ secrets.DIRA_E2E_SAS }}
-        run: uv run python -m e2e.run ${{ matrix.case }} --out e2e-out/${{ matrix.case }}
-      # job summaries drop data: images and block artifact links, so the images job below commits
-      # the PNGs to the e2e-images branch and the summary links them there
+          # job summaries drop data: images and block artifact links, so the images job below
+          # commits the PNGs to the e2e-images branch and the summary links them there
+          E2E_IMAGES_URL: https://github.com/${{ github.repository }}/raw/e2e-images/${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          : "${DIRA_E2E_BLOB:?set the repo secret}" "${DIRA_E2E_SAS:?set the repo secret (a read SAS)}"
+          uv run python -m e2e.run ${{ matrix.case }} --out e2e-out/${{ matrix.case }}
       - name: Report
         if: always()
-        env:
-          CASE: ${{ matrix.case }}
-          RAW: https://github.com/${{ github.repository }}/raw/e2e-images/${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          f=e2e-out/$CASE/report/summary.md
-          if [ -f "$f" ]; then sed -E "s#\]\(($CASE-[a-z]+\.png)\)#]($RAW/\1)#" "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+        run: cat e2e-out/${{ matrix.case }}/report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

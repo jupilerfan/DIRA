@@ -8,12 +8,11 @@ DIRA project for it, run the loop with the `dira` CLI as a user would, and repor
     python -m e2e.run cdl --fake                     # the tests' fake CLI: no model calls
 
 Exit 1 when the run crashes, a job fails, an output is missing or time runs out, and when a
-reference run (the default seed and settings) scores under the case's floors."""
+reference run (the default settings) scores under the case's floors."""
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -21,9 +20,10 @@ import sys
 import time
 from pathlib import Path
 
-from dira import config, runctl
+from dira import config, runctl, summary
+from dira.core import read_json
 from e2e import fetch, report
-from e2e.cases import CASES, SEED, Case
+from e2e.cases import CASES, REFERENCE, Case
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,30 +62,22 @@ def dira(*argv: str, env: dict, log: Path) -> subprocess.CompletedProcess:
     return p
 
 
-def progress(run_root: Path) -> dict:
-    try:
-        return json.loads((run_root / "progress.json").read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def ended(prog: dict) -> bool:
-    return bool(prog.get("finished") or prog.get("stopped") or prog.get("error"))
-
-
 def wait(run_root: Path, budget_s: float, t0: float, env: dict, log: Path) -> dict:
     """Wait for the run to end; stop it when `budget_s` has passed since `t0`."""
     done = 0
     while True:
-        prog = progress(run_root)
+        running = runctl.locked(
+            run_root
+        )  # before the progress: a worker marks its end, then unlocks
+        prog = read_json(run_root / "progress.json", {})
         if prog.get("iterations_done", 0) > done:
             done = prog["iterations_done"]
             print(f"iter   {done} done                         {time.time() - t0:5.0f} s")
-        if ended(prog):
+        state = summary.run_state(True, running, prog)
+        if state == "crashed":
+            return prog | {"error": "the run died without a final state"}
+        if state != "running":
             return prog
-        if time.time() - t0 > 10 and not runctl.live(run_root):
-            prog = progress(run_root)  # it may have finished since the read above
-            return prog if ended(prog) else prog | {"error": "the run died without a final state"}
         if time.time() - t0 > budget_s:
             dira("stop", env=env, log=log)
             return prog | {"error": f"time limit: the loop ran over {budget_s:.0f} s"}
@@ -95,23 +87,20 @@ def wait(run_root: Path, budget_s: float, t0: float, env: dict, log: Path) -> di
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("case", choices=sorted(CASES))
-    ap.add_argument("--seed", type=int, default=SEED, help="another box, and no quality floors")
+    ap.add_argument("--seed", type=int)
     ap.add_argument("--out", type=Path, help="default: e2e-out/<case>-<seed>")
-    ap.add_argument("--labelers", type=int, default=12)
-    ap.add_argument("--iters", type=int, default=3)
-    ap.add_argument("--model", default="claude-sonnet-5.5")
-    ap.add_argument("--effort", default="medium")
+    ap.add_argument("--labelers", type=int)
+    ap.add_argument("--iters", type=int)
+    ap.add_argument("--model")
+    ap.add_argument("--effort")
     ap.add_argument("--budget-s", type=float, default=300.0, help="time limit of the loop")
-    ap.add_argument("--job-timeout-s", type=float, default=90.0)
+    ap.add_argument("--job-timeout-s", type=float)
     ap.add_argument("--fake", action="store_true", help="the tests' fake Copilot CLI")
+    ap.set_defaults(**REFERENCE)
     args = ap.parse_args()
     case = CASES[args.case]
-    seed = args.seed
-    gated = not args.fake and all(
-        getattr(args, k) == ap.get_default(k)
-        for k in ("seed", "labelers", "iters", "model", "effort", "job_timeout_s")
-    )
-    name = f"{case.name}-{seed}"
+    gated = not args.fake and all(getattr(args, k) == v for k, v in REFERENCE.items())
+    name = f"{case.name}-{args.seed}"
     out = (args.out or ROOT / "e2e-out" / name).resolve()
     if out.exists() and any(out.iterdir()):
         sys.exit(f"{out} is not empty: each run starts fresh")
@@ -134,19 +123,18 @@ def main() -> int:
 
     times: dict[str, float] = {}
     t0 = time.time()
-    source, box = fetch.pick_box(case, seed)
-    meta = fetch.crop(case, source, box, out)
+    meta = fetch.crop(case, out)
     times["fetch"] = time.time() - t0
     meta |= {
         "case": case.name,
-        "seed": seed,
+        "seed": args.seed,
         "model": args.model or "fake",
         "effort": args.effort,
         "labelers": args.labelers,
         "iters": args.iters,
         "floors": case.floors if gated else {},
     }
-    print(f"box    {source} {case.box_m / 1000:.1f} km   seed {seed}")
+    print(f"box    {case.source} {(case.box[2] - case.box[0]) / 1000:.1f} km   seed {args.seed}")
     print(f"fetch  stack + truth windows from blob     {times['fetch']:5.0f} s")
 
     write_project(case, args, home, name, out / "data" / "imagery.tif")

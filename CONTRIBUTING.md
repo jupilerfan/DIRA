@@ -91,10 +91,10 @@ export DIRA_E2E_BLOB=<staged cases folder URL> DIRA_E2E_SAS=<read SAS>
 Each run has 12 labelers for 3 iterations, takes about 2 minutes, and writes
 `e2e-out/<case>-<seed>/report/`: `summary.md` (labeling accuracy, map F1, latency, jobs, tool
 calls, errors), `<case>-map.png` and `<case>-overlay.png`. It exits 1 when the run crashes, a job
-fails, an output is missing or the loop runs over `--budget-s`. With the default seed and settings,
+fails, an output is missing or the loop runs over `--budget-s`. With the default settings (`REFERENCE`),
 it also exits 1 when labeling accuracy or map macro-F1 falls under the case's `floors` in
-`e2e/cases.py`, the mean minus 3 standard deviations of 6 reference runs. `--seed` picks another box,
-with no floors.
+`e2e/cases.py`, the mean minus 3 standard deviations of 6 reference runs. Any other setting, such as
+`--seed`, `--labelers` or `--model`, turns the floors off.
 
 The `E2E` workflow runs both cases on every pull request, and both are required checks on `main`.
 It shows `summary.md` with both images in the job summary and uploads the report and the run's

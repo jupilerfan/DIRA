@@ -18,44 +18,38 @@ from rasterio.warp import Resampling, reproject
 from rasterio.warp import transform as warp_xy
 from sklearn.metrics import f1_score
 
+from dira import chips, render
+from dira.agents.runner import read_jsonl
+from dira.core import read_json
+from dira.diagnostics import run_dirs
+from dira.project import Project
 from e2e.cases import Case
 from e2e.fetch import NODATA, redact
 
 OUTPUTS = ("map.tif", "labels.geojson", "report.md")
 PANEL = 360
-
-
-def _json(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def _jsonl(path: Path) -> list[dict]:
-    try:
-        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    except (OSError, json.JSONDecodeError):
-        return []
+WRONG = "#e00000"
 
 
 def stage_times(run_root: Path) -> dict[str, float]:
     out: Counter = Counter()
-    for r in _jsonl(run_root / "timing.jsonl"):
+    for r in read_jsonl(run_root / "timing.jsonl"):
         out[r["name"]] += r["t1"] - r["t0"]
     return {k: round(v, 1) for k, v in out.items()}
 
 
 def jobs(run_root: Path) -> list[dict]:
+    if not (run_root / "project.json").exists():
+        return []
     out = []
-    for res in sorted(run_root.glob("iterations/*/runs/*/*/result.json")):
-        d, job = _json(res), res.parent
-        calls = _jsonl(job / "tools.jsonl")
+    for it, kind, job in run_dirs(Project(run_root)).values():
+        d = read_json(job / "result.json", {})
+        calls = read_jsonl(job / "tools.jsonl")
         err = (job / "cc.err").read_text(errors="replace") if (job / "cc.err").exists() else ""
         out.append(
             {
-                "iteration": int(job.parents[2].name),
-                "kind": job.parent.name,
+                "iteration": it,
+                "kind": kind,
                 "id": job.name,
                 "ok": bool(d.get("ok")),
                 "attempts": d.get("attempts", 0),
@@ -66,7 +60,7 @@ def jobs(run_root: Path) -> list[dict]:
                 "failed_calls": [
                     {"tool": c["tool"], "args": c.get("args")} for c in calls if not c.get("ok")
                 ],
-                "stderr_tail": redact("\n".join(err.strip().splitlines()[-3:])),
+                "stderr_tail": "\n".join(err.strip().splitlines()[-3:]),
             }
         )
     return out
@@ -106,7 +100,7 @@ def map_scores(pred: np.ndarray, truth: np.ndarray, k: int) -> dict:
 
 
 def scored_labels(labels_path: Path, truth: np.ndarray, grid: dict) -> list[dict]:
-    feats = _json(labels_path).get("features", [])
+    feats = read_json(labels_path, {}).get("features", [])
     out = []
     for f in feats:
         p = f["properties"]
@@ -122,13 +116,9 @@ def scored_labels(labels_path: Path, truth: np.ndarray, grid: dict) -> list[dict
     return out
 
 
-def _rgb(hexes) -> np.ndarray:
-    return np.array([[int(h[i : i + 2], 16) for i in (1, 3, 5)] for h in hexes], np.uint8)
-
-
-def paint(codes: np.ndarray, colors: tuple[str, ...]) -> Image.Image:
-    lut = np.full((256, 3), 255, np.uint8)
-    lut[: len(colors)] = _rgb(colors)
+def paint(codes: np.ndarray, case: Case) -> Image.Image:
+    lut = np.full((256, 3), 255, np.uint8)  # white for no data
+    lut[: len(case.classes)] = render.palette(list(case.classes), list(case.colors))
     return Image.fromarray(lut[codes])
 
 
@@ -142,48 +132,56 @@ def true_color(imagery: Path) -> Image.Image:
         else:
             idx = [1, 2, 3]
         arr = src.read(idx).astype(np.float32)
-    valid = arr[arr > 0]
-    lo, hi = np.percentile(valid, (2, 98)) if valid.size else (0.0, 1.0)
-    img = np.clip((arr - lo) / max(hi - lo, 1e-6) * 255, 0, 255).astype(np.uint8)
-    return Image.fromarray(np.moveaxis(img, 0, -1))
+    arr[arr <= 0] = np.nan
+    return Image.fromarray(chips.to_rgb(arr))
 
 
 def _fit(img: Image.Image, side: int) -> Image.Image:
     return img.resize((side, side), Image.Resampling.NEAREST)
 
 
+def legend(d: ImageDraw.ImageDraw, x: int, y: int, case: Case) -> int:
+    for name, color in zip(case.classes, case.colors):
+        d.rectangle((x, y, x + 12, y + 12), fill=color, outline="black")
+        d.text((x + 16, y), name, fill="black")
+        x += 22 + int(d.textlength(name))
+    return x
+
+
 def draw_map(pred: np.ndarray, case: Case, path: Path) -> None:
     side = max(400, min(800, 4 * max(pred.shape)))
-    img = _fit(paint(pred, case.colors), side)
     out = Image.new("RGB", (side, side + 30), "white")
-    out.paste(img, (0, 0))
-    d, x = ImageDraw.Draw(out), 6
-    for name, color in zip(case.classes, case.colors):
-        d.rectangle((x, side + 10, x + 12, side + 22), fill=color, outline="black")
-        d.text((x + 16, side + 10), name, fill="black")
-        x += 22 + int(d.textlength(name))
+    out.paste(_fit(paint(pred, case), side), (0, 0))
+    legend(ImageDraw.Draw(out), 6, side + 10, case)
     out.save(path)
 
 
 def draw_overlay(
     imagery: Path, pred: np.ndarray, truth: np.ndarray, labels: list[dict], case: Case, path: Path
 ) -> None:
+    """Imagery, map and truth; on the map and the truth, each label is a dot in its class color,
+    ringed in red when the truth disagrees."""
     panels = [
         _fit(true_color(imagery), PANEL),
-        _fit(paint(pred, case.colors), PANEL),
-        _fit(paint(truth, case.colors), PANEL),
+        _fit(paint(pred, case), PANEL),
+        _fit(paint(truth, case), PANEL),
     ]
-    d = ImageDraw.Draw(panels[1])
     sy, sx = PANEL / pred.shape[0], PANEL / pred.shape[1]
-    for lab in labels:
-        y, x = (lab["row"] + 0.5) * sy, (lab["col"] + 0.5) * sx
-        wrong = lab["truth"] is not None and lab["truth"] != lab["code"]
-        fill = "#b42318" if wrong else "white"
-        d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=fill, outline="black")
-    out = Image.new("RGB", (3 * PANEL + 20, PANEL + 22), "white")
-    for i, (p, title) in enumerate(zip(panels, ("imagery", "map + labels", "truth"))):
+    for panel in panels[1:]:
+        d = ImageDraw.Draw(panel)
+        for lab in labels:
+            y, x = (lab["row"] + 0.5) * sy, (lab["col"] + 0.5) * sx
+            if lab["truth"] is not None and lab["truth"] != lab["code"]:
+                d.ellipse((x - 8, y - 8, x + 8, y + 8), outline=WRONG, width=3)
+            d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=case.colors[lab["code"]], outline="black")
+    out = Image.new("RGB", (3 * PANEL + 20, PANEL + 44), "white")
+    d = ImageDraw.Draw(out)
+    for i, (p, title) in enumerate(zip(panels, ("imagery", "map + labels", "truth + labels"))):
         out.paste(p, (i * (PANEL + 10), 0))
-        ImageDraw.Draw(out).text((i * (PANEL + 10) + 4, PANEL + 6), title, fill="black")
+        d.text((i * (PANEL + 10) + 4, PANEL + 6), title, fill="black")
+    x = legend(d, 4, PANEL + 26, case) + 8
+    d.ellipse((x, PANEL + 25, x + 14, PANEL + 39), outline=WRONG, width=3)
+    d.text((x + 20, PANEL + 26), "label the truth disagrees with", fill="black")
     out.save(path)
 
 
@@ -196,7 +194,7 @@ def sas_leaks(folder: Path) -> list[str]:
     for f in folder.rglob("*"):
         if f.is_file() and f.stat().st_size < 50_000_000:
             data = f.read_bytes()
-            if sig.encode() in data or sas.encode() in data:
+            if sig.encode() in data:  # the SAS holds its sig
                 hits.append(str(f.relative_to(folder)))
     return hits
 
@@ -213,7 +211,7 @@ def write(
     rep = folder / "report"
     rep.mkdir(exist_ok=True)
     js = jobs(run_root)
-    errors = [redact(str(prog["error"]))] if prog.get("error") else []
+    errors = [str(prog["error"])] if prog.get("error") else []
     errors += [
         f"job {j['kind']}/{j['id']} failed: {j['note'] or j['stderr_tail'] or 'no answer'}"
         for j in js
@@ -233,13 +231,11 @@ def write(
         draw_overlay(imagery, pred, truth, labels, case, rep / f"{case.name}-overlay.png")
     scored = [lab for lab in labels if lab["truth"] is not None]
     right = sum(lab["truth"] == lab["code"] for lab in scored)
-    got = {
-        "labeling": right / len(scored) if scored else 0.0,
-        "map_f1": scores.get("macro_f1") or 0.0,
-    }
+    acc = round(right / len(scored), 3) if scored else None
+    got = {"labeling": acc or 0.0, "map_f1": scores.get("macro_f1") or 0.0}
     errors += [
         f"{k} {got[k]:.2f} is under its floor {v:.2f}"
-        for k, v in meta.get("floors", {}).items()
+        for k, v in meta["floors"].items()
         if got[k] < v
     ]
     stages = stage_times(run_root)
@@ -252,7 +248,7 @@ def write(
             "labels": len(labels),
             "scored": len(scored),
             "right": right,
-            "accuracy": round(right / len(scored), 3) if scored else None,
+            "accuracy": acc,
         },
         "map": scores,
         "latency_s": {k: round(v, 1) for k, v in times.items()} | {"total": round(total, 1)},
@@ -298,6 +294,7 @@ def _pct(v) -> str:
 
 def markdown(s: dict, case: Case) -> str:
     lab, m, lat = s["labeling"], s["map"], s["latency_s"]
+    img = os.environ.get("E2E_IMAGES_URL", ".")  # where the PNGs are published, in CI
     lines = [
         f"# {s['case']} · seed {s['seed']}",
         "",
@@ -311,10 +308,9 @@ def markdown(s: dict, case: Case) -> str:
         f"| Map macro-F1 | {m.get('macro_f1', '-')} |",
         f"| Floors | {', '.join(f'{k} {v}' for k, v in s['floors'].items()) or 'none'} |",
         f"| Map accuracy | {_pct(m.get('accuracy'))} |",
-        f"| Latency | {lat['total']:.0f} s |",
         f"| Premium requests | {s['jobs']['premium_requests']} |",
         "",
-        f"![map]({s['case']}-map.png)",
+        f"![map]({img}/{s['case']}-map.png)",
         "",
         "## Map F1 by class",
         "",
@@ -351,5 +347,5 @@ def markdown(s: dict, case: Case) -> str:
         lines.append(f"- {c['job']} `{c['tool']}` {json.dumps(c['args'])[:200]}")
     lines += ["", "## Errors", ""]
     lines += [f"- {e}" for e in s["errors"]] or ["None."]
-    lines += ["", f"![overlay]({s['case']}-overlay.png)", ""]
+    lines += ["", f"![overlay]({img}/{s['case']}-overlay.png)", ""]
     return "\n".join(lines)

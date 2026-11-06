@@ -17,6 +17,18 @@ All notable changes to DIRA are listed here. The format follows
 - `[sampler] capabilities` (`--sampler-capabilities`) does the same for a sampler's `ask` jobs,
   which have no DIRA tools: `web` or nothing, `web` by default. `SampleContext.capabilities`
   lists it, and the example judge says it may search the web only when it can.
+- `dira.samplers.Sites(points)`: a sampler that labels given WGS84 points, a batch per
+  iteration, and skips units that already have a label, also ones from `continue_from`. `check`
+  reports how many sites fall on units with imagery and warns when the caps leave some
+  unlabeled.
+- `Pipeline.encoder` and `Pipeline.trainer` are optional, as a pair: a pipeline with neither
+  only labels. Its run skips `train`, makes no map and writes no `map.tif`, and the samplers get
+  `first` every iteration.
+- A run stops when its samplers return no pick and no task is open. On a tiled grid, a run
+  without a map may pick on every arrived tile; `max_tiles` caps only the tiles a run maps.
+- A trial ignores the big run's `[advanced]` `batch_size`, `workers`, `n_max` and `max_iters`,
+  so only its own `iters` and `labelers` size it.
+- `examples/pipelines/sites.py`: one GeoTIFF labeled only at the sites in `[project] sites`.
 
 ### Changed
 
@@ -50,6 +62,8 @@ All notable changes to DIRA are listed here. The format follows
 - `Pipeline.subclasses`, sow's date keys (`iso_time`), the model bundle (`save_bundle`,
   `load_bundle`, `predict_tiles`) and `Dataset.attach` left DIRA; the bundle and sow dates live
   in a separate web client.
+- `dira export` before any map writes the labels, report and diagnostics instead of failing.
+  `status`'s `latest` is the last finished iteration, so it updates after the sample step.
 
 ### Added
 

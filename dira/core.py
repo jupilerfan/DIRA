@@ -3,7 +3,8 @@
 
 """The contract between the loop and a user's pipeline: `Pipeline` composes the `Dataset`s the
 agents read, the `Encoder` that turns units into features, the `Trainer` that learns the map and
-the `Sampler`s that pick where to label next."""
+the `Sampler`s that pick where to label next. Without an encoder and trainer a run makes no map
+and only labels what its samplers pick, such as given places with `dira.samplers.Sites`."""
 
 from __future__ import annotations
 
@@ -57,10 +58,20 @@ class Pipeline:
     name: str
     classes: list[str]
     datasets: list[Dataset]  # what `read` serves; the first is the pipeline's own imagery
-    encoder: Encoder
-    trainer: Trainer
-    samplers: list[Sampler]  # asked in order after each training step; their picks fill the batch
+    encoder: Encoder | None = None  # with the trainer, or neither: a run that only labels
+    trainer: Trainer | None = None
+    samplers: list[Sampler] = field(default_factory=list)  # asked in order; picks fill the batch
     colors: list[str] = field(default_factory=list)
+
+    def __post_init__(self):
+        if (self.encoder is None) != (self.trainer is None):
+            raise ValueError("set both an encoder and a trainer, or neither to only label")
+        if not self.samplers:
+            raise ValueError("nothing to label: give samplers, e.g. dira.samplers.Sites(points)")
+
+    @property
+    def makes_map(self) -> bool:
+        return self.trainer is not None
 
     def codes(self) -> dict[str, int]:
         """Lower-cased class names to the class code an answer is stored as."""

@@ -3,7 +3,8 @@
 
 """Stop rule: the map stopped changing (under `eps` of its units changed class, `WINDOW`
 iterations in a row), or a cap on labels or iterations. With `early_stop` off only the caps end
-a run."""
+a run. Any run also stops when its samplers return no pick and no task is open (`ran_out`);
+picks DIRA cannot use, such as units off a tiled run's domain, keep it going to a cap."""
 
 from __future__ import annotations
 
@@ -20,10 +21,12 @@ def history(project: Project) -> list[dict]:
     from dira.train import SUMMARY
 
     rows = []
-    for _, d in project.iterations():
-        if (d / SUMMARY).exists():
-            row = read_json(d / SUMMARY)
-            rows.append({k: row.get(k) for k in KEYS})
+    for t, d in project.iterations():
+        labeled, trained = read_json(d / "label_summary.json"), read_json(d / SUMMARY)
+        if labeled is None and trained is None:
+            continue
+        row = {"iteration": t, "n_labels": (labeled or {}).get("total_labels")} | (trained or {})
+        rows.append({k: row.get(k) for k in KEYS})
     return rows
 
 
@@ -38,6 +41,8 @@ def stop_check(project: Project) -> dict:
         out |= {"stop": True, "reason": f"label budget {k['n_max']} reached"}
     elif t >= k["max_iters"]:
         out |= {"stop": True, "reason": f"{k['max_iters']} iterations reached"}
+    elif not project.pipeline.makes_map:
+        out["reason"] = "no map: the run goes on until its samplers pick nothing or a cap"
     elif not k.get("early_stop", True):
         out["reason"] = "early stop off: the run goes to its iteration cap"
     elif len(recent) == WINDOW and None not in recent and max(recent) < k["eps"]:
@@ -48,4 +53,14 @@ def stop_check(project: Project) -> dict:
     out["history"] = rows
     if rows:
         (project.it_dir(rows[-1]["iteration"]) / "stop.json").write_text(json.dumps(out, indent=1))
+    return out
+
+
+def ran_out(project: Project, out: dict, sampled: dict, t: int) -> dict:
+    """Iteration `t`'s stop check `out` after its sample step `sampled`: the run stops when its
+    samplers returned no pick and no task is open, as nothing is left to label."""
+    if any(sampled["returned"].values()) or project.memory().tasks("open"):
+        return out
+    out = out | {"stop": True, "reason": "the samplers returned no pick and no task is open"}
+    (project.it_dir(t) / "stop.json").write_text(json.dumps(out, indent=1))
     return out

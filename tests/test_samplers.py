@@ -77,6 +77,40 @@ def test_fill_checks_region_paths():
         fill([Areas()], _ctx(), np.arange(10), 5)
 
 
+def test_labels_only_picks_skip_candidate_enumeration(synthetic_project, monkeypatch):
+    p = synthetic_project
+    ds = p.pipeline.dataset
+    p.pipeline.encoder = p.pipeline.trainer = None
+    ds.valid = np.ones(ds.n_units, dtype=bool)
+    ds.valid[2] = False
+    fabricate(p, n_mistakes=0, units=[0])
+    m = p.memory()
+    m.add("label", "", "Asker", 0, unit=1)
+    seen = []
+    valid_at = ds.valid_at
+
+    def checked(units):
+        seen.extend(units)
+        return valid_at(units)
+
+    def enumerate_candidates():
+        raise AssertionError("labels-only picks do not need a candidate array")
+
+    class Mixed(Sampler):
+        def pick(self, ctx, n):
+            return [Pick(u) for u in [0, 1, 2, -1, ds.n_units, 3, 3, 4]] + [Pick(path="2")]
+
+        first = pick
+
+    p.pipeline.samplers = [Mixed()]
+    monkeypatch.setattr(p, "candidates", enumerate_candidates)
+    monkeypatch.setattr(ds, "valid_at", checked)
+    picks = sample.batch(p, sample.context(p, mapped=False))
+    want = [(0, ""), (3, ""), (4, ""), (None, "2")]  # labeled 0 may be relabeled; 1 is queued
+    assert [(pick.location, pick.path) for _, pick in picks] == want
+    assert seen == [0, 2, 3, 4]
+
+
 def test_a_custom_sampler_fills_the_batch(synthetic_project):
     p = synthetic_project
     p.pipeline.samplers = [Ranked()]  # the cached pipeline object the loop reads
@@ -168,3 +202,31 @@ def test_a_stopping_iteration_asks_no_sampler(synthetic_project, monkeypatch):
     out = loop.iterate(p)
     assert out["stop"]["stop"] and "label budget" in out["stop"]["reason"]
     assert "sample" not in out and (p.it_dir(0) / "stop.json").exists()
+
+
+def test_a_run_stops_only_once_its_samplers_return_no_pick(synthetic_project, monkeypatch):
+    class Scripted(Sampler):
+        def __init__(self, rounds):
+            self.rounds = rounds
+
+        def pick(self, ctx, n):
+            return self.rounds.pop(0)
+
+        first = pick  # the run makes no map
+
+    p = synthetic_project
+    off = len(p.pipeline.dataset.valid_units) + 5  # off the grid: DIRA drops it
+    p.pipeline.encoder = p.pipeline.trainer = None
+    p.pipeline.samplers = [Scripted([[Pick(3)], [], [Pick(off)], []])]
+    monkeypatch.setattr(loop, "label", lambda project: {})  # tasks stay open until done here
+    first = loop.iterate(p)
+    assert not first["stop"]["stop"] and not first["sample"]["returned"]["Scripted"]  # 3 is open
+    m = Memory(p.root)
+    task = m.tasks("open")[0]
+    m.claim(task.id, "j0")
+    m.done(task.id, "j0", "label: water (high).")
+    dropped = loop.iterate(p)  # a pick DIRA cannot use keeps the run going
+    assert not dropped["stop"]["stop"] and not dropped["sample"]["tasks"]
+    out = loop.iterate(p)
+    assert out["stop"]["stop"] and "returned no pick" in out["stop"]["reason"]
+    assert (p.it_dir(2) / "stop.json").exists() and not p.pipeline.samplers[0].rounds

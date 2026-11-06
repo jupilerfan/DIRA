@@ -346,3 +346,37 @@ def build(cfg):
     )
     out = check.check(config.load(cfg.project_dir))
     assert out["failed"] == "encoder" and "implement version" in out["errors"][0]
+
+
+def test_sites_on_tiles_off_the_cap_or_not_arrived(image, tmp_path, monkeypatch):
+    from tests.conftest import ADVANCED
+    from tests.fixtures.fake_cli import install
+
+    install(tmp_path, monkeypatch.setenv)
+    ds = TiledWorld(image, unit_m=10.0)
+    tiles = ds.tile_ids()
+    units = [int(ds.units_of_tiles([t])[0]) for t in (*tiles[:3], tiles[-1])]
+    arrive(image, tiles[:-1])  # the last site's tile has not arrived
+    keys = {"tiled": True, "max_tiles": 1, "sites": [ds.lonlat(u) for u in units]}
+    cfg = write_project(tmp_path / "dira", image, labelers=4, max_iters=5, **keys)
+    config.save(cfg.project_dir, advanced=ADVANCED)
+    cfg = config.load(cfg.project_dir)
+    assert not any("tiled run that maps" in w for w in check.check(cfg)["warnings"])
+    loop.create(cfg.run_root, cfg)
+    p = Project(cfg.run_root)
+
+    def whole_grid(*args, **kwargs):
+        raise AssertionError("a labels-only Sites run must not enumerate the grid")
+
+    monkeypatch.setattr(p, "candidates", whole_grid)
+    monkeypatch.setattr(p.pipeline.dataset, "units_of_tiles", whole_grid)
+    log = loop.run(p, 5)  # no map: max_tiles leaves no site out
+    assert log[0]["first"]["sites"] == units[:3] and "returned no pick" in log[-1]["stop"]["reason"]
+    arrive(image, tiles)
+    p.pipeline.dataset.refresh(force=True)  # the tile arrives; the resumed run labels its site
+    log = loop.run(p, 5)
+    assert log[0]["sample"]["next_sites"] == units[3:] and log[-1]["stop"]["stop"]
+    assert sorted(p.labels()["unit"].astype(int)) == sorted(units)
+    config.save(cfg.project_dir, project={"maps": True})
+    warnings = check.check(config.load(cfg.project_dir))["warnings"]
+    assert any("tiled run that maps" in w and "max_tiles 1" in w for w in warnings)

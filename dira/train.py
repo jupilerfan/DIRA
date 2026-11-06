@@ -44,7 +44,10 @@ def fit_model(
 
 
 def trainer_for(project: Project) -> Trainer:
-    return project.pipeline.trainer
+    trainer = project.pipeline.trainer
+    if trainer is None:
+        raise ValueError("the pipeline has no trainer: its run only labels")
+    return trainer
 
 
 def weights_for(project: Project, df: pd.DataFrame) -> np.ndarray | None:

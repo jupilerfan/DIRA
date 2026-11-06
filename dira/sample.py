@@ -5,7 +5,8 @@
 each filling the slots the ones before left; the picks become the next iteration's label tasks,
 each naming its sampler, and `next.json` records them. The loop asks them only when the stop
 check lets the run go on. Before the first map, `first` asks the samplers' `first` for the run's
-first batch."""
+first batch. A run without a trainer has no map, so it asks the samplers' `first` in every
+iteration."""
 
 from __future__ import annotations
 
@@ -31,24 +32,27 @@ def context(project: Project, mapped: bool = True) -> SampleContext:
     )
 
 
-def post(project: Project, ctx: SampleContext, iteration: int) -> tuple[list, list[int], dict]:
-    """The samplers' batch posted as `iteration`'s tasks: (picks, unit sites, task ids by
-    sampler)."""
-    mem = project.memory()
-    batch = int(project.k["batch_size"])
-    picks = fill(project.pipeline.samplers, ctx, project.candidates(), batch, mem.live_units())
-    ids = meta.post(project, mem, picks, iteration)
+def post(project: Project, picks: list, iteration: int) -> tuple[list[int], dict]:
+    """`picks` posted as `iteration`'s tasks: (unit sites, task ids by sampler)."""
+    ids = meta.post(project, project.memory(), picks, iteration)
     tasks: dict[str, list[str]] = {}
     for (name, _), i in zip(picks, ids):
         tasks.setdefault(name, []).append(i)
-    return picks, [int(p.location) for _, p in picks if p.location is not None], tasks
+    return [int(p.location) for _, p in picks if p.location is not None], tasks
+
+
+def batch(project: Project, ctx: SampleContext, returned: dict | None = None) -> list:
+    mem = project.memory()
+    n = int(project.k["batch_size"])
+    pool = project.candidates() if project.pipeline.makes_map else None
+    return fill(project.pipeline.samplers, ctx, pool, n, mem.live_units(), returned)
 
 
 def first(project: Project) -> dict:
     """The run's first batch, before any map: the samplers' `first` picks (random units with
     imagery by default) become this iteration's tasks."""
     t = project.iteration
-    _, sites, tasks = post(project, context(project, mapped=False), t)
+    sites, tasks = post(project, batch(project, context(project, mapped=False)), t)
     out = {"iteration": t, "sites": sites, "tasks": tasks}
     (project.it_dir() / "first.json").write_text(json.dumps(out, indent=1))
     return out
@@ -57,24 +61,27 @@ def first(project: Project) -> dict:
 def sample(project: Project) -> dict:
     pipeline, k, t = project.pipeline, project.k, project.iteration
     it = project.it_dir()
-    if not (it / domain.MAP).exists():
+    has_map = (it / domain.MAP).exists()
+    if pipeline.makes_map and not has_map:
         raise ValueError(f"iteration {t} has no map yet: run label and train before sample")
-    ctx = context(project)
-    picks, sites, tasks = post(project, ctx, t + 1)
+    ctx = context(project, mapped=has_map)
+    returned: dict[str, int] = {}
+    picks = batch(project, ctx, returned)
+    sites, tasks = post(project, picks, t + 1)
     fresh = [u for u in sites if u not in set(labeled_units(ctx).tolist())]
-    got = np.asarray(domain.load_map(it)[np.array(fresh, dtype=int)])
-    out = {
+    out: dict = {
         "new_sites": fresh,
         "n_relabel": len(sites) - len(fresh),
         "n_region": sum(1 for _, p in picks if p.location is None),
         "min_sep_m": float(k["min_sep_m"] or 0.0),
-        "new_by_class": {
+    }
+    if has_map:
+        got = np.asarray(domain.load_map(it)[np.array(fresh, dtype=int)])
+        out["new_by_class"] = {
             pipeline.classes[c]: int(n)
             for c, n in zip(*np.unique(got[got >= 0], return_counts=True))
-        },
-        "next_sites": sorted(set(sites)),
-        "tasks": tasks,
-    }
+        }
+    out |= {"next_sites": sorted(set(sites)), "tasks": tasks, "returned": returned}
     (it / "next.json").write_text(json.dumps(out, indent=1))
     project.meta["iteration"] = t + 1
     project.save()

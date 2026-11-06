@@ -17,7 +17,7 @@ from dira import train as _train
 from dira.config import Config
 from dira.memory import Memory
 from dira.project import Project, timed
-from dira.stop import stop_check
+from dira.stop import ran_out, stop_check
 
 label = timed(_label.label, "label")
 train = timed(_train.train, "train")
@@ -49,21 +49,27 @@ def status(project: Project) -> dict:
 
 
 def iterate(project: Project) -> dict:
-    """One full pass: label the open tasks, train, check whether to stop, and unless so sample
-    the next batch; then the outputs of this iteration. A run without any task yet starts with
-    the samplers' first batch."""
+    """One full pass: label the open tasks, train when the run maps, check whether to stop, and
+    unless so sample the next batch; then the outputs of this iteration. A run without any task
+    yet starts with the samplers' first batch, and so does a run without a map after
+    continue_from's labels. Samplers that return no pick, with no task open, end the run."""
     t = project.iteration
     out = {"iteration": t}
-    if not project.memory().tasks():
+    due = not project.pipeline.makes_map and not (project.it_dir(0) / "first.json").exists()
+    if not project.memory().tasks() or due:
         project.progress(iteration=t, stage="first", finished=False, started=time.time())
         out["first"] = first(project)
-    for name, fn in (("label", label), ("train", train)):
+    steps = [("label", label)]
+    if project.pipeline.makes_map:
+        steps.append(("train", train))
+    for name, fn in steps:
         stage(project, name)  # each stage's start and, while the map is made, how far it got
         out[name] = fn(project)
     out["stop"] = stop_check(project)
     if not out["stop"]["stop"]:  # a run that stops asks no sampler: their picks would go unused
         stage(project, "sample")
         out["sample"] = sample(project)
+        out["stop"] = ran_out(project, out["stop"], out["sample"], t)
     project.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(project, t)
     project.tidy()

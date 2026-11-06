@@ -425,6 +425,18 @@ class Dataset(ABC):
         (lon,), (lat,) = transform(self.crs, "EPSG:4326", [float(x)], [float(y)])
         return float(lon), float(lat)
 
+    def unit_of(self, lon: float, lat: float) -> int | None:
+        from rasterio.warp import transform
+
+        if self.crs is None or self.unit_transform is None:
+            raise ValueError(f"{self.name} is not georeferenced: set crs and bounds")
+        (x,), (y,) = transform("EPSG:4326", self.crs, [float(lon)], [float(lat)])
+        col, row = ~self.unit_transform * (x, y)
+        rows, cols = self.grid_shape()
+        if not (0 <= row < rows and 0 <= col < cols):
+            return None
+        return int(row) * int(self.side) + int(col)
+
     def lonlat(self, unit: int) -> tuple[float, float] | None:
         """WGS84 center of the unit, for the location line; None when not georeferenced."""
         if self.crs is None or self.unit_transform is None:

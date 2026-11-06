@@ -112,6 +112,10 @@ def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):
     assert cfg.project["max_iters"] == 6  # the big run's settings stay
     with pytest.raises(ValueError, match="2 iterations or more"):
         config.trial(cfg, iters=1)
+    big = {"batch_size": 200, "n_max": 5000, "early_stop": False}
+    config.save(tmp_path / "big", project=project, advanced=big)
+    k = config.constants_for(config.trial(config.load(tmp_path / "big")))
+    assert (k["batch_size"], k["n_max"], k["early_stop"]) == (2, 4, False)  # sized by the trial
 
 
 def test_capabilities_keep_known_names_in_order(tmp_path, monkeypatch):

@@ -3,7 +3,8 @@
 
 """An iteration's outputs under dira/out/<name>/: map.tif (class code with the palette as a
 colormap, confidence in percent), labels.geojson (every label as a WGS84 point), report.md and
-diagnostics.html (the shared memory on a map, every agent's session, and the latency profile)."""
+diagnostics.html (the shared memory on a map, every agent's session, and the latency profile). A
+run without a trainer has no map.tif."""
 
 from __future__ import annotations
 
@@ -186,6 +187,7 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         rows.append(r)
     it = project.it_dir(t)
     summary = read_json(it / SUMMARY, {})
+    has_map = (it / domain.MAP).exists()
     spent = project.spent_usd()
     tokens = project.tokens()
     used = f"{tokens['input'] + tokens['cache_read']:,} in, {tokens['output']:,} out"
@@ -202,7 +204,9 @@ def write_report(project: Project, t: int, out: Path) -> Path:
             if ds.tiled
             else f"grid {ds.side} x {ds.side} units, {ds.n_tiles} tiles"
         ),
-        f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}",
+        f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}"
+        if pipeline.makes_map
+        else "- No encoder or trainer: the run only labels, it makes no map",
         f"- Runner: {k.get('runner')} ({k.get('model')})",
         f"- Iterations done: {len(rows)}; labels: {int(len(project.active_labels()))}; "
         f"tokens: {used}; cost the CLI reported: {'n/a' if spent == 0 else f'${spent:.2f}'}",
@@ -211,9 +215,9 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         "",
         _table(rows),
         "",
-        CHANGE_NOTE,
-        "",
     ]
+    if has_map:
+        lines += [CHANGE_NOTE, ""]
     shares = summary.get("class_shares") or {}
     if shares:
         lines += ["## Map class shares", ""]
@@ -221,12 +225,14 @@ def write_report(project: Project, t: int, out: Path) -> Path:
             f"- {c}: {v:.1%}" if isinstance(v, float) else f"- {c}: {v}" for c, v in shares.items()
         ]
         lines.append("")
+    lines += ["## Outputs", ""]
+    if has_map:
+        lines.append(
+            f"- `{out.parent / ('tiles.json' if ds.tiled else 'map.tif')}`: band 1 class code "
+            "(colormap), band 2 confidence in percent, nodata 255"
+            + (", one COG per tile under tiles/" if ds.tiled else "")
+        )
     lines += [
-        "## Outputs",
-        "",
-        f"- `{out.parent / ('tiles.json' if ds.tiled else 'map.tif')}`: band 1 class code "
-        "(colormap), band 2 confidence in percent, nodata 255"
-        + (", one COG per tile under tiles/" if ds.tiled else ""),
         f"- `{out.parent / 'labels.geojson'}`: every label as a WGS84 point with class, "
         "confidence, reason, iteration, job, dropped",
         f"- `{out.parent / 'diagnostics.html'}`: the agents' shared memory replayed by "
@@ -240,17 +246,19 @@ def write_report(project: Project, t: int, out: Path) -> Path:
 
 def export(project: Project, t: int | None = None, out: Path | None = None) -> dict:
     t = project.iteration if t is None else int(t)
-    if not (project.it_dir(t) / "map_class.npy").exists():
-        done = project.mapped()
-        if not done:
-            raise FileNotFoundError(f"no map yet under {project.root}")
+    done = project.mapped()
+    if done and not (project.it_dir(t) / domain.MAP).exists():  # not made yet: the newest map
         t = done[-1][0]
+    has_map = bool(done)
     out = Path(out) if out is not None else Path(project.meta["out_dir"])
     out.mkdir(parents=True, exist_ok=True)
     f = {k: out / v for k, v in FILES.items()}
     tiled = project.tiled
-    paths = {
-        "map": str(write_tiles(project, t, out) if tiled else write_map(project, t, f["map"])),
+    paths = {}
+    if has_map:
+        made = write_tiles(project, t, out) if tiled else write_map(project, t, f["map"])
+        paths["map"] = str(made)
+    paths |= {
         "labels": str(write_labels(project, f["labels"])),
         "report": str(write_report(project, t, f["report"])),
         "html": str(diagnostics.write(project, t, f["html"])),

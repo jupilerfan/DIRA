@@ -13,9 +13,10 @@ from dataclasses import replace
 import numpy as np
 
 from dira import pipelinefile, read
-from dira.config import Config
+from dira.config import Config, constants_for
 from dira.core import Pipeline
 from dira.dataset import Dataset
+from dira.samplers import Sites
 
 BUDGET = {"read_s": 0.5, "view_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
 
@@ -148,21 +149,24 @@ def _dataset(pipeline: Pipeline, out: dict, units: np.ndarray | None = None) -> 
 
 
 def _encoder(pipeline: Pipeline, out: dict, pool: np.ndarray):
+    encoder = pipeline.encoder
+    if encoder is None:
+        raise ValueError("the pipeline has no encoder: its run only labels")
     t0 = time.perf_counter()
     if pipeline.dataset.tiled:
         from dira.domain import UnitMap
 
         box, units = _box(pipeline.dataset)
-        if not hasattr(pipeline.encoder, "version"):
+        if not hasattr(encoder, "version"):
             raise TypeError("a tiled dataset's encoder needs version(row0, col0, rows, cols)")
-        pipeline.encoder.version(*box)  # ty: ignore[call-non-callable]  # the feature cache key
-        F = pipeline.encoder.encode_box(*box)  # ty: ignore[unresolved-attribute]
+        encoder.version(*box)  # ty: ignore[call-non-callable]  # the feature cache key
+        F = encoder.encode_box(*box)  # ty: ignore[unresolved-attribute]
         X = UnitMap(units, np.asarray(F, dtype=np.float32), np.nan)
         sample = np.asarray(X[pool], dtype=np.float32)
         out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
         _features(sample, out, [len(pool), sample.shape[1]], False)
         return X
-    X = pipeline.encoder.encode_all()
+    X = encoder.encode_all()
     out["timings"]["encode_s"] = round(time.perf_counter() - t0, 3)
     n = pipeline.n_units
     if getattr(X, "ndim", 0) != 2 or X.shape[0] != n or X.shape[1] < 1:
@@ -194,6 +198,10 @@ def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> 
 def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) -> None:
     from dira.train import fit_model
 
+    trainer = pipeline.trainer
+    if trainer is None:
+        raise ValueError("the pipeline has no trainer: its run only labels")
+
     rng = np.random.default_rng(0)
     units = rng.choice(rows, size=min(n_fake, len(rows)), replace=False)
     k = len(pipeline.classes)
@@ -202,7 +210,7 @@ def _trainer(pipeline: Pipeline, X, out: dict, n_fake: int, rows: np.ndarray) ->
     w = np.ones(len(units), dtype=np.float32)
     Xs = np.asarray(X[units], dtype=np.float32)
     t0 = time.perf_counter()
-    P = fit_model(pipeline.trainer, Xs, y, k, w).predict_proba(Xs)
+    P = fit_model(trainer, Xs, y, k, w).predict_proba(Xs)
     out["timings"]["fit_s"] = round(time.perf_counter() - t0, 3)
     if P.shape != (len(units), k) or not np.allclose(P.sum(1), 1.0, atol=1e-3):
         raise ValueError(f"predict_proba -> {P.shape}, rows must sum to 1 over {k} classes")
@@ -214,7 +222,7 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
 
     from dira.domain import UnitMap
     from dira.project import LABEL_COLUMNS
-    from dira.samplers import SampleContext, fill, name_of
+    from dira.samplers import SampleContext, fill, name_of, picks_of
 
     ds = pipeline.dataset
     rng = np.random.default_rng(0)
@@ -226,7 +234,10 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
         cand = np.asarray(ds.valid_units, dtype=np.int64)
         probs = rng.dirichlet(np.ones(k), size=pipeline.n_units).astype(np.float32)
     ctx = SampleContext(  # no project: a sampler that needs the run (an agent, its files) sits out
-        predicted_probs=probs, features=X, rng=rng, labels=pd.DataFrame(columns=LABEL_COLUMNS)
+        predicted_probs=probs if pipeline.makes_map else None,  # no map: `first` only
+        features=X,
+        rng=rng,
+        labels=pd.DataFrame(columns=LABEL_COLUMNS),
     )
     n = min(10, len(cand))
     t0 = time.perf_counter()
@@ -234,16 +245,48 @@ def _sampler(pipeline: Pipeline, X, out: dict, pool: np.ndarray) -> None:
     picked = len(fill(pipeline.samplers, ctx, cand, n, returned=returned))
     for s in pipeline.samplers:  # one the full batch left unasked is asked alone, once
         if name_of(s) not in returned:
-            returned[name_of(s)] = len(s.pick(ctx, n))
+            returned[name_of(s)] = len(picks_of(s, ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
-    if n and not picked:
+    # without a map `first` needs the run, and `Sites` picks only in a run: both stay untested
+    if n and not picked and pipeline.makes_map and "sites" not in out:
         raise ValueError("no sampler picked a unit")
     names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
     before = replace(ctx, predicted_probs=None, features=None)  # the first batch, before a map
     out["sampler"]["first"] = len(fill(pipeline.samplers, before, cand, n))
-    # a sampler that needs the run (an agent, its files) picks nothing here
-    out["untested"] += [name for name in names if not returned[name]]
+    # a sampler that needs the run (an agent, its files) picks nothing here; `_sites` checks Sites
+    out["untested"] += [
+        name
+        for name, s in zip(names, pipeline.samplers)
+        if not returned[name] and not isinstance(s, Sites)
+    ]
+
+
+def _sites(sites: Sites, pipeline: Pipeline, out: dict, k: dict) -> None:
+    units = sites.units(pipeline.dataset)
+    n = len(sites.points)
+    out["sites"] = {"given": n, "units": len(units)}
+    if not units:
+        raise ValueError("no site falls on a unit with imagery")
+    if len(units) < n:
+        out["warnings"].append(f"{n - len(units)} sites are off the imagery or share a unit")
+    batch, iters, n_max = int(k["batch_size"]), int(k["max_iters"]), int(k["n_max"])
+    if len(units) > min(batch * iters, n_max):
+        out["warnings"].append(
+            f"{len(units)} sites, but the run labels at most {batch} a round for {iters} rounds "
+            f"and {n_max} in all: raise labelers or max_iters to label them all"
+        )
+    ds = pipeline.dataset
+    if ds.tiled and pipeline.makes_map:
+        ids, _, at = ds.tile_lookup(units)
+        full = set(ds.full_tiles())
+        clipped = sum(ids[j] not in full for j in at if j >= 0)
+        if clipped or k["max_tiles"]:
+            out["warnings"].append(
+                "a tiled run that maps labels a site only once the iteration's tiles include it: "
+                f"max_tiles {k['max_tiles'] or 'off'}, {clipped} sites on tiles the area clips, "
+                "which the first iteration leaves out"
+            )
 
 
 def check(cfg: Config, n_fake: int = 40) -> dict:
@@ -266,17 +309,25 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         out["pipeline"] = {
             "name": pipeline.name,
             "classes": pipeline.classes,
-            "encoder": type(pipeline.encoder).__name__,
-            "trainer": type(pipeline.trainer).__name__,
+            "encoder": type(pipeline.encoder).__name__ if pipeline.makes_map else None,
+            "trainer": type(pipeline.trainer).__name__ if pipeline.makes_map else None,
             "path": str(cfg.pipeline_path),
         }
         step = "dataset"
         pool = _pool(pipeline)
         _dataset(pipeline, out, pool)
-        step = "encoder"
-        X = _encoder(pipeline, out, pool)
-        step = "trainer"
-        _trainer(pipeline, X, out, n_fake, pool)
+        X = None
+        if pipeline.makes_map:
+            step = "encoder"
+            X = _encoder(pipeline, out, pool)
+            step = "trainer"
+            _trainer(pipeline, X, out, n_fake, pool)
+        sites = [s for s in pipeline.samplers if isinstance(s, Sites)]
+        if sites:
+            step = "sites"
+            k = constants_for(cfg)
+            for s in sites:
+                _sites(s, pipeline, out, k)
         step = "samplers"
         _sampler(pipeline, X, out, pool)
     except Exception as exc:  # the report is the point; every failure is named

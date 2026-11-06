@@ -108,7 +108,13 @@ A sampler's agent jobs (`ctx.ask`) have no DIRA tools, so `[sampler] capabilitie
 
 Starting an existing run resumes it without repeating finished jobs, with the settings it was
 created with: to map the same imagery differently, give the new run its own `name`. A trial run
-is `<name>-trial` and starts fresh each time.
+is `<name>-trial`, starts fresh each time and is sized only by its own `iters` and `labelers`.
+
+`[project] labelers` is how many tasks each iteration labels, and `max_iters` caps the
+iterations. The label budget, `labelers × max_iters` unless `[advanced] n_max` sets it, counts
+the units with a label: a relabel or a failed job adds none, and labels imported with
+`continue_from` raise the budget by their count. The stop check runs once per iteration, so the
+last batch can go past it.
 
 ## Customize DIRA
 
@@ -144,6 +150,8 @@ class MySampler(dira.Sampler):
 def build(cfg) -> dira.Pipeline:
     p = cfg["project"]
     data = MyDataset(...)
+    # to only label given places and make no map, leave out encoder and trainer and pass
+    # samplers=[dira.samplers.Sites([(lon, lat), ...])]
     return dira.Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data],
                          encoder=MyEncoder(), trainer=MyTrainer(), samplers=[MySampler()])
 ```
@@ -174,7 +182,30 @@ agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
 `Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls
 each sampler's `first(ctx, n)` instead: random units with imagery by default, or your own first
-batch, e.g. a fixed list of sites.
+batch.
+
+### Sites and runs that only label
+
+The `dira.samplers.Sites([(lon, lat), ...])` sampler labels given WGS84 points, one task at
+the unit that holds each point. A point off the imagery is skipped, points in one unit are
+labeled once, and a unit that already has a label, also one from `continue_from`, is not picked
+again. Like any sampler it fills at most a batch, `labelers` tasks, per iteration, so 40 sites
+with 4 labelers take 10 iterations, and sites count against the label budget like any other
+label. Put it first in `Pipeline.samplers` to label the sites before the other samplers pick.
+A site whose job failed stays an open task and is labeled again in the next iteration. A site
+on a tile that has not arrived waits for it: a run that stopped before then labels it when
+started again. On a tiled grid, a run that maps labels a site only once the iteration's tiles
+include it: with `max_tiles` that can take many iterations, and the first iteration maps only
+tiles the area does not clip. `dira check` warns when the caps leave sites unlabeled.
+
+The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
+makes no map and no `map.tif`, and its samplers get `first` every iteration. On a tiled grid it
+encodes nothing, so its samplers may pick on every arrived tile and `max_tiles` does not apply.
+DIRA checks each pick for imagery without listing every unit, but the default random `first`
+still lists them; `Sites` does not.
+Any run stops when its samplers return no pick and no task is open, so a run with only `Sites`
+stops once its sites are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks
+DIRA cannot use, such as a site off a mapping run's tiles, keep the run going.
 
 ### Trainer: learn from the labels
 

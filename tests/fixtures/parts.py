@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from dira import IO_LOCK, Dataset, Encoder, Pick, Pipeline, Sampler, Trainer
-from dira.samplers import open_units, scores
+from dira.samplers import Sites, open_units, scores
 
 ROOT = Path(__file__).resolve().parents[2]
 CLASSES = ["water", "forest", "field", "built"]
@@ -258,6 +258,9 @@ def build(cfg) -> Pipeline:
         description=p.get("description", ""),
         stretch=p.get("stretch"),
     )
+    sites = [Sites([(lon, lat) for lon, lat in p["sites"]])] if "sites" in p else []
+    if sites and not p.get("maps"):  # a run that only labels these points
+        return Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data], samplers=sites)
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
@@ -265,7 +268,7 @@ def build(cfg) -> Pipeline:
         datasets=[data],
         encoder=UnitMeans(data),
         trainer=Forest(),
-        samplers=[Asker(), Disputed(), LeastSure()],
+        samplers=sites or [Asker(), Disputed(), LeastSure()],
     )
 
 

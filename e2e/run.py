@@ -1,20 +1,20 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Run one end-to-end case on real imagery: cut a random box from the staged case data, write a
+"""Run one end-to-end case on real imagery: cut a fixed box from the staged case data, write a
 DIRA project for it, run the loop with the `dira` CLI as a user would, and report.
 
-    python -m e2e.run chesapeake --seed 7            # needs DIRA_E2E_BLOB and DIRA_E2E_SAS
-    python -m e2e.run cdl --seed 3 --fake            # the tests' fake CLI: no model calls
+    python -m e2e.run chesapeake                     # needs DIRA_E2E_BLOB and DIRA_E2E_SAS
+    python -m e2e.run cdl --fake                     # the tests' fake CLI: no model calls
 
-Exit 1 when the run crashes, a job fails, an output is missing or time runs out."""
+Exit 1 when the run crashes, a job fails, an output is missing or time runs out, and when a
+reference run (the default seed and settings) scores under the case's floors."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import random
 import shutil
 import subprocess
 import sys
@@ -23,7 +23,7 @@ from pathlib import Path
 
 from dira import config, runctl
 from e2e import fetch, report
-from e2e.cases import CASES, Case
+from e2e.cases import CASES, SEED, Case
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,7 +95,7 @@ def wait(run_root: Path, budget_s: float, t0: float, env: dict, log: Path) -> di
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("case", choices=sorted(CASES))
-    ap.add_argument("--seed", type=int, default=None, help="random when not given")
+    ap.add_argument("--seed", type=int, default=SEED, help="another box, and no quality floors")
     ap.add_argument("--out", type=Path, help="default: e2e-out/<case>-<seed>")
     ap.add_argument("--labelers", type=int, default=12)
     ap.add_argument("--iters", type=int, default=3)
@@ -106,8 +106,11 @@ def main() -> int:
     ap.add_argument("--fake", action="store_true", help="the tests' fake Copilot CLI")
     args = ap.parse_args()
     case = CASES[args.case]
-    seed = args.seed if args.seed is not None else random.SystemRandom().randrange(10**6)
-    args.seed = seed
+    seed = args.seed
+    gated = not args.fake and all(
+        getattr(args, k) == ap.get_default(k)
+        for k in ("seed", "labelers", "iters", "model", "effort", "job_timeout_s")
+    )
     name = f"{case.name}-{seed}"
     out = (args.out or ROOT / "e2e-out" / name).resolve()
     if out.exists() and any(out.iterdir()):
@@ -141,6 +144,7 @@ def main() -> int:
         "effort": args.effort,
         "labelers": args.labelers,
         "iters": args.iters,
+        "floors": case.floors if gated else {},
     }
     print(f"box    {source} {case.box_m / 1000:.1f} km   seed {seed}")
     print(f"fetch  stack + truth windows from blob     {times['fetch']:5.0f} s")

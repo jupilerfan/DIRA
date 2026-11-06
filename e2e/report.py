@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """The report of one end-to-end run, from the files DIRA writes and the truth the agents never
-saw: report/summary.json, summary.md, map.png and overlay.png."""
+saw: report/summary.json, summary.md, <case>-map.png and <case>-overlay.png."""
 
 from __future__ import annotations
 
@@ -228,11 +228,20 @@ def write(
         pred, truth, grid = truth_on_map(folder / "truth" / "truth.tif", out_dir / "map.tif")
         scores = map_scores(pred, truth, len(case.classes))
         labels = scored_labels(out_dir / "labels.geojson", truth, grid)
-        draw_map(pred, case, rep / "map.png")
+        draw_map(pred, case, rep / f"{case.name}-map.png")
         imagery = folder / "data" / "imagery.tif"
-        draw_overlay(imagery, pred, truth, labels, case, rep / "overlay.png")
+        draw_overlay(imagery, pred, truth, labels, case, rep / f"{case.name}-overlay.png")
     scored = [lab for lab in labels if lab["truth"] is not None]
     right = sum(lab["truth"] == lab["code"] for lab in scored)
+    got = {
+        "labeling": right / len(scored) if scored else 0.0,
+        "map_f1": scores.get("macro_f1") or 0.0,
+    }
+    errors += [
+        f"{k} {got[k]:.2f} is under its floor {v:.2f}"
+        for k, v in meta.get("floors", {}).items()
+        if got[k] < v
+    ]
     stages = stage_times(run_root)
     total = sum(times.values())
     summary = {
@@ -300,11 +309,12 @@ def markdown(s: dict, case: Case) -> str:
         f"| Status | {'ok' if s['ok'] else '**FAILED**'} |",
         f"| Labeling accuracy | {lab['right']} / {lab['scored']} · {_pct(lab['accuracy'])} |",
         f"| Map macro-F1 | {m.get('macro_f1', '-')} |",
+        f"| Floors | {', '.join(f'{k} {v}' for k, v in s['floors'].items()) or 'none'} |",
         f"| Map accuracy | {_pct(m.get('accuracy'))} |",
         f"| Latency | {lat['total']:.0f} s |",
         f"| Premium requests | {s['jobs']['premium_requests']} |",
         "",
-        "![map](map.png)",
+        f"![map]({s['case']}-map.png)",
         "",
         "## Map F1 by class",
         "",
@@ -341,5 +351,5 @@ def markdown(s: dict, case: Case) -> str:
         lines.append(f"- {c['job']} `{c['tool']}` {json.dumps(c['args'])[:200]}")
     lines += ["", "## Errors", ""]
     lines += [f"- {e}" for e in s["errors"]] or ["None."]
-    lines += ["", "![overlay](overlay.png)", ""]
+    lines += ["", f"![overlay]({s['case']}-overlay.png)", ""]
     return "\n".join(lines)

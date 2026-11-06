@@ -77,25 +77,29 @@ ls dira/out/demo/         # map.tif, labels.geojson, report.md, diagnostics.html
 
 ### End-to-end cases on real imagery
 
-`e2e/` runs the whole loop on a random box of real imagery and scores the map against truth the
+`e2e/` runs the whole loop on a fixed box of real imagery and scores the map against truth the
 labelers never see. `chesapeake` maps a 2 km box of 1 m NAIP into 5 land-cover classes; `cdl` maps
 a 5 km box of Sentinel-2 composites over Iowa into corn, soybean and other. Each run fetches its
 own data from the research team's staged cases, so it needs the blob folder and a read SAS:
 
 ```sh
 export DIRA_E2E_BLOB=<staged cases folder URL> DIRA_E2E_SAS=<read SAS>
-.venv/bin/python -m e2e.run chesapeake --seed 7         # Copilot, Sonnet 5.5 at medium effort
-.venv/bin/python -m e2e.run cdl --seed 7 --fake         # the tests' fake CLI: free, checks plumbing
+.venv/bin/python -m e2e.run chesapeake                  # Copilot, Sonnet 5.5 at medium effort
+.venv/bin/python -m e2e.run cdl --fake                  # the tests' fake CLI: free, checks plumbing
 ```
 
 Each run has 12 labelers for 3 iterations, takes about 2 minutes, and writes
 `e2e-out/<case>-<seed>/report/`: `summary.md` (labeling accuracy, map F1, latency, jobs, tool
-calls, errors), `map.png` and `overlay.png`. It exits 1 when the run crashes, a job fails, an
-output is missing or the loop runs over `--budget-s`.
+calls, errors), `<case>-map.png` and `<case>-overlay.png`. It exits 1 when the run crashes, a job
+fails, an output is missing or the loop runs over `--budget-s`. With the default seed and settings,
+it also exits 1 when labeling accuracy or map macro-F1 falls under the case's `floors` in
+`e2e/cases.py`, set a little under the lowest of 5 reference runs. `--seed` picks another box,
+with no floors.
 
-The `E2E` workflow runs both cases on every pull request that touches `dira/`, `examples/` or
-`e2e/`. It is advisory: it shows `summary.md` in the job summary and uploads the report and the
-run's logs as artifacts, but it does not block a merge.
+The `E2E` workflow runs both cases on every pull request, and both are required checks on `main`.
+It shows `summary.md` with both images in the job summary and uploads the report and the run's
+logs as artifacts. Pull requests from forks, drafts and Dependabot skip it, since they get no
+secrets.
 
 ## Pull requests
 

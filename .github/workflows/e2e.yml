@@ -1,16 +1,12 @@
 name: E2E
 
-# Real loop runs on real imagery (e2e/): advisory, not a required check. Each case cuts a random
-# box from the staged research cases, labels it with Copilot and scores the map against truth.
+# Real loop runs on real imagery (e2e/), a required check on main. Each case cuts a fixed box from
+# the staged research cases, labels it with Copilot and scores the map against truth. A run fails
+# under the case's quality floors (e2e/cases.py). No path filter: a required check must report on
+# every pull request.
 on:
   pull_request:
-    paths:
-      - "dira/**"
-      - "examples/**"
-      - "e2e/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".github/workflows/e2e.yml"
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -23,7 +19,8 @@ permissions:
 
 jobs:
   case:
-    # forks get no secrets, drafts and Dependabot are skipped
+    name: E2E ${{ matrix.case }}
+    # forks get no secrets, drafts and Dependabot are skipped; a skipped job passes the check
     if: >-
       github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
       github.actor != 'dependabot[bot]' &&
@@ -64,12 +61,34 @@ jobs:
         env:
           DIRA_E2E_BLOB: ${{ secrets.DIRA_E2E_BLOB }}
           DIRA_E2E_SAS: ${{ secrets.DIRA_E2E_SAS }}
-        run: uv run python -m e2e.run ${{ matrix.case }} --seed ${{ github.run_id }} --out e2e-out/${{ matrix.case }}
+        run: uv run python -m e2e.run ${{ matrix.case }} --out e2e-out/${{ matrix.case }}
+      # one unzipped artifact per image, so the job summary can show it
+      - uses: actions/upload-artifact@v7
+        id: map
+        if: always() && hashFiles(format('e2e-out/{0}/report/{0}-map.png', matrix.case)) != ''
+        with:
+          path: e2e-out/${{ matrix.case }}/report/${{ matrix.case }}-map.png
+          archive: false
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        id: overlay
+        if: always() && hashFiles(format('e2e-out/{0}/report/{0}-overlay.png', matrix.case)) != ''
+        with:
+          path: e2e-out/${{ matrix.case }}/report/${{ matrix.case }}-overlay.png
+          archive: false
+          retention-days: 14
       - name: Report
         if: always()
+        env:
+          CASE: ${{ matrix.case }}
+          MAP_URL: ${{ steps.map.outputs.artifact-url }}
+          OVERLAY_URL: ${{ steps.overlay.outputs.artifact-url }}
         run: |
-          f=e2e-out/${{ matrix.case }}/report/summary.md
-          if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+          f=e2e-out/$CASE/report/summary.md
+          if [ -f "$f" ]; then
+            sed -e "s|]($CASE-map.png)|]($MAP_URL)|" -e "s|]($CASE-overlay.png)|]($OVERLAY_URL)|" \
+              "$f" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:

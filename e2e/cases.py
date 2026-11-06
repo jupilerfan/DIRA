@@ -1,11 +1,13 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The two end-to-end cases: random boxes cut from the research project's staged case data."""
+"""The two end-to-end cases: fixed boxes cut from the research project's staged case data."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+SEED = 1  # picks the box and seeds the run: every run maps the same box
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,8 @@ class Case:
     dequantize: bool = False  # uint8 S2 composites -> uint16 DN
     other: int | None = None  # the class of every code not in `codes` or `skip`; None: no data
     skip: tuple[int, ...] = (0,)  # no data, and codes left out of the scores
+    # a reference run (SEED and the default settings) fails under these: labeling, map_f1
+    floors: dict[str, float] = field(default_factory=dict)
 
 
 CHESAPEAKE = Case(

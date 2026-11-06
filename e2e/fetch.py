@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Cut a random box out of a staged case on blob storage: the imagery the run maps and the truth
+"""Cut a box out of a staged case on blob storage: the imagery the run maps and the truth
 only the report reads. $DIRA_E2E_BLOB is the folder of staged cases, $DIRA_E2E_SAS a read SAS.
 GDAL prints failing URLs, SAS and all, so every message from here goes through `redact`."""
 

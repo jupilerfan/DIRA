@@ -40,6 +40,8 @@ CHESAPEAKE = Case(
     codes={1: 0, 2: 1, 3: 2, 4: 3, 5: 4},
     box_m=2000.0,
     unit_m=14.0,
+    # 5 reference runs on Nov 6, 2026: labeling 0.72-0.83, map F1 0.43-0.54
+    floors={"labeling": 0.65, "map_f1": 0.38},
     description=(
         "1 m NAIP aerial photo, 2013 to 2014, in the Chesapeake Bay watershed; red, green, blue "
         "and near-infrared bands."
@@ -78,6 +80,8 @@ CDL = Case(
 """,
     dequantize=True,
     other=2,
+    # 5 reference runs on Nov 6, 2026: labeling 0.44-0.81, map F1 0.51-0.56
+    floors={"labeling": 0.40, "map_f1": 0.45},
     # no data, and double crops and other mixes the research project leaves out (its truth_class_map tag)
     skip=(0, 26, 225, 226, 228, *range(230, 242), 254),
 )

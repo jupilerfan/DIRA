@@ -62,33 +62,16 @@ jobs:
           DIRA_E2E_BLOB: ${{ secrets.DIRA_E2E_BLOB }}
           DIRA_E2E_SAS: ${{ secrets.DIRA_E2E_SAS }}
         run: uv run python -m e2e.run ${{ matrix.case }} --out e2e-out/${{ matrix.case }}
-      # one unzipped artifact per image, so the job summary can show it
-      - uses: actions/upload-artifact@v7
-        id: map
-        if: always() && hashFiles(format('e2e-out/{0}/report/{0}-map.png', matrix.case)) != ''
-        with:
-          path: e2e-out/${{ matrix.case }}/report/${{ matrix.case }}-map.png
-          archive: false
-          retention-days: 14
-      - uses: actions/upload-artifact@v7
-        id: overlay
-        if: always() && hashFiles(format('e2e-out/{0}/report/{0}-overlay.png', matrix.case)) != ''
-        with:
-          path: e2e-out/${{ matrix.case }}/report/${{ matrix.case }}-overlay.png
-          archive: false
-          retention-days: 14
+      # job summaries drop data: images and block artifact links, so the images job below commits
+      # the PNGs to the e2e-images branch and the summary links them there
       - name: Report
         if: always()
         env:
           CASE: ${{ matrix.case }}
-          MAP_URL: ${{ steps.map.outputs.artifact-url }}
-          OVERLAY_URL: ${{ steps.overlay.outputs.artifact-url }}
+          RAW: https://github.com/${{ github.repository }}/raw/e2e-images/${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           f=e2e-out/$CASE/report/summary.md
-          if [ -f "$f" ]; then
-            sed -e "s|]($CASE-map.png)|]($MAP_URL)|" -e "s|]($CASE-overlay.png)|]($OVERLAY_URL)|" \
-              "$f" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          if [ -f "$f" ]; then sed -E "s#\]\(($CASE-[a-z]+\.png)\)#]($RAW/\1)#" "$f" >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -99,3 +82,41 @@ jobs:
             e2e-out/${{ matrix.case }}/dira/runs/
           if-no-files-found: ignore
           retention-days: 14
+
+  images:
+    needs: case
+    if: always() && needs.case.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the e2e-images branch only; this job runs no pull request code
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: e2e-*
+          path: in
+      - name: Commit the images to e2e-images, keeping the last 50 runs
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DIR: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          shopt -s nullglob
+          pngs=("$PWD"/in/*/report/*.png)
+          [ ${#pngs[@]} -gt 0 ] || exit 0
+          git init -q out && cd out
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          url="https://x-access-token:$TOKEN@github.com/$REPO.git"
+          for try in 1 2 3; do  # another pull request may push at the same time
+            rm -rf ./* && git read-tree --empty
+            old=$(git ls-remote "$url" refs/heads/e2e-images | cut -f1)
+            if [ -n "$old" ]; then
+              git fetch -q --depth 1 "$url" "$old" && git read-tree "$old" && git checkout-index -af
+            fi
+            ls | sort -rn | tail -n +50 | xargs rm -rf
+            mkdir "$DIR" && cp "${pngs[@]}" "$DIR"/ && git add -A
+            new=$(git commit-tree "$(git write-tree)" -m "E2E images of the last 50 runs")
+            git push -q --force-with-lease="refs/heads/e2e-images:$old" "$url" "$new:refs/heads/e2e-images" && exit 0
+            sleep 5
+          done
+          exit 1

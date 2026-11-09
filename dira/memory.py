@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Spatial memory: one append-only memory.jsonl per project, replayed into records under a lock.
+"""Spatial memory: one append-only memory.jsonl per run, replayed into records under a lock.
 
 Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path
 "", creator `system`), notes agents leave for the agents after them, and `label` tasks that go

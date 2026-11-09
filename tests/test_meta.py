@@ -7,20 +7,20 @@ from dira import meta
 from dira.core import place
 from dira.memory import Memory
 from dira.samplers import Pick
-from tests.fixtures.synthetic_project import fabricate as _fabricate
+from tests.fixtures.synthetic_run import fabricate as _fabricate
 
 
-def test_posted_tasks_carry_the_site_and_the_pick(synthetic_project):
-    p = synthetic_project
+def test_posted_tasks_carry_the_site_and_the_pick(synthetic_run):
+    p = synthetic_run
     ds = p.pipeline.dataset
     places = [place(*x) for x in p.layout.places([0, 1, 2])]
-    _fabricate(p, n_mistakes=2)
+    _fabricate(p, n_disagreements=2)
     m = Memory(p.root)
-    picks = [("MistakeSampler", Pick(*x, hint="look again")) for x in places]
+    picks = [("DisagreementSampler", Pick(*x, hint="look again")) for x in places]
     ids = meta.post(p, m, picks, 1)
     rec = m.state()[ids[0]]
     assert set(rec.meta) == {"hint"} and rec.at == places[0]  # no map guess, map or not
-    assert rec.kind == "label" and rec.creator == "MistakeSampler" and rec.status == "open"
+    assert rec.kind == "label" and rec.creator == "DisagreementSampler" and rec.status == "open"
     assert rec.meta["hint"] == "look again" and rec.iteration == 1  # the iteration that labels it
     assert rec.path == meta.leaf(ds, *places[0]) and rec.path.count("/") == 2
     lon, lat = places[0]

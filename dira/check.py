@@ -12,7 +12,7 @@ import traceback
 import numpy as np
 
 from dira import pipelinefile, read
-from dira.config import Config, constants_for
+from dira.config import Config, settings_for
 from dira.core import Pipeline
 from dira.dataset import Dataset
 from dira.samplers import Sites
@@ -88,7 +88,7 @@ def _place(ds: Dataset) -> tuple[float, float]:
 def _ctx(ds: Dataset, **kw):
     import pandas as pd
 
-    from dira.project import LABEL_COLUMNS
+    from dira.run import LABEL_COLUMNS
     from dira.samplers import SampleContext
 
     fields = dict(places=None, predicted_probs=None, features=None)
@@ -242,7 +242,7 @@ def _sampler(pipeline: Pipeline, out: dict, mapped: tuple | None) -> None:
     ]
 
 
-def _sites(sites: Sites, pipeline: Pipeline, out: dict, k: dict) -> None:
+def _sites(sites: Sites, pipeline: Pipeline, out: dict, settings: dict) -> None:
     places = sites.places(pipeline.dataset)
     n = len(sites.points)
     out["sites"] = {"given": n, "places": len(places)}
@@ -252,7 +252,11 @@ def _sites(sites: Sites, pipeline: Pipeline, out: dict, k: dict) -> None:
         out["warnings"].append(
             f"{n - len(places)} sites are outside the region, without imagery, or repeated"
         )
-    batch, iters, n_max = int(k["batch_size"]), int(k["max_iters"]), int(k["n_max"])
+    batch, iters, n_max = (
+        int(settings["batch_size"]),
+        int(settings["max_iters"]),
+        int(settings["n_max"]),
+    )
     if len(places) > min(batch * iters, n_max):
         out["warnings"].append(
             f"{len(places)} sites, but the run labels at most {batch} a round for {iters} rounds "
@@ -296,9 +300,9 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         sites = [s for s in pipeline.samplers if isinstance(s, Sites)]
         if sites:
             step = "sites"
-            k = constants_for(cfg)
+            settings = settings_for(cfg)
             for s in sites:
-                _sites(s, pipeline, out, k)
+                _sites(s, pipeline, out, settings)
         step = "samplers"
         _sampler(pipeline, out, mapped)
     except Exception as exc:  # the report is the point; every failure is named

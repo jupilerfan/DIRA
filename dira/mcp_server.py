@@ -208,7 +208,7 @@ def setup(
     if not cfg.imagery or not cfg.project.get("classes"):
         raise ToolError("give imagery and classes on the first setup")
     try:
-        config.constants_for(cfg)
+        config.settings_for(cfg)
     except ValueError as exc:
         raise ToolError(f"nothing saved: {exc}") from exc
     if runctl.locked(cfg.run_root):
@@ -217,9 +217,11 @@ def setup(
     if brief_text:
         (h / config.BRIEF).write_text(brief_text.strip() + "\n")
     warnings = [f"{p} matches no file" for p in cfg.imagery if next(facts.files(p), None) is None]
-    if (cfg.run_root / "project.json").exists():
+    from dira.run import is_run
+
+    if is_run(cfg.run_root):
         warnings.append(
-            f"run '{cfg.name}' exists and keeps the settings it was created with; run() "
+            f"run '{cfg.name}' exists and keeps the config it was created with; run() "
             "resumes it, setup(name=...) starts a new run"
         )
     if not cfg.pipeline_path.exists():

@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from dira.memory import Memory
 
-# every tool a labeler's tool server can serve (`agents.unit_server`); `Project.labeler_tools`
+# every tool a labeler's tool server can serve (`agents.unit_server`); `Run.labeler_tools`
 # keeps those of the run's capabilities
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS)
 LABEL_COLUMNS = [
@@ -41,6 +41,7 @@ LABEL_DTYPES = [
     "float64", "float64", "int64", "object", "object", "int64", "bool", "object", "object"
 ]  # fmt: skip
 FORMAT = 2  # labels and tasks keyed by WGS84 place; runs before keyed them by grid unit id
+META = "run.json"  # a run's saved state
 PROGRESS = "progress.json"
 _PIPELINES: dict[tuple, Pipeline] = {}
 _ASKS_LOCK = threading.Lock()
@@ -60,37 +61,41 @@ RESUMABLE = (
 )
 
 
-def load_pipeline(project: Project) -> Pipeline:
+def is_run(root: Path) -> bool:
+    return (Path(root) / META).exists()
+
+
+def load_pipeline(run: Run) -> Pipeline:
     """The run's pipeline from the snapshot of pipeline.py and config.toml taken when the run was
     created, so later edits to the project's files never change what saved labels and
     features mean."""
-    path = project.root / "pipeline.py"
+    path = run.root / "pipeline.py"
     pipelinefile.require(path)
-    key = (str(project.root), path.stat().st_mtime_ns)
+    key = (str(run.root), path.stat().st_mtime_ns)
     if key not in _PIPELINES:
         _PIPELINES.clear()
-        _PIPELINES[key] = pipelinefile.load_pipeline(project.snapshot, path)
+        _PIPELINES[key] = pipelinefile.load_pipeline(run.snapshot, path)
     return _PIPELINES[key]
 
 
-def timed(fn: Callable[[Project], dict], name: str) -> Callable[[Project], dict]:
-    """A stage that records its wall-clock span in the project's timing.jsonl."""
+def timed(fn: Callable[[Run], dict], name: str) -> Callable[[Run], dict]:
+    """A stage that records its wall-clock span in the run's timing.jsonl."""
 
     @wraps(fn)
-    def wrapper(project: Project) -> dict:
-        t, t0 = project.iteration, time.time()
+    def wrapper(run: Run) -> dict:
+        t, t0 = run.iteration, time.time()
         try:
-            return fn(project)
+            return fn(run)
         finally:
-            project.timing(name, t, t0)
+            run.timing(name, t, t0)
 
     return wrapper
 
 
-class Project:
+class Run:
     def __init__(self, root: Path):
         self.root = Path(root)
-        self.meta = json.loads((self.root / "project.json").read_text())
+        self.meta = json.loads((self.root / META).read_text())
         if self.meta.get("format") != FORMAT:
             raise ValueError(
                 f"{self.root} is a run from before DIRA keyed labels by place: start a new run"
@@ -98,19 +103,19 @@ class Project:
         self._asks: dict[int, int] = {}  # the asks made so far in each iteration
 
     @classmethod
-    def create(cls, root: Path, cfg: config.Config) -> Project:
+    def create(cls, root: Path, cfg: config.Config) -> Run:
         root = Path(root)
-        if (root / "project.json").exists():
-            raise FileExistsError(f"project exists: {root}")
+        if is_run(root):
+            raise FileExistsError(f"run exists: {root}")
         c = pipelinefile.load_pipeline(cfg)
-        k = config.constants_for(cfg, c.unit_m)
+        settings = config.settings_for(cfg, c.unit_m)
         root.mkdir(parents=True, exist_ok=True)
         meta = {
             "name": cfg.name,
             "project_dir": str(cfg.project_dir.resolve()),
             "image": str(cfg.image),
             "out_dir": str(cfg.out_dir.resolve()),
-            "constants": k,
+            "settings": settings,
             "iteration": 0,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "format": FORMAT,
@@ -119,7 +124,7 @@ class Project:
             "bounds": None if c.dataset.bounds is None else [float(v) for v in c.dataset.bounds],
             "classes": c.classes,
         }
-        write_atomic(root / "project.json", json.dumps(meta, indent=1))
+        write_atomic(root / META, json.dumps(meta, indent=1))
         p = cls(root)
         p._snapshot(cfg)
         return p
@@ -136,7 +141,7 @@ class Project:
 
     def drift(self, cfg: config.Config) -> list[str]:
         """What the live `cfg` and pipeline.py change about this run's pipeline: every project
-        setting but the loop constants, and the pipeline file itself."""
+        setting but the loop settings, and the pipeline file itself."""
         saved, live = self.snapshot.project, cfg.project
         keys = sorted((set(saved) | set(live)) - set(RESUMABLE))
         out = [k for k in keys if saved.get(k) != live.get(k)]
@@ -153,12 +158,14 @@ class Project:
         return load_pipeline(self)
 
     @property
-    def k(self) -> dict:
-        return self.meta["constants"]
+    def settings(self) -> dict:
+        """The loop settings this run was created with: the config's knobs and its
+        `[advanced]` overrides."""
+        return self.meta["settings"]
 
     def capabilities(self, role: str) -> tuple[str, ...]:
         # a run from before has them all
-        return tuple(self.k.get(f"{role}_capabilities", ROLES[role]))
+        return tuple(self.settings.get(f"{role}_capabilities", ROLES[role]))
 
     @property
     def labeler_tools(self) -> tuple[str, ...]:
@@ -174,7 +181,7 @@ class Project:
         return int(self.meta["iteration"])
 
     def save(self) -> None:
-        write_atomic(self.root / "project.json", json.dumps(self.meta, indent=1))
+        write_atomic(self.root / META, json.dumps(self.meta, indent=1))
 
     def it_dir(self, t: int | None = None) -> Path:
         d = self.root / "iterations" / f"{self.iteration if t is None else t:03d}"
@@ -285,7 +292,7 @@ class Project:
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
             "tokens": self.tokens(),
-            "constants": self.k,
+            "settings": self.settings,
             "out_dir": self.meta["out_dir"],
             "history": history(self),
         }
@@ -307,7 +314,7 @@ class Project:
         mine = [e for e in entries if iteration is None or e.get("iteration") == iteration]
         return runner.sum_tokens(e.get("tokens") for e in mine)
 
-    def ledger_jobs(self, stage: str, results: dict[str, runner.Result]) -> None:
+    def ledger_jobs(self, stage: str, results: dict[str, runner.AgentJobResult]) -> None:
         """One ledger line for `results` (job id to result): their cost and tokens."""
         usd = sum(r.cost_usd or 0.0 for r in results.values())
         tokens = runner.sum_tokens(r.tokens for r in results.values())
@@ -324,8 +331,8 @@ class Project:
         """Delete the maps of all but the latest `keep_maps` iterations (0: keep every one)."""
         from dira import domain
 
-        if self.k["keep_maps"]:
-            for _, d in self.mapped()[: -self.k["keep_maps"]]:
+        if self.settings["keep_maps"]:
+            for _, d in self.mapped()[: -self.settings["keep_maps"]]:
                 domain.drop(d)
 
     def warm(self) -> None:
@@ -334,12 +341,12 @@ class Project:
 
         unit_http.server_for(self)
 
-    def run(self, job: runner.Job, model: str | None = None) -> runner.Result:
+    def run_job(self, job: runner.Job, model: str | None = None) -> runner.AgentJobResult:
         from contextlib import nullcontext
 
         from dira.agents import runners, unit_http
 
-        k = self.k
+        settings = self.settings
         bound = nullcontext()  # a job on the shared HTTP server binds its token for its life
         if job.mcp is not None:
             srv = unit_http.server_for(self)  # restarted since the job was built: its new port
@@ -351,10 +358,10 @@ class Project:
                 job.tools = tuple(name for name in job.tools if name in available_tools)
             return runner.run_job(
                 job,
-                runners.get(k["runner"]),
-                model=model or k["model"],
-                effort=k["effort"],
-                timeout_s=k["timeout_s"],
+                runners.get(settings["runner"]),
+                model=model or settings["model"],
+                effort=settings["effort"],
+                timeout_s=settings["timeout_s"],
             )
 
     def unit_job(
@@ -388,11 +395,11 @@ class Project:
             n = self._asks[t] = self._asks.get(t, -1) + 1
         run_dir = self.it_dir() / "runs" / "ask" / f"a{t}_{n:02d}"
         web = "web" in self.capabilities("sampler")
-        res = self.run(self.unit_job(prompt, run_dir, schema, image=image, web=web))
+        res = self.run_job(self.unit_job(prompt, run_dir, schema, image=image, web=web))
         if run_dir.name not in self.accounted_jobs():
             self.ledger_jobs("ask", {run_dir.name: res})
         return res.data if res.ok else None
 
     def rng(self, salt: int = 0, t: int | None = None) -> np.random.Generator:
         it = self.iteration if t is None else int(t)
-        return np.random.default_rng([int(self.k["seed"]), it, salt])
+        return np.random.default_rng([int(self.settings["seed"]), it, salt])

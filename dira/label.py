@@ -20,28 +20,28 @@ from dira.agents.swarm import fan_out
 from dira.annotator import Classify
 from dira.core import place
 from dira.memory import Memory
-from dira.project import LABEL_COLUMNS, LABELER_TOOLS, Project
+from dira.run import LABEL_COLUMNS, LABELER_TOOLS, Run, is_run
 
 
-def import_run(project: Project, donor: Path) -> dict:
+def import_run(run: Run, donor: Path) -> dict:
     """Continue from another run with the same classes: its active labels (the latest per
     place) become this run's iteration-0 labels, each posted as a task done by the donor, so
     iteration 0 trains on them. The donor's notes carry over only when both runs cover the same
     region: a note sits at a quadtree path, a quadrant of its own region."""
     donor = Path(donor)
-    if not (donor / "project.json").exists():
+    if not is_run(donor):
         raise ValueError(f"continue_from {donor}: not a run")
-    d = Project(donor)
-    if project.meta["classes"] != d.meta["classes"]:
+    d = Run(donor)
+    if run.meta["classes"] != d.meta["classes"]:
         raise ValueError(f"continue_from {donor}: classes differ from this run's")
-    same_region = all(project.meta.get(k) == d.meta.get(k) for k in ("crs", "bounds"))
+    same_region = all(run.meta.get(k) == d.meta.get(k) for k in ("crs", "bounds"))
     rows = d.active_labels().sort_values("iteration", kind="stable")
     rows = rows.drop_duplicates(["lon", "lat"], keep="last").reset_index(drop=True)
     if rows.empty:
         raise ValueError(f"continue_from {donor}: no labels")
-    pipeline, by = project.pipeline, donor.name
-    mem = project.memory()
-    classes = project.meta["classes"]
+    pipeline, by = run.pipeline, donor.name
+    mem = run.memory()
+    classes = run.meta["classes"]
     tasks = []
     for r in rows.to_dict("records"):
         at = place(r["lon"], r["lat"])
@@ -53,19 +53,19 @@ def import_run(project: Project, donor: Path) -> dict:
     for x in carried:  # "<donor>/<creator>": never read as one of this run's jobs
         mem.add(x.kind, x.path, f"{by}/{x.creator}", 0, x.text, x.at, x.meta)
     jobs = [f"{by}:{j}" for j in rows["job"]]
-    project.write_labels(rows.assign(iteration=0, dropped=False, job=jobs)[LABEL_COLUMNS])
-    project.meta["constants"]["n_max"] += len(rows)  # the label budget is for new labels
-    project.save()
+    run.write_labels(rows.assign(iteration=0, dropped=False, job=jobs)[LABEL_COLUMNS])
+    run.settings["n_max"] += len(rows)  # the label budget is for new labels
+    run.save()
     return {"donor": str(donor), "n": int(len(rows)), "memory": len(carried)}
 
 
-def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Result]:
+def run_labelers(run: Run, mem: Memory, run_root) -> dict[str, runner.AgentJobResult]:
     """Finished jobs of an interrupted run are reused until the ledger accounts for them (a
     task marked done before its label and cost were written is ingested again), stale claims
     released; then one fresh job per open task due by this iteration, the task claimed for it and
     given in its prompt. `unit_server.job_tools` decides each job's tools."""
-    results: dict[str, runner.Result] = {}
-    t, accounted = project.iteration, project.accounted_jobs()
+    results: dict[str, runner.AgentJobResult] = {}
+    t, accounted = run.iteration, run.accounted_jobs()
     for rec in mem.tasks("claimed", "done", st=mem.state()):
         job = str(rec.by)
         if rec.status == "done" and (job in accounted or not job.startswith(f"j{t}_")):
@@ -75,7 +75,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
             results[job] = res
         elif rec.status == "claimed":
             mem.release(rec.id)
-    pipeline, st = project.pipeline, mem.state()
+    pipeline, st = run.pipeline, mem.state()
     due = [x for x in mem.tasks("open", st=st) if x.iteration <= t]
     start = 1 + max(
         (
@@ -86,8 +86,8 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
         default=-1,
     )
     jobs = []
-    earlier = functools.partial(spatial.earlier_labels, project)
-    caps = project.capabilities("labeler")
+    earlier = functools.partial(spatial.earlier_labels, run)
+    caps = run.capabilities("labeler")
     web = "web" in caps
     for i, rec in enumerate(due, start):
         job = f"j{t}_{i:02d}"
@@ -96,20 +96,18 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
         briefing = "\n".join(memory.briefing(mem, job, pipeline.dataset, earlier))
         prompt = prompts.labeler(pipeline, briefing, region, caps)
         jobs.append(
-            project.unit_job(
-                prompt, run_root / job, pipeline.annotator.schema, LABELER_TOOLS, web=web
-            )
+            run.unit_job(prompt, run_root / job, pipeline.annotator.schema, LABELER_TOOLS, web=web)
         )
     if jobs:
-        results |= fan_out(jobs, workers=int(project.k["workers"]), run=project.run)
+        results |= fan_out(jobs, workers=int(run.settings["workers"]), run=run.run_job)
     return results
 
 
-def label(project: Project) -> dict:
-    pipeline, t = project.pipeline, project.iteration
-    it = project.it_dir()
-    mem = project.memory()
-    results = run_labelers(project, mem, it / "runs" / "label")
+def label(run: Run) -> dict:
+    pipeline, t = run.pipeline, run.iteration
+    it = run.it_dir()
+    mem = run.memory()
+    results = run_labelers(run, mem, it / "runs" / "label")
     claims = mem.claims()
     rows = []
     n = dict.fromkeys(("failed", "unlocated"), 0)
@@ -140,7 +138,7 @@ def label(project: Project) -> dict:
         if rec.status != "done":
             mem.done(rec.id, job, note)
     blind = [j for j, r in results.items() if not r.ok and "no call reached" in str(r.note)]
-    if results and len(blind) == len(results) and len(results) >= int(project.k["batch_size"]):
+    if results and len(blind) == len(results) and len(results) >= int(run.settings["batch_size"]):
         raise RuntimeError(  # the CLI lost its MCP tools (an expired token): stop, do not retry
             f"iteration {t}: none of the {len(results)} labelers reached the tool server; "
             "check the CLI's login and resume"
@@ -160,12 +158,12 @@ def label(project: Project) -> dict:
         )
         return pd.concat([old, add], ignore_index=True)
 
-    with project.labels_lock():  # a client may edit labels.parquet while a run labels
-        old = project.labels()
+    with run.labels_lock():  # a client may edit labels.parquet while a run labels
+        old = run.labels()
         before = keys(old)
-        project.write_labels(merge(old))
+        run.write_labels(merge(old))
     if results:  # a resumed iteration with nothing left to do leaves no ledger line
-        project.ledger_jobs("label", results)
+        run.ledger_jobs("label", results)
     st = mem.state()
     notes = sum(1 for r in mem.notes(st) if r.creator in results)
     found = sum(1 for j in results if (x := claims.get(j)) and x.meta.get("found_by") == j)
@@ -181,7 +179,7 @@ def label(project: Project) -> dict:
             pipeline.classes[c]: int(n) for c, n in new["label"].value_counts().items() if c >= 0
         },
         "usd": round(sum(r.cost_usd or 0.0 for r in results.values()), 4),
-        "total_labels": int(len(project.active_labels())),
+        "total_labels": int(len(run.active_labels())),
         "notes": notes,
     }
     (it / "label_summary.json").write_text(json.dumps(summary, indent=1))

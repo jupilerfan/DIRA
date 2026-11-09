@@ -13,7 +13,7 @@ from dira import Layout, check, config, export, loop, pipelinefile, summary
 from dira.agents.runner import read_jsonl
 from dira.core import place
 from dira.memory import Memory
-from dira.project import Project
+from dira.run import Run
 from tests.conftest import make_project_dir
 from tests.fixtures.fake_cli import calls, install
 
@@ -26,7 +26,7 @@ def places_of(ds, pixels) -> list[list[float]]:
     return [list(place(*x)) for x in lay.places(pixels)]
 
 
-def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypatch):
+def test_two_iterations_improve_and_resume(synthetic_run, tmp_path, monkeypatch):
     install(
         tmp_path,
         monkeypatch.setenv,
@@ -34,13 +34,13 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
         FAKE_ABSTAIN="0.05",
         FAKE_ASK=json.dumps(ASK),
     )
-    p = synthetic_project
+    p = synthetic_run
     t0 = time.time()
     log = loop.run(p, 2)
     wall = time.time() - t0
     assert len(log) == 2 and [r["iteration"] for r in log] == [0, 1]
     it0 = log[0]
-    batch = p.k["batch_size"]
+    batch = p.settings["batch_size"]
     assert len(it0["first"]["sites"]) == batch and list(it0["first"]["tasks"]) == ["Asker"]
     assert it0["label"]["n"] == batch and it0["label"]["failed"] == 0
     assert it0["label"]["labeled"] + it0["label"]["abstained"] == batch
@@ -90,7 +90,7 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     assert p.tokens()["input"] > 0
     n_calls = calls(tmp_path)
     before = p.labels()
-    p2 = Project(p.root)
+    p2 = Run(p.root)
     p2.meta["iteration"] = 1
     p2.save()
     from dira.label import label
@@ -112,7 +112,7 @@ def test_a_run_without_trainer_labels_its_sites_in_batches_and_stops(tmp_path, w
     assert "Sites" not in rep["untested"]
     assert rep["pipeline"]["trainer"] is None and "encoder" not in rep["timings"]
     loop.create(cfg.run_root, cfg)
-    p = Project(cfg.run_root)
+    p = Run(cfg.run_root)
     log = loop.run(p, 3)
     assert len(log) == 2 and log[0]["first"]["sites"] == pts[:2]  # a batch is 2 labelers
     assert log[0]["sample"]["next_sites"] == pts[2:] and not log[0]["stop"]["stop"]
@@ -128,12 +128,12 @@ def test_a_run_without_trainer_labels_its_sites_in_batches_and_stops(tmp_path, w
     more = [*sites, *places_of(ds, [1500])]
     again = make_project_dir(tmp_path / "again", world, sites=more, continue_from=str(p.root))
     loop.create(again.run_root, again)
-    log = loop.run(Project(again.run_root), 3)  # the imported labels stand in for their sites
+    log = loop.run(Run(again.run_root), 3)  # the imported labels stand in for their sites
     assert log[0]["first"]["sites"] == places_of(ds, [1500]) and log[0]["label"]["labeled"] == 1
     assert len(log) == 1 and log[0]["stop"]["stop"]
     small = config.trial(cfg, labelers=1)  # a trial's batch is its own labelers
     loop.create(small.run_root, small)
-    log = loop.run(Project(small.run_root), 3)
+    log = loop.run(Run(small.run_root), 3)
     assert [r["label"]["n"] for r in log] == [1, 1] and log[1]["stop"]["stop"]
     tight = make_project_dir(tmp_path / "tight", world, sites=sites, labelers=1, max_iters=2)
     assert any("labels at most 1 a round" in w for w in check.check(tight)["warnings"])
@@ -145,9 +145,9 @@ def test_a_run_without_trainer_labels_its_failed_sites_again(tmp_path, world, mo
     cfg = make_project_dir(tmp_path / "dira", world, sites=places_of(ds, [5, 700]))
     loop.create(cfg.run_root, cfg)
     monkeypatch.setenv("FAKE_MODE", "error")
-    log = loop.run(Project(cfg.run_root), 1)
+    log = loop.run(Run(cfg.run_root), 1)
     assert log[0]["label"]["failed"] == 2 and not log[0]["stop"]["stop"]
     assert not log[0]["sample"]["tasks"]  # the failed sites are open tasks, not picked again
     monkeypatch.setenv("FAKE_MODE", "ok")
-    log = loop.run(Project(cfg.run_root), 3)
+    log = loop.run(Run(cfg.run_root), 3)
     assert len(log) == 1 and log[0]["label"]["labeled"] == 2 and log[0]["stop"]["stop"]

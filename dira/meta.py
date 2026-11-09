@@ -11,7 +11,7 @@ from __future__ import annotations
 from dira import quadtree
 from dira.core import place
 from dira.memory import TASK, Memory
-from dira.project import Project
+from dira.run import Run
 from dira.samplers import Pick
 
 
@@ -19,10 +19,10 @@ def leaf(ds, lon: float, lat: float) -> str:
     return quadtree.path_at(ds, lon, lat, quadtree.depth(ds))
 
 
-def post(project: Project, mem: Memory, picks: list[tuple[str, Pick]], iteration: int) -> list[str]:
+def post(run: Run, mem: Memory, picks: list[tuple[str, Pick]], iteration: int) -> list[str]:
     """One task record per `(sampler name, pick)` for `iteration`; a place that comes back
     reopens its record."""
-    ds = project.pipeline.dataset
+    ds = run.pipeline.dataset
     depth = quadtree.depth(ds)
     have = mem.by_place()
     ids = []

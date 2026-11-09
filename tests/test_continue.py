@@ -10,14 +10,14 @@ import json
 from dira import config, loop, memory
 from dira.core import place
 from dira.memory import Memory
-from dira.project import Project
+from dira.run import Run
 from tests.fixtures.fake_cli import install
 
 
-def test_set_brief_replaces_the_brief_in_the_next_prompt(synthetic_project):
-    mem = Memory(synthetic_project.root)
+def test_set_brief_replaces_the_brief_in_the_next_prompt(synthetic_run):
+    mem = Memory(synthetic_run.root)
     mem.set_brief("Water is dark blue; fields are yellow.")
-    ds = synthetic_project.pipeline.dataset
+    ds = synthetic_run.pipeline.dataset
     text = "\n".join(memory.briefing(mem, "j0_00", ds, lambda lon, lat: []))
     assert "Water is dark blue" in text and len(mem.of_kind("brief")) == 2
 
@@ -26,9 +26,9 @@ def keys(df) -> set[tuple[float, float]]:
     return {place(a, b) for a, b in zip(df["lon"], df["lat"])}
 
 
-def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, monkeypatch):
+def test_continue_from_carries_labels_and_notes(synthetic_run, tmp_path, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
-    p = synthetic_project
+    p = synthetic_run
     loop.run(p, 1)
     Memory(p.root).add("note", "", "user", 1, "The north road is built, not field.")
     Memory(p.root).retract(Memory(p.root).add("note", "", "user", 1, "Ignore the lake."))
@@ -40,7 +40,7 @@ def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, mon
     config.save(cfg.project_dir, project=new)
     cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)
-    q = Project(cfg.run_root)
+    q = Run(cfg.run_root)
 
     after = q.labels()
     assert keys(after) == keys(before) and (after["iteration"] == 0).all()
@@ -52,23 +52,23 @@ def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, mon
 
     r = loop.iterate(q)  # nothing left to label at iteration 0: it trains on the carried labels
     assert r["label"]["n"] == 0 and r["train"]["n_labels"] == len(after)
-    assert q.k["n_max"] == q.k["batch_size"] * q.k["max_iters"] + len(after)
+    assert q.settings["n_max"] == q.settings["batch_size"] * q.settings["max_iters"] + len(after)
     assert not r["stop"]["stop"], r["stop"]["reason"]
 
     # a donor over another region: its labels carry over, its notes (quadtree paths) do not
-    meta = json.loads((p.root / "project.json").read_text())
+    meta = json.loads((p.root / "run.json").read_text())
     meta["bounds"] = [b + 1000.0 for b in meta["bounds"]]
-    (p.root / "project.json").write_text(json.dumps(meta))
+    (p.root / "run.json").write_text(json.dumps(meta))
     config.save(cfg.project_dir, project={"name": "s3"})
     cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)
-    elsewhere = Project(cfg.run_root)
+    elsewhere = Run(cfg.run_root)
     assert keys(elsewhere.labels()) == keys(before)
     assert not any("north road" in x.text for x in Memory(elsewhere.root).notes())
 
 
-def test_a_failed_continue_from_leaves_no_run(synthetic_project):
-    p = synthetic_project
+def test_a_failed_continue_from_leaves_no_run(synthetic_run):
+    p = synthetic_run
     cfg = config.load(p.snapshot.project_dir)
     config.save(cfg.project_dir, project={"name": "s2", "continue_from": str(p.root)})
     cfg = config.load(cfg.project_dir)

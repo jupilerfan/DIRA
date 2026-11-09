@@ -15,78 +15,78 @@ import json
 import numpy as np
 
 from dira import domain, meta
-from dira.project import Project
+from dira.run import Run
 from dira.samplers import SampleContext, fill, label_keys
 
 
-def context(project: Project, mapped: bool = True) -> SampleContext:
+def context(run: Run, mapped: bool = True) -> SampleContext:
     """What every sampler of the current iteration sees: the iteration's map (its places, the
     model's probabilities and the features), the labels with their map rows, and the run;
     before any map (`mapped` False) no map."""
-    labels = project.labels()
-    m = project.current_map() if mapped else None
+    labels = run.labels()
+    m = run.current_map() if mapped else None
     if m is not None and not len(m):  # every labeler abstained: pick as before any map
         m = None
     if m is not None:
         labels["row"] = m.rows(labels["lon"].to_numpy(), labels["lat"].to_numpy())
-        feats = project.map_features(m)
+        feats = run.map_features(m)
     else:
         labels["row"] = -1
         feats = None
     return SampleContext(
-        dataset=project.pipeline.dataset,
+        dataset=run.pipeline.dataset,
         places=None if m is None else m.places,
         predicted_probs=None if m is None else m.probs,
         features=feats,
-        rng=project.rng(salt=4),
+        rng=run.rng(salt=4),
         labels=labels,
-        project=project,
+        run=run,
     )
 
 
-def post(project: Project, picks: list, iteration: int) -> tuple[list, dict]:
+def post(run: Run, picks: list, iteration: int) -> tuple[list, dict]:
     """`picks` posted as `iteration`'s tasks: (their places, task ids by sampler)."""
-    ids = meta.post(project, project.memory(), picks, iteration)
+    ids = meta.post(run, run.memory(), picks, iteration)
     tasks: dict[str, list[str]] = {}
     for (name, _), i in zip(picks, ids):
         tasks.setdefault(name, []).append(i)
     return [[p.lon, p.lat] for _, p in picks if p.located], tasks
 
 
-def batch(project: Project, ctx: SampleContext, returned: dict | None = None) -> list:
-    n = int(project.k["batch_size"])
-    return fill(project.pipeline.samplers, ctx, n, project.memory().live_places(), returned)
+def batch(run: Run, ctx: SampleContext, returned: dict | None = None) -> list:
+    n = int(run.settings["batch_size"])
+    return fill(run.pipeline.samplers, ctx, n, run.memory().live_places(), returned)
 
 
-def first(project: Project) -> dict:
+def first(run: Run) -> dict:
     """The run's first batch, before any map: the samplers' `first` picks (random places with
     imagery by default) become this iteration's tasks."""
-    t = project.iteration
-    sites, tasks = post(project, batch(project, context(project, mapped=False)), t)
+    t = run.iteration
+    sites, tasks = post(run, batch(run, context(run, mapped=False)), t)
     out = {"iteration": t, "sites": sites, "tasks": tasks}
-    (project.it_dir() / "first.json").write_text(json.dumps(out, indent=1))
+    (run.it_dir() / "first.json").write_text(json.dumps(out, indent=1))
     return out
 
 
-def sample(project: Project) -> dict:
-    pipeline, k, t = project.pipeline, project.k, project.iteration
-    it = project.it_dir()
+def sample(run: Run) -> dict:
+    pipeline, settings, t = run.pipeline, run.settings, run.iteration
+    it = run.it_dir()
     has_map = (it / domain.MAP).exists()
     if pipeline.makes_map and not has_map:
         raise ValueError(f"iteration {t} has no map yet: run label and train before sample")
-    ctx = context(project, mapped=has_map)
+    ctx = context(run, mapped=has_map)
     returned: dict[str, int] = {}
-    picks = batch(project, ctx, returned)
-    sites, tasks = post(project, picks, t + 1)
+    picks = batch(run, ctx, returned)
+    sites, tasks = post(run, picks, t + 1)
     done = label_keys(ctx.labels)
     fresh = [s for s in sites if (s[0], s[1]) not in done]
     out: dict = {
         "new_sites": fresh,
         "n_relabel": len(sites) - len(fresh),
         "n_region": sum(1 for _, p in picks if not p.located),
-        "min_sep_m": float(k["min_sep_m"] or 0.0),
+        "min_sep_m": float(settings["min_sep_m"] or 0.0),
     }
-    m = project.current_map() if has_map and fresh else None
+    m = run.current_map() if has_map and fresh else None
     if m is not None and len(m):
         f = np.array(fresh, dtype=np.float64)
         rows = m.rows(f[:, 0], f[:, 1])
@@ -97,6 +97,6 @@ def sample(project: Project) -> dict:
         }
     out |= {"next_sites": sites, "tasks": tasks, "returned": returned}
     (it / "next.json").write_text(json.dumps(out, indent=1))
-    project.meta["iteration"] = t + 1
-    project.save()
+    run.meta["iteration"] = t + 1
+    run.save()
     return out

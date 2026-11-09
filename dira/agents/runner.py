@@ -65,7 +65,7 @@ class Job:
 
 
 @dataclass
-class Result:
+class AgentJobResult:
     ok: bool
     data: dict | None
     cost_usd: float | None = None  # None: the CLI reported no cost
@@ -81,7 +81,7 @@ class Result:
 
 
 @dataclass
-class Parsed:
+class ParsedAttempt:
     """One attempt as the runner read it from the CLI's stream and side files."""
 
     text: str = ""
@@ -102,13 +102,13 @@ def compose_prompt(prompt: str, schema: dict) -> str:
     )
 
 
-def cached_result(run_dir: Path) -> Result | None:
+def cached_result(run_dir: Path) -> AgentJobResult | None:
     """A finished result.json is never rerun."""
     path = Path(run_dir) / "result.json"
     if path.exists():
         cached = json.loads(path.read_text())
         if cached.get("ok"):
-            return Result(**cached)
+            return AgentJobResult(**cached)
     return None
 
 
@@ -253,7 +253,7 @@ def run_job(
     effort: str = "high",
     timeout_s: float = 600,
     max_attempts: int = 2,
-) -> Result:
+) -> AgentJobResult:
     """Run `job` as one CLI process per try (`cli_attempt`), with retries, the answer's schema
     check and the evidence rule."""
     model = model or runner.default_model
@@ -267,7 +267,9 @@ def run_job(
     (job.run_dir / "prompt.md").write_text(runner.prompt(job))
     runner.prepare(job)  # the CLI's config files
     t0 = time.time()
-    res = Result(ok=False, data=None, t_start=round(t0, 3), runner=runner.name, model=model or "")
+    res = AgentJobResult(
+        ok=False, data=None, t_start=round(t0, 3), runner=runner.name, model=model or ""
+    )
     limit = max_attempts
     attempt = 0
     while attempt < limit:

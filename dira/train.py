@@ -17,7 +17,7 @@ from sklearn.utils.class_weight import compute_sample_weight
 from dira import domain
 from dira.core import Encoder, Trainer
 from dira.model import Fitted
-from dira.project import Project
+from dira.run import Run
 
 MODEL = "model.pkl"
 SUMMARY = "train.json"
@@ -42,33 +42,33 @@ def fit_model(
     return Fitted(trainer.fit(X, compact, bal if w is None else bal * w), present, medians, k)
 
 
-def trainer_for(project: Project) -> Trainer:
-    trainer = project.pipeline.trainer
+def trainer_for(run: Run) -> Trainer:
+    trainer = run.pipeline.trainer
     if trainer is None:
         raise ValueError("the pipeline has no trainer: its run only labels")
     return trainer
 
 
-def encoder_of(project: Project) -> Encoder:
-    encoder = project.pipeline.encoder
+def encoder_of(run: Run) -> Encoder:
+    encoder = run.pipeline.encoder
     if encoder is None:
         raise ValueError("the pipeline has no encoder: its run only labels")
     return encoder
 
 
-def weights_for(project: Project, df: pd.DataFrame) -> np.ndarray | None:
+def weights_for(run: Run, df: pd.DataFrame) -> np.ndarray | None:
     if "confidence" not in df:
         return None
-    return confidence_factor(df["confidence"], dict(project.k["confidence_factor"]))
+    return confidence_factor(df["confidence"], dict(run.settings["confidence_factor"]))
 
 
 _POINTS: dict[tuple[str, int], np.ndarray] = {}  # 1 x 1 encodings of labels off the windows
 
 
-def label_features(project: Project, df: pd.DataFrame) -> np.ndarray:
+def label_features(run: Run, df: pd.DataFrame) -> np.ndarray:
     """(n, d) features at each label's map pixel: its window's kept features when that window
     is encoded, else a 1 x 1 encoding; NaN rows for labels off the map."""
-    encoder, lay, root = encoder_of(project), project.layout, project.root
+    encoder, lay, root = encoder_of(run), run.layout, run.root
     flat = lay.pixels(df["lon"].to_numpy(), df["lat"].to_numpy())
     kept = np.array(
         [f >= 0 and domain.feature_path(root, lay.window_of(f)).exists() for f in flat], bool
@@ -90,22 +90,22 @@ def label_features(project: Project, df: pd.DataFrame) -> np.ndarray:
     return out
 
 
-def empty_map(project: Project) -> dict:
+def empty_map(run: Run) -> dict:
     """An iteration whose labelers all abstained or failed: no model and an empty map, so the
     samplers pick as before any map."""
-    it = project.it_dir()
-    project.active_labels().iloc[0:0].to_parquet(it / "labels.parquet", index=False)
-    k = len(project.pipeline.classes)
+    it = run.it_dir()
+    run.active_labels().iloc[0:0].to_parquet(it / "labels.parquet", index=False)
+    k = len(run.pipeline.classes)
     z = np.zeros(0)
     domain.save(it, z.astype(np.int64), z.astype(np.int16), z, np.zeros((0, k)))
-    return summarize(project, 0, np.full(1, -1), np.full(1, np.nan), 0, {})
+    return summarize(run, 0, np.full(1, -1), np.full(1, np.nan), 0, {})
 
 
-def windows_of(project: Project) -> list[tuple[int, int, int, int]]:
+def windows_of(run: Run) -> list[tuple[int, int, int, int]]:
     """The encoder's windows for this iteration, each one of the layout's."""
-    encoder = encoder_of(project)
-    allowed = set(project.layout.windows())
-    picked = encoder.windows(project.iteration, project.rng(5))
+    encoder = encoder_of(run)
+    allowed = set(run.layout.windows())
+    picked = encoder.windows(run.iteration, run.rng(5))
     got = [(int(a), int(b), int(c), int(d)) for a, b, c, d in picked]
     bad = [w for w in got if w not in allowed]
     if bad:
@@ -113,39 +113,37 @@ def windows_of(project: Project) -> list[tuple[int, int, int, int]]:
     return list(dict.fromkeys(got))
 
 
-def train(project: Project) -> dict:
+def train(run: Run) -> dict:
     """Fit the Trainer on every active label (the newest per place) and predict the map over
     this iteration's windows: class probabilities, the class and the uncertainty of every pixel
     with imagery."""
-    pipeline, k = project.pipeline, len(project.pipeline.classes)
-    df = project.active_labels()
+    pipeline, k = run.pipeline, len(run.pipeline.classes)
+    df = run.active_labels()
     if len(df) == 0:
-        return empty_map(project)
-    it = project.it_dir()
+        return empty_map(run)
+    it = run.it_dir()
     t0 = time.time()
-    windows = windows_of(project)
+    windows = windows_of(run)
     for i, w in enumerate(windows):  # encode first: labels inside the windows read them after
-        project.progress(mapped=[i, len(windows)], map_windows=len(windows))
-        domain.encode_window(project.root, pipeline.encoder, w)
-    project.timing("features", project.iteration, t0)
-    X = label_features(project, df)
+        run.progress(mapped=[i, len(windows)], map_windows=len(windows))
+        domain.encode_window(run.root, pipeline.encoder, w)
+    run.timing("features", run.iteration, t0)
+    X = label_features(run, df)
     ok = ~np.isnan(X).all(1)  # a label off the map or without imagery trains nothing
     if not ok.any():  # e.g. every label carried over from another region
-        return empty_map(project)
+        return empty_map(run)
     df = df[ok]
     df.to_parquet(it / "labels.parquet", index=False)
-    model = fit_model(
-        trainer_for(project), X[ok], df["label"].to_numpy(), k, weights_for(project, df)
-    )
+    model = fit_model(trainer_for(run), X[ok], df["label"].to_numpy(), k, weights_for(run, df))
     (it / MODEL).write_bytes(pickle.dumps(model))  # `predict` maps the rest of the layout with it
     pix, probs = [np.zeros(0, dtype=np.int64)], [np.zeros((0, k), dtype=np.float16)]
     for w in windows:  # one window's features in memory at a time
-        px, F = domain.window_features(project.root, pipeline.encoder, w)
+        px, F = domain.window_features(run.root, pipeline.encoder, w)
         pix.append(px)
         probs.append(model.predict_proba(F).astype(np.float16))
         del F
     pixels, P = np.concatenate(pix), np.concatenate(probs)
-    project.progress(mapped=[len(windows), len(windows)], map_windows=len(windows))
+    run.progress(mapped=[len(windows), len(windows)], map_windows=len(windows))
     order = np.argsort(pixels, kind="stable")
     pixels, P = pixels[order], P[order]
     map_class = P.argmax(1).astype(np.int16)
@@ -156,14 +154,14 @@ def train(project: Project) -> dict:
         "pixels": int(len(pixels)),
         "skipped_labels": int((~ok).sum()),
     }
-    return summarize(project, len(df), map_class, unc, len(pixels), extra)
+    return summarize(run, len(df), map_class, unc, len(pixels), extra)
 
 
-def summarize(project: Project, n_labels: int, map_class, unc, n_valid: int, extra: dict) -> dict:
+def summarize(run: Run, n_labels: int, map_class, unc, n_valid: int, extra: dict) -> dict:
     """train.json: the label count, how much of the map changed since the last iteration (what
     the stop rule reads), the mean uncertainty and each class's share of the map."""
-    t, classes = project.iteration, project.pipeline.classes
-    prev = domain.changed(project.it_dir(t - 1), project.it_dir(t)) if t > 0 else None
+    t, classes = run.iteration, run.pipeline.classes
+    prev = domain.changed(run.it_dir(t - 1), run.it_dir(t)) if t > 0 else None
     summary = {
         "iteration": t,
         "n_labels": int(n_labels),
@@ -174,5 +172,5 @@ def summarize(project: Project, n_labels: int, map_class, unc, n_valid: int, ext
             for i, c in enumerate(classes)
         },
     } | extra
-    (project.it_dir() / SUMMARY).write_text(json.dumps(summary, indent=1))
+    (run.it_dir() / SUMMARY).write_text(json.dumps(summary, indent=1))
     return summary

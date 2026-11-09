@@ -15,8 +15,8 @@ from dira.quadtree import lonlat_of
 
 
 @pytest.fixture
-def server(synthetic_project):
-    srv = UnitHttpServer(synthetic_project).start()
+def server(synthetic_run):
+    srv = UnitHttpServer(synthetic_run).start()
     yield srv
     srv.stop()
 
@@ -42,8 +42,8 @@ def text(result) -> str:
     return "\n".join(c["text"] for c in result["content"] if c["type"] == "text")
 
 
-def test_header_routes_each_call_to_its_job(server, synthetic_project, tmp_path):
-    p = synthetic_project
+def test_header_routes_each_call_to_its_job(server, synthetic_run, tmp_path):
+    p = synthetic_run
     m = Memory(p.root)
     lon, lat = site(p.pipeline.dataset)
     tid = m.add("label", "", "system", 0, at=(lon, lat))
@@ -66,9 +66,9 @@ def test_header_routes_each_call_to_its_job(server, synthetic_project, tmp_path)
     assert gone["isError"] and "bound to no job" in text(gone)
 
 
-def test_tool_discovery_and_calls_are_scoped_to_each_task(server, synthetic_project, tmp_path):
-    m = Memory(synthetic_project.root)
-    at = site(synthetic_project.pipeline.dataset)
+def test_tool_discovery_and_calls_are_scoped_to_each_task(server, synthetic_run, tmp_path):
+    m = Memory(synthetic_run.root)
+    at = site(synthetic_run.pipeline.dataset)
     unit = m.add("label", "", "system", 0, at=at)
     region = m.add("label", "", "system", 0)
     m.claim(unit, "unit")

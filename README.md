@@ -29,7 +29,7 @@ For Coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 
 ## Use
 
-![DIRA workflow: a Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery to the VLM labelers and, through the Encoder, features to the Trainer. Blue arrows show the loop: labelers work the Tasks in parallel, the Trainer learns a Map of classes and uncertainty, and the Samplers read the map and post the next tasks: the judge sampler reviews the map and names what to find, the mistake sampler flags labels the model disputes, and the uncertainty sampler picks the least certain sites.](docs/assets/dira-workflow.svg)
+![DIRA workflow: a Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery to the VLM labelers and, through the Encoder, features to the Trainer. Blue arrows show the loop: labelers work the Tasks in parallel, the Trainer learns a Map of classes and uncertainty, and the Samplers read the map and post the next tasks: the judge sampler reviews the map and names what to find, the disagreement sampler flags labels the model disputes, and the uncertainty sampler picks the least certain sites.](docs/assets/dira-workflow.svg)
 
 ### From imagery to a map
 
@@ -188,7 +188,7 @@ task: a WGS84 place to label (`lon`, `lat`) or a region to search (`view_path`),
 labels, and the newest label wins. DIRA keeps the first `n` picks it can use, and each task names
 the sampler that posted it. The `ctx` object holds the iteration's map, row for row: `places`
 (lon and lat of each mapped pixel), the model's `predicted_probs` and the `features`; and the
-`labels` (with each label's `row`), the `dataset`, a seeded `rng`, and the whole `project`; `ctx.ask(prompt, schema, image)` runs one
+`labels` (with each label's `row`), the `dataset`, a seeded `rng`, and the whole `run`; `ctx.ask(prompt, schema, image)` runs one
 agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
 `Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls
@@ -255,7 +255,7 @@ the map pixel that holds it, and predicts the iteration's windows. A run stops w
 the pixels mapped in two iterations change class three iterations in a row (`eps`), or at the
 label or iteration cap.
 
-Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
+Use the `[advanced]` section of `dira/config.toml` to override loop settings such as
 `timeout_s`, `effort`, `min_sep_m`, `eps`, and `early_stop` (`false` runs to the iteration cap
 instead of stopping when the map settles). An unknown key stops the run.
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 if TYPE_CHECKING:
-    from dira.agents.runner import Result
+    from dira.agents.runner import AgentJobResult
     from dira.core import Pipeline
 
 
@@ -25,7 +25,7 @@ class Annotator(ABC):
     - `instructions(pipeline) -> str`: the prompt's "What to answer" section, everything the
       labeler needs to know about the answer (the classes, how to decide).
     - `ingest(pipeline, res, lon, lat, iteration, run_dir) -> (rows, note)`: the label rows
-    (`dira.project.LABEL_COLUMNS`) that one finished job `res` gives its task at the WGS84 place
+    (`dira.run.LABEL_COLUMNS`) that one finished job `res` gives its task at the WGS84 place
     `lon`, `lat`, and the
     note that closes the task in the memory. Return at least one row, also for an answer such as
     "nothing here": a place without a row is picked again. `res.data` is the answer, checked
@@ -40,7 +40,13 @@ class Annotator(ABC):
 
     @abstractmethod
     def ingest(
-        self, pipeline: Pipeline, res: Result, lon: float, lat: float, iteration: int, run_dir: Path
+        self,
+        pipeline: Pipeline,
+        res: AgentJobResult,
+        lon: float,
+        lat: float,
+        iteration: int,
+        run_dir: Path,
     ) -> tuple[list[dict], str]: ...
 
 
@@ -69,7 +75,13 @@ class Classify(Annotator):
         )
 
     def ingest(
-        self, pipeline: Pipeline, res: Result, lon: float, lat: float, iteration: int, run_dir: Path
+        self,
+        pipeline: Pipeline,
+        res: AgentJobResult,
+        lon: float,
+        lat: float,
+        iteration: int,
+        run_dir: Path,
     ) -> tuple[list[dict], str]:
         data = cast(dict, res.data)
         answer = str(data["label"]).strip()

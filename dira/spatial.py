@@ -47,7 +47,7 @@ from dira.quadtree import (
 from dira.read import OUT_PX, near
 
 if TYPE_CHECKING:
-    from dira.project import Project
+    from dira.run import Run
 
 SEARCH_VIEWS = 12
 GRID = (255, 230, 0)  # quadrant lines and digits; never confused with the red site mark
@@ -60,10 +60,10 @@ _CACHE_LOCK = threading.Lock()
 LABEL_READ = ["lon", "lat", "label", "dropped", "confidence", "reason", "iteration"]
 
 
-def label_table(project) -> dict[str, np.ndarray] | None:
+def label_table(run) -> dict[str, np.ndarray] | None:
     """labels.parquet's columns as arrays, read once per change of the file (pyarrow: pandas
     never loads in the tool server); None before any label."""
-    path = project.root / "labels.parquet"
+    path = run.root / "labels.parquet"
     if not path.exists():
         return None
     key = (str(path), path.stat().st_mtime_ns)
@@ -77,9 +77,9 @@ def label_table(project) -> dict[str, np.ndarray] | None:
         return _LABELS[key]
 
 
-def label_arrays(project) -> tuple[np.ndarray, np.ndarray]:
+def label_arrays(run) -> tuple[np.ndarray, np.ndarray]:
     """((n, 2) places, class codes) of every label not dropped, abstentions included as -1."""
-    t = label_table(project)
+    t = label_table(run)
     if t is None:
         return np.zeros((0, 2)), np.array([], dtype=int)
     keep = ~t["dropped"].astype(bool)
@@ -87,17 +87,17 @@ def label_arrays(project) -> tuple[np.ndarray, np.ndarray]:
     return places[keep], t["label"].astype(int)[keep]
 
 
-def earlier_labels(project, lon: float, lat: float) -> list[str]:
+def earlier_labels(run, lon: float, lat: float) -> list[str]:
     """The labels a place holds and held, oldest first, one line each: what a labeler sees when
     a sampler sends it back to a labeled place."""
-    t = label_table(project)
+    t = label_table(run)
     if t is None:
         return []
     key = place(lon, lat)
     hit = [place(a, b) == key for a, b in zip(t["lon"], t["lat"])]
     at = np.flatnonzero(np.asarray(hit, dtype=bool))
     at = at[np.argsort(t["iteration"][at], kind="stable")]
-    classes = project.pipeline.classes
+    classes = run.pipeline.classes
     out = []
     for i in at:
         code = int(t["label"][i])
@@ -166,13 +166,13 @@ class Explorer:
     latest of them the place it stands, and the pin (`pin` with `x` and `y`) that turns a
     spot of that view into a region task's location. No view shows the map."""
 
-    def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
-        self.project, self.pipeline, self.mem, self.job = project, pipeline, mem, job
+    def __init__(self, run: Run, pipeline: Pipeline, mem: Memory, job: str):
+        self.run, self.pipeline, self.mem, self.job = run, pipeline, mem, job
         self.ds = pipeline.dataset
         self.n = depth(self.ds)
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
-        self.notes = "memory" in project.capabilities("labeler")  # captions count notes it can read
+        self.notes = "memory" in run.capabilities("labeler")  # captions count notes it can read
 
     def doc(self, series: bool) -> str:
         """What `read` says about its `path` mode; `series` when any dataset has dates."""
@@ -231,7 +231,7 @@ class Explorer:
         fx0, fy0, fx1, fy1 = box(q)
         width = (fx1 - fx0) * square(ds)[2]
         how = read.how(data, exprs, stretch=False)
-        places, codes = label_arrays(self.project)
+        places, codes = label_arrays(self.run)
         inside = in_view(q, *fracs(ds, places[:, 0], places[:, 1]))
         held = Counter(self.pipeline.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
@@ -270,7 +270,7 @@ class Explorer:
             raise ToolError(f'that spot is outside your task\'s region "{rec.path}"; pin inside it')
         if not inside(ds, lon, lat):
             raise ToolError("that spot is outside the mapped area; pin inside it")
-        labeled, _ = label_arrays(self.project)
+        labeled, _ = label_arrays(self.run)
         if any(near((lon, lat), (a, b), float(ds.unit_m)) for a, b in labeled):
             raise ToolError("the place at that spot is labeled; pick another spot")
         if not has_data(ds, lon, lat):

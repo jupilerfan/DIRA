@@ -40,7 +40,7 @@ class JudgeSampler(Sampler):
         self.every, self.views = int(every), int(views)
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
-        p = ctx.project
+        p = ctx.run
         if p is None or self.every < 1 or (p.iteration + 1) % self.every:
             return []
         paths = self.paths(ctx)
@@ -74,10 +74,10 @@ class JudgeSampler(Sampler):
             out.append(quadtree.path_at(ds, lon, lat, int(z)))
         return out
 
-    def sheet(self, project, paths: list[str]):
+    def sheet(self, run, paths: list[str]):
         """One image of the views, each the imagery on the left and the map on the right."""
-        pipeline, ds = project.pipeline, project.pipeline.dataset
-        m = project.current_map()
+        pipeline, ds = run.pipeline, run.pipeline.dataset
+        m = run.current_map()
         fx, fy = quadtree.fracs(ds, m.places[:, 0], m.places[:, 1])
         pal = render.palette(pipeline.classes, pipeline.colors)
         panels = []
@@ -96,7 +96,7 @@ class JudgeSampler(Sampler):
         out = Image.new("RGB", (cols * w, math.ceil(len(panels) / cols) * h), (255, 255, 255))
         for i, x in enumerate(panels):
             out.paste(x, ((i % cols) * w, (i // cols) * h))
-        path = project.it_dir() / "judge_views.png"
+        path = run.it_dir() / "judge_views.png"
         out.save(path)
         return path
 

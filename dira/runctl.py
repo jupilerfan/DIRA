@@ -21,7 +21,7 @@ from pathlib import Path
 
 from dira.config import Config
 from dira.core import write_atomic
-from dira.project import Project
+from dira.run import Run, is_run
 
 PID, LOG, LOCK = "run.pid", "run.log", "run.lock"
 LAST = "LAST"  # under dira/runs: the name of the run started last, a trial or the big run
@@ -96,9 +96,9 @@ def live(root: Path) -> bool:
     that wrote its end mark holds the lock a moment longer while it exits."""
     if not locked(root):
         return False
-    if not (root / "project.json").exists():
+    if not is_run(root):
         return True
-    prog = Project(root).read_progress()
+    prog = Run(root).read_progress()
     return not (prog.get("finished") or prog.get("stopped") or prog.get("error"))
 
 
@@ -118,7 +118,7 @@ def start(
     other, other_root = current(cfg)
     if other_root != root and live(other_root):  # status and stop follow one run at a time
         raise RuntimeError(f"run '{other}' is live: stop() it first")
-    if fresh and (root / "project.json").exists():
+    if fresh and is_run(root):
         from dira import pipelinefile
 
         pipelinefile.load_pipeline(cfg)  # a pipeline that does not load keeps the last run
@@ -133,18 +133,18 @@ def start(
     if held is None:
         raise RuntimeError(f"already running (pid {read_pid(root)}); call status or stop")
     with held:  # the child inherits the locked descriptor; closing ours leaves it held
-        resumed = (root / "project.json").exists()
+        resumed = is_run(root)
         if not resumed:
             from dira import loop  # the loop's imports (sklearn, pandas) stay off the status path
 
             loop.create(root, cfg)
-        project = Project(root)
-        if drift := project.drift(cfg):
+        run = Run(root)
+        if drift := run.drift(cfg):
             raise RuntimeError(
                 f"run '{cfg.name}' was set up with different {', '.join(drift)}: it keeps its "
-                "own settings. Restore them, or setup(name=...) to start a new run"
+                "own config. Restore it, or setup(name=...) to start a new run"
             )
-        n = int(iters or project.k["max_iters"])
+        n = int(iters or run.settings["max_iters"])
         cmd = [sys.executable, "-P", "-m", "dira.cli", "run", "--project", str(root)]
         cmd += ["--iters", str(n), "--holds-lock"]
         with (root / LOG).open("ab") as log:
@@ -160,7 +160,7 @@ def start(
             )
         write_atomic(root / PID, str(proc.pid))
         write_atomic(root.parent / LAST, cfg.name)
-        project.progress(
+        run.progress(
             finished=False, stopped=False, error=None, stage="starting", started=time.time()
         )
     return {
@@ -185,13 +185,13 @@ def status(cfg: Config, wait: bool = False, timeout_s: float = 110.0) -> dict:
     from dira import summary
 
     name, root = current(cfg)
-    if not (root / "project.json").exists():
+    if not is_run(root):
         return summary.status_reply(name, root, {}, False, [])
-    project = Project(root)
-    before = project.read_progress().get("iterations_done", 0)
+    run = Run(root)
+    before = run.read_progress().get("iterations_done", 0)
     t0 = time.time()
     while True:
-        prog = project.read_progress()
+        prog = run.read_progress()
         running = locked(root)
         done = prog.get("finished") or prog.get("stopped") or prog.get("error")
         moved = prog.get("iterations_done", 0) > before
@@ -211,6 +211,6 @@ def stop(cfg: Config, grace_s: float = 10.0) -> dict:
         _signal(pid, signal.SIGKILL)
         _wait(root, 2)
     (root / PID).unlink(missing_ok=True)
-    if (root / "project.json").exists():
-        Project(root).progress(stopped=True, stage="stopped")
+    if is_run(root):
+        Run(root).progress(stopped=True, stage="stopped")
     return {"stopped": True, "pid": pid} | status(cfg)

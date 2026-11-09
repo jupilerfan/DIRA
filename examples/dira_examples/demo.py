@@ -24,7 +24,7 @@ from dira import Pipeline
 from dira_examples.encoders.pixels import PixelStatsEncoder
 from dira_examples.raster import RasterDataset
 from dira_examples.samplers.judge import JudgeSampler
-from dira_examples.samplers.mistake import MistakeSampler
+from dira_examples.samplers.disagreement import DisagreementSampler
 from dira_examples.samplers.uncertainty import UncertaintySampler
 from dira_examples.trainers import RandomForestTrainer
 
@@ -45,7 +45,7 @@ def build(cfg) -> Pipeline:
         datasets=[data],
         encoder=PixelStatsEncoder(data),
         trainer=RandomForestTrainer(n_estimators=300),
-        samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
+        samplers=[JudgeSampler(), DisagreementSampler(), UncertaintySampler()],
     )
 '''
 DESCRIPTION = "Synthetic color image: four smooth land-cover regions whose hue follows the class."

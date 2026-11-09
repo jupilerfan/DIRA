@@ -14,7 +14,7 @@ from dira.agents.runner import (
     MCP_NAME,
     TOKEN_KEYS,
     Job,
-    Parsed,
+    ParsedAttempt,
     retryable_text,
     startup_text,
 )
@@ -72,8 +72,8 @@ class CopilotRunner(Runner):
 
     def parse(
         self, job: Job, code: int, stderr: str, events: list[dict], model: str | None
-    ) -> Parsed:
-        p = Parsed(text=final_text(events))
+    ) -> ParsedAttempt:
+        p = ParsedAttempt(text=final_text(events))
         p.tokens, p.premium_requests = read_usage(job.run_dir, events)
         if job.mcp is not None:
             p.tool_failure = mcp_failure(events)

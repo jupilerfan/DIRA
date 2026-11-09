@@ -12,7 +12,7 @@ from pathlib import Path
 from dira.agents.runner import (
     MCP_NAME,
     Job,
-    Parsed,
+    ParsedAttempt,
     retryable_text,
     startup_text,
 )
@@ -78,8 +78,8 @@ class CodexRunner(Runner):
 
     def parse(
         self, job: Job, code: int, stderr: str, events: list[dict], model: str | None
-    ) -> Parsed:
-        p = Parsed(text=final_text(events))
+    ) -> ParsedAttempt:
+        p = ParsedAttempt(text=final_text(events))
         last = job.run_dir / "last.json"
         if last.exists():
             try:

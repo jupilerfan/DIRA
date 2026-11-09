@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Shared fixtures: the synthetic world with the toy pipeline of tests/fixtures/parts.py, a project
+"""Shared fixtures: the synthetic world with the toy pipeline of tests/fixtures/parts.py, a run
 on it, and PATH guards so no test can reach a real coding CLI."""
 
 import os
@@ -44,7 +44,7 @@ GUARD = r"""#!/bin/sh
 echo "test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}" >&2
 exit 3
 """
-# the loop tests' constants: one iteration of 12 fake jobs, short timeouts
+# the loop tests' settings: one iteration of 12 fake jobs, short timeouts
 LABELERS = 12
 ADVANCED = {"timeout_s": 60}
 
@@ -113,10 +113,10 @@ def project_dir(tmp_path: Path, world: Path):
 
 
 @pytest.fixture
-def synthetic_project(project_dir):
+def synthetic_run(project_dir):
     from dira import loop
-    from dira.project import Project
+    from dira.run import Run
 
     cfg = project_dir
     loop.create(cfg.run_root, cfg)
-    return Project(cfg.run_root)
+    return Run(cfg.run_root)

@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""A project on the demo world with a fabricated iteration 0, for tests of sampling and export
+"""A run on the demo world with a fabricated iteration 0, for tests of sampling and export
 that need a map without running agents."""
 
 from __future__ import annotations
@@ -14,14 +14,14 @@ import numpy as np
 import pandas as pd
 
 from dira import config, domain, loop
-from dira.agents.runner import Result
+from dira.agents.runner import AgentJobResult
 from dira.core import place
 from dira.memory import Memory
-from dira.project import Project
+from dira.run import Run
 from tests.conftest import make_project_dir
 
 
-def project(
+def make_run(
     tmp_path,
     world,
     advanced: dict | None = None,
@@ -29,19 +29,19 @@ def project(
     labeler: dict | None = None,
     sampler: dict | None = None,
     **project_keys,
-) -> Project:
+) -> Run:
     cfg = make_project_dir(tmp_path / "dira", world, **project_keys)
     if advanced or runner or labeler or sampler:
         sections = {"advanced": advanced, "runner": runner, "labeler": labeler, "sampler": sampler}
         config.save(cfg.project_dir, **{s: v or {} for s, v in sections.items()})
         cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)
-    return Project(cfg.run_root)
+    return Run(cfg.run_root)
 
 
-def fabricate(p: Project, n_mistakes: int, places=None) -> pd.DataFrame:
+def fabricate(p: Run, n_disagreements: int, places=None) -> pd.DataFrame:
     """Iteration 0 as if labeled and trained over every window: 20 labels at random map pixels
-    (or one at each of `places`), a map that disagrees with the first `n_mistakes` labels, and
+    (or one at each of `places`), a map that disagrees with the first `n_disagreements` labels, and
     an uncertainty field."""
     rng = np.random.default_rng(0)
     pipeline = p.pipeline
@@ -71,7 +71,7 @@ def fabricate(p: Project, n_mistakes: int, places=None) -> pd.DataFrame:
     it = p.it_dir(0)
     df.to_parquet(it / "labels.parquet", index=False)
     predicted = labels.copy()
-    predicted[:n_mistakes] = (labels[:n_mistakes] + 1) % k
+    predicted[:n_disagreements] = (labels[:n_disagreements] + 1) % k
     probs = rng.dirichlet(np.ones(k), len(pixels))
     probs[rows] = np.eye(k)[predicted] * 0.7 + 0.3 / k
     domain.save(it, pixels, probs.argmax(1), 1 - probs.max(1), probs)
@@ -79,7 +79,7 @@ def fabricate(p: Project, n_mistakes: int, places=None) -> pd.DataFrame:
     return df
 
 
-def write_history(p: Project, rows) -> None:
+def write_history(p: Run, rows) -> None:
     """One train.json per iteration from `changed` values (the share of the map that changed);
     earlier files go, so a call is the whole history."""
     for _, d in p.iterations():
@@ -93,7 +93,7 @@ STAGES = (("first", 0, 0.1), ("label", 0, 20), ("features", 20, 20.2), ("train",
 STAGES += (("sample", 21, 30), ("next", 30, 30.5))
 
 
-def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
+def fabricate_run(p: Run, t0: float = 1_700_000_000.0) -> None:
     """Iteration 0's run files that `fabricate` leaves out: head timings, one labeler job with
     its tool log, a sampler's ask job, and a memory with a labeled task, a note and a region
     task."""
@@ -104,7 +104,7 @@ def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
 
     def result(d: Path, a: float, b: float, data: dict, usd: float) -> None:
         d.mkdir(parents=True, exist_ok=True)
-        res = Result(True, data, cost_usd=usd, wall_s=b - a, attempts=1, model="m")
+        res = AgentJobResult(True, data, cost_usd=usd, wall_s=b - a, attempts=1, model="m")
         res.t_start, res.t_end = t0 + a, t0 + b
         (d / "result.json").write_text(json.dumps(asdict(res)))
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from dira.agents.runner import (
     MCP_NAME,
     Job,
-    Parsed,
+    ParsedAttempt,
     compose_prompt,
     retryable_text,
     startup_text,
@@ -70,8 +70,8 @@ class ClaudeRunner(Runner):
 
     def parse(
         self, job: Job, code: int, stderr: str, events: list[dict], model: str | None
-    ) -> Parsed:
-        p = Parsed()
+    ) -> ParsedAttempt:
+        p = ParsedAttempt()
         result = next((d for d in reversed(events) if d.get("type") == "result"), None)
         if result is not None:
             p.text = str(result.get("result") or "")

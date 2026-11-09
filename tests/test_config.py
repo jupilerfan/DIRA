@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""config.toml layers and the constants derived from the few knobs."""
+"""config.toml layers and the settings derived from the few knobs."""
 
 import sys
 
@@ -39,7 +39,7 @@ def test_layers_merge_and_round_trip(tmp_path, monkeypatch):
     assert "name" not in cfg.layers["project"]["project"]
 
 
-def test_constants_for(tmp_path, monkeypatch):
+def test_settings_for(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "USER_PATH", tmp_path / "none.toml")
     home = tmp_path / "dira"
     config.save(
@@ -53,18 +53,22 @@ def test_constants_for(tmp_path, monkeypatch):
         },
         runner={"name": "copilot"},
     )
-    k = config.constants_for(config.load(home))
-    assert k["batch_size"] == 9 and k["workers"] == 9
-    assert k["min_sep_m"] == 196 and k["n_max"] == 27 and k["eps"] == 0.01
-    assert k["model"] == "gpt-6-astra" and k["runner"] == "copilot"
+    settings = config.settings_for(config.load(home))
+    assert settings["batch_size"] == 9 and settings["workers"] == 9
+    assert settings["min_sep_m"] == 196 and settings["n_max"] == 27 and settings["eps"] == 0.01
+    assert settings["model"] == "gpt-6-astra" and settings["runner"] == "copilot"
     config.save(
         home,
         project={"labelers": 60, "max_iters": 2},
         runner={"labeler_model": "gpt-x"},
         advanced={"effort": "medium"},
     )
-    k = config.constants_for(config.load(home))
-    assert k["workers"] == config.MAX_WORKERS and k["model"] == "gpt-x" and k["effort"] == "medium"
+    settings = config.settings_for(config.load(home))
+    assert (
+        settings["workers"] == config.MAX_WORKERS
+        and settings["model"] == "gpt-x"
+        and settings["effort"] == "medium"
+    )
 
 
 def test_save_to_the_user_path_writes_the_machine_defaults(tmp_path, monkeypatch):
@@ -78,7 +82,10 @@ def test_save_to_the_user_path_writes_the_machine_defaults(tmp_path, monkeypatch
 
 def test_dumps_formats_every_value_type():
     text = config.dumps(
-        {"a": {"s": 'q"uote', "b": True, "i": 3, "f": 2.5, "l": ["x", 1]}, "n": {"sub": {"k": "v"}}}
+        {
+            "a": {"s": 'q"uote', "b": True, "i": 3, "f": 2.5, "l": ["x", 1]},
+            "n": {"sub": {"k": "v"}},
+        }
     )
     assert text.splitlines()[0] == "[a]" and 's = "q\\"uote"' in text and "b = true" in text
     assert 'l = ["x", 1]' in text and "[n.sub]" in text
@@ -105,7 +112,7 @@ def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):
     cfg = config.load(home)
     assert cfg.imagery == [(tmp_path / "a.tif").resolve(), (tmp_path / "tiles/*.tif").resolve()]
     with pytest.raises(ValueError, match="unknown \\[advanced\\] keys: timeuot_s"):
-        config.constants_for(cfg)
+        config.settings_for(cfg)
     trial = config.trial(cfg, labelers=3, effort="low")
     assert (trial.name, trial.project["max_iters"], trial.project["labelers"]) == ("a-trial", 2, 3)
     assert trial["runner"]["effort"] == "low"
@@ -114,8 +121,12 @@ def test_unknown_advanced_keys_and_the_trial(tmp_path, monkeypatch):
         config.trial(cfg, iters=1)
     big = {"batch_size": 200, "n_max": 5000, "early_stop": False}
     config.save(tmp_path / "big", project=project, advanced=big)
-    k = config.constants_for(config.trial(config.load(tmp_path / "big")))
-    assert (k["batch_size"], k["n_max"], k["early_stop"]) == (2, 4, False)  # sized by the trial
+    settings = config.settings_for(config.trial(config.load(tmp_path / "big")))
+    assert (settings["batch_size"], settings["n_max"], settings["early_stop"]) == (
+        2,
+        4,
+        False,
+    )  # sized by the trial
 
 
 def test_capabilities_keep_known_names_in_order(tmp_path, monkeypatch):
@@ -123,13 +134,15 @@ def test_capabilities_keep_known_names_in_order(tmp_path, monkeypatch):
     home = tmp_path / "dira"
     project = {"imagery": ["a.tif"], "classes": ["x", "y"]}
     config.save(home, project=project, labeler={"capabilities": ["notes", "web"]})
-    k = config.constants_for(config.load(home))
-    assert k["labeler_capabilities"] == ["web", "notes"] and k["sampler_capabilities"] == ["web"]
+    settings = config.settings_for(config.load(home))
+    assert settings["labeler_capabilities"] == ["web", "notes"] and settings[
+        "sampler_capabilities"
+    ] == ["web"]
     typo = {"labeler": {"capabilities": []}, "advanced": {"labeler_capabilities": ["memroy"]}}
     for bad in ({"labeler": {"capabilities": ["web", "browse"]}}, typo):
         config.save(home, **bad)
         with pytest.raises(ValueError, match="capabilities must list some of web, memory, notes"):
-            config.constants_for(config.load(home))
+            config.settings_for(config.load(home))
     config.save(tmp_path / "s", project=project, sampler={"capabilities": ["notes"]})
     with pytest.raises(ValueError, match=r"\[sampler\] capabilities must list some of web:"):
-        config.constants_for(config.load(tmp_path / "s"))
+        config.settings_for(config.load(tmp_path / "s"))

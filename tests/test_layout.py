@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NEVER_AT_TOP = {"tests", "torch", "xgboost"}
-SAMPLER_IMPORTS = {"dira.project", "dira.quadtree", "dira.dataset"}
+SAMPLER_IMPORTS = {"dira.run", "dira.quadtree", "dira.dataset"}
 LEAVES = {
     "dira/memory.py": {"dira.quadtree", "dira.dataset"},
     "dira/quadtree.py": {"dira.dataset"},

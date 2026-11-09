@@ -10,7 +10,7 @@ import pytest
 
 from dira import config, loop
 from dira.agents import unit_http
-from dira.project import Project
+from dira.run import Run
 from tests.conftest import make_project_dir
 from tests.fixtures.fake_cli import install
 
@@ -22,7 +22,7 @@ def test_cli_labelers_share_the_http_tool_server(tmp_path, world, monkeypatch, r
     config.save(cfg.project_dir, advanced={"workers": 4}, runner={"name": runner})
     cfg = config.load(cfg.project_dir)  # the runner is frozen into the run at create time
     loop.create(cfg.run_root, cfg)
-    p = Project(cfg.run_root)
+    p = Run(cfg.run_root)
 
     loop.first(p)
     out = loop.label(p)
@@ -51,4 +51,4 @@ def test_cli_labelers_share_the_http_tool_server(tmp_path, world, monkeypatch, r
         tokens.add(unit_http.HEADER in blob)
     assert tokens == {True}  # every job carried the session header
     assert unit_http.server_for(p).alive()  # one server served the whole iteration
-    assert p.k["runner"] == runner
+    assert p.settings["runner"] == runner

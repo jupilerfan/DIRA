@@ -13,8 +13,8 @@ from dira.core import place
 from dira.memory import Memory
 
 
-def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
-    p = synthetic_project
+def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_run):
+    p = synthetic_run
     m = Memory(p.root)
     here = place(*p.layout.places([650])[0])
     tid = m.add("label", "1/1/1", "system", 0, at=here)
@@ -39,9 +39,9 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     it = p.it_dir(0)
     assert len(np.load(it / "map_class.npy")) == 0 and (it / "train.json").exists()
     nx = sample.sample(p)  # an empty map: the samplers pick as before any map
-    assert nx["n_relabel"] == 0 and len(nx["new_sites"]) == p.k["batch_size"]
+    assert nx["n_relabel"] == 0 and len(nx["new_sites"]) == p.settings["batch_size"]
     assert list(here) not in nx["new_sites"]
     exported = export.export(p, 0)
-    assert json.loads((p.root / "project.json").read_text())["iteration"] == 1
+    assert json.loads((p.root / "run.json").read_text())["iteration"] == 1
     report = open(exported["report"]).read()
     assert "| 0 | 0 |" in report

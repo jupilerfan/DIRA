@@ -22,7 +22,7 @@ from dira import chips, render
 from dira.agents.runner import read_jsonl
 from dira.core import read_json
 from dira.diagnostics import run_dirs
-from dira.project import Project
+from dira.run import Run
 from e2e.cases import Case
 from e2e.fetch import NODATA, redact
 
@@ -42,7 +42,7 @@ def jobs(run_root: Path) -> list[dict]:
     if not (run_root / "project.json").exists():
         return []
     out = []
-    for it, kind, job in run_dirs(Project(run_root)).values():
+    for it, kind, job in run_dirs(Run(run_root)).values():
         d = read_json(job / "result.json", {})
         calls = read_jsonl(job / "tools.jsonl")
         err = (job / "cc.err").read_text(errors="replace") if (job / "cc.err").exists() else ""

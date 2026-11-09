@@ -56,9 +56,9 @@ def test_continue_from_carries_labels_and_notes(synthetic_run, tmp_path, monkeyp
     assert not r["stop"]["stop"], r["stop"]["reason"]
 
     # a donor over another region: its labels carry over, its notes (quadtree paths) do not
-    meta = json.loads((p.root / "project.json").read_text())
+    meta = json.loads((p.root / "run.json").read_text())
     meta["bounds"] = [b + 1000.0 for b in meta["bounds"]]
-    (p.root / "project.json").write_text(json.dumps(meta))
+    (p.root / "run.json").write_text(json.dumps(meta))
     config.save(cfg.project_dir, project={"name": "s3"})
     cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)

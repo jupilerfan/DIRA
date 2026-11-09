@@ -21,7 +21,7 @@ from pathlib import Path
 
 from dira.config import Config
 from dira.core import write_atomic
-from dira.run import Run
+from dira.run import Run, is_run
 
 PID, LOG, LOCK = "run.pid", "run.log", "run.lock"
 LAST = "LAST"  # under dira/runs: the name of the run started last, a trial or the big run
@@ -96,7 +96,7 @@ def live(root: Path) -> bool:
     that wrote its end mark holds the lock a moment longer while it exits."""
     if not locked(root):
         return False
-    if not (root / "project.json").exists():
+    if not is_run(root):
         return True
     prog = Run(root).read_progress()
     return not (prog.get("finished") or prog.get("stopped") or prog.get("error"))
@@ -118,7 +118,7 @@ def start(
     other, other_root = current(cfg)
     if other_root != root and live(other_root):  # status and stop follow one run at a time
         raise RuntimeError(f"run '{other}' is live: stop() it first")
-    if fresh and (root / "project.json").exists():
+    if fresh and is_run(root):
         from dira import pipelinefile
 
         pipelinefile.load_pipeline(cfg)  # a pipeline that does not load keeps the last run
@@ -133,7 +133,7 @@ def start(
     if held is None:
         raise RuntimeError(f"already running (pid {read_pid(root)}); call status or stop")
     with held:  # the child inherits the locked descriptor; closing ours leaves it held
-        resumed = (root / "project.json").exists()
+        resumed = is_run(root)
         if not resumed:
             from dira import loop  # the loop's imports (sklearn, pandas) stay off the status path
 
@@ -185,7 +185,7 @@ def status(cfg: Config, wait: bool = False, timeout_s: float = 110.0) -> dict:
     from dira import summary
 
     name, root = current(cfg)
-    if not (root / "project.json").exists():
+    if not is_run(root):
         return summary.status_reply(name, root, {}, False, [])
     run = Run(root)
     before = run.read_progress().get("iterations_done", 0)
@@ -211,6 +211,6 @@ def stop(cfg: Config, grace_s: float = 10.0) -> dict:
         _signal(pid, signal.SIGKILL)
         _wait(root, 2)
     (root / PID).unlink(missing_ok=True)
-    if (root / "project.json").exists():
+    if is_run(root):
         Run(root).progress(stopped=True, stage="stopped")
     return {"stopped": True, "pid": pid} | status(cfg)

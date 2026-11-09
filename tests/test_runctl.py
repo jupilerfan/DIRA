@@ -114,7 +114,7 @@ def test_a_start_waits_for_the_live_run_and_a_trial_keeps_its_last_run_on_a_bad_
             runctl.start(trial, fresh=True)
     finally:
         held.close()
-    old = trial.run_root / "project.json"
+    old = trial.run_root / "run.json"
     old.parent.mkdir(parents=True)
     old.write_text("{}")
     project_dir.pipeline_path.write_text("raise RuntimeError('broken')\n")

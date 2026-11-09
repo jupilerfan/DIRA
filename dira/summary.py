@@ -62,9 +62,9 @@ def next_step(state: str, trial: bool, outputs: list[str]) -> str:
 
 def status_reply(name: str, root: Path, prog: dict, running: bool, log: list[str]) -> dict:
     from dira import export
-    from dira.run import Run
+    from dira.run import Run, is_run
 
-    exists = (root / "project.json").exists()
+    exists = is_run(root)
     state = run_state(exists, running, prog)
     out: dict = {"run": name, "state": state}
     if not exists:

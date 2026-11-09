@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from dira import config, export, mcp_server, runctl
-from dira.run import Run
+from dira.run import Run, is_run
 
 
 def test_a_run_keeps_its_pipeline(synthetic_run, project_dir, tmp_path, monkeypatch):

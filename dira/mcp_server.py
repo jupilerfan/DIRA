@@ -217,7 +217,9 @@ def setup(
     if brief_text:
         (h / config.BRIEF).write_text(brief_text.strip() + "\n")
     warnings = [f"{p} matches no file" for p in cfg.imagery if next(facts.files(p), None) is None]
-    if (cfg.run_root / "project.json").exists():
+    from dira.run import is_run
+
+    if is_run(cfg.run_root):
         warnings.append(
             f"run '{cfg.name}' exists and keeps the config it was created with; run() "
             "resumes it, setup(name=...) starts a new run"

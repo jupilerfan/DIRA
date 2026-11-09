@@ -20,7 +20,7 @@ from dira.agents.swarm import fan_out
 from dira.annotator import Classify
 from dira.core import place
 from dira.memory import Memory
-from dira.run import LABEL_COLUMNS, LABELER_TOOLS, Run
+from dira.run import LABEL_COLUMNS, LABELER_TOOLS, Run, is_run
 
 
 def import_run(run: Run, donor: Path) -> dict:
@@ -29,7 +29,7 @@ def import_run(run: Run, donor: Path) -> dict:
     iteration 0 trains on them. The donor's notes carry over only when both runs cover the same
     region: a note sits at a quadtree path, a quadrant of its own region."""
     donor = Path(donor)
-    if not (donor / "project.json").exists():
+    if not is_run(donor):
         raise ValueError(f"continue_from {donor}: not a run")
     d = Run(donor)
     if run.meta["classes"] != d.meta["classes"]:

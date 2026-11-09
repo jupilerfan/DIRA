@@ -42,6 +42,6 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_run):
     assert nx["n_relabel"] == 0 and len(nx["new_sites"]) == p.settings["batch_size"]
     assert list(here) not in nx["new_sites"]
     exported = export.export(p, 0)
-    assert json.loads((p.root / "project.json").read_text())["iteration"] == 1
+    assert json.loads((p.root / "run.json").read_text())["iteration"] == 1
     report = open(exported["report"]).read()
     assert "| 0 | 0 |" in report

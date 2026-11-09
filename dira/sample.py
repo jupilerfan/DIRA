@@ -54,7 +54,7 @@ def post(project: Project, picks: list, iteration: int) -> tuple[list, dict]:
 
 
 def batch(project: Project, ctx: SampleContext, returned: dict | None = None) -> list:
-    n = int(project.k["batch_size"])
+    n = int(project.settings["batch_size"])
     return fill(project.pipeline.samplers, ctx, n, project.memory().live_places(), returned)
 
 
@@ -69,7 +69,7 @@ def first(project: Project) -> dict:
 
 
 def sample(project: Project) -> dict:
-    pipeline, k, t = project.pipeline, project.k, project.iteration
+    pipeline, settings, t = project.pipeline, project.settings, project.iteration
     it = project.it_dir()
     has_map = (it / domain.MAP).exists()
     if pipeline.makes_map and not has_map:
@@ -84,7 +84,7 @@ def sample(project: Project) -> dict:
         "new_sites": fresh,
         "n_relabel": len(sites) - len(fresh),
         "n_region": sum(1 for _, p in picks if not p.located),
-        "min_sep_m": float(k["min_sep_m"] or 0.0),
+        "min_sep_m": float(settings["min_sep_m"] or 0.0),
     }
     m = project.current_map() if has_map and fresh else None
     if m is not None and len(m):

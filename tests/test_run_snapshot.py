@@ -47,3 +47,14 @@ def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monk
         held.close()
     out = mcp_server.setup(imagery=[str(cfg.image)], classes=["a", "b"])
     assert any("keeps the settings" in w for w in out["warnings"])
+
+
+def test_a_run_saved_with_constants_still_has_its_settings(synthetic_project):
+    p = synthetic_project
+    saved = dict(p.settings)
+    p.meta["constants"] = p.meta.pop("settings")  # how runs saved them before the rename
+    p.save()
+    old = Project(p.root)
+    assert old.settings == saved and "constants" not in old.meta
+    old.save()
+    assert json.loads((p.root / "project.json").read_text())["settings"] == saved

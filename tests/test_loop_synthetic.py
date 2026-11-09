@@ -40,7 +40,7 @@ def test_two_iterations_improve_and_resume(synthetic_project, tmp_path, monkeypa
     wall = time.time() - t0
     assert len(log) == 2 and [r["iteration"] for r in log] == [0, 1]
     it0 = log[0]
-    batch = p.k["batch_size"]
+    batch = p.settings["batch_size"]
     assert len(it0["first"]["sites"]) == batch and list(it0["first"]["tasks"]) == ["Asker"]
     assert it0["label"]["n"] == batch and it0["label"]["failed"] == 0
     assert it0["label"]["labeled"] + it0["label"]["abstained"] == batch

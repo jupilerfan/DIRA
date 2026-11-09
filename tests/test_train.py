@@ -116,7 +116,7 @@ def _labels(places, labels) -> pd.DataFrame:
 
 def test_stop_rule(synthetic_project):
     p = synthetic_project
-    p.meta["constants"]["max_iters"] = 10  # the fixture's 3 would fire first
+    p.settings["max_iters"] = 10  # the fixture's 3 would fire first
     p.write_labels(
         pd.DataFrame(
             {
@@ -137,10 +137,10 @@ def test_stop_rule(synthetic_project):
     assert out["stop"] and "under 1% of the map changed for 3 iterations" in out["reason"]
     write_history(p, [None, 0.002, 0.004, 0.02])
     assert stop_check(p)["reason"] == "the map is still changing"
-    p.meta["constants"]["early_stop"] = False
+    p.settings["early_stop"] = False
     write_history(p, [None, 0.002, 0.004, 0.009])
     assert not stop_check(p)["stop"]
-    p.meta["constants"]["n_max"] = 2
+    p.settings["n_max"] = 2
     assert "label budget" in stop_check(p)["reason"]
 
 

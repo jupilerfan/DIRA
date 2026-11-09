@@ -121,7 +121,7 @@ def test_resume_numbers_new_jobs_after_the_highest_existing_index(
     from tests.fixtures.fake_cli import install
 
     p = synthetic_project
-    p.k["runner"] = runner
+    p.settings["runner"] = runner
     install(tmp_path, monkeypatch.setenv, cli=runner)
     water = p.meta["classes"][0]
     for i, job in ((0, "j0_00"), (1, "j0_01"), (2, "j0_03")):
@@ -169,7 +169,7 @@ def test_the_pipelines_annotator_sets_the_instructions_the_schema_and_the_saved_
             return [{**rows[0], "reason": "edges"}], f"edges at {lon:.5f}"
 
     p = synthetic_project
-    p.k["runner"] = "copilot"
+    p.settings["runner"] = "copilot"
     install(tmp_path, monkeypatch.setenv, cli="copilot")
     monkeypatch.setattr(p.pipeline, "annotator", Edges())
     lon, lat = _at(p, 3)
@@ -191,7 +191,7 @@ def test_an_annotator_that_saves_no_row_stops_the_run(synthetic_project, tmp_pat
             return [], "nothing here"
 
     p = synthetic_project
-    p.k["runner"] = "copilot"
+    p.settings["runner"] = "copilot"
     install(tmp_path, monkeypatch.setenv, cli="copilot")
     monkeypatch.setattr(p.pipeline, "annotator", Nothing())
     Memory(p.root).add("label", "", "system", 0, at=_at(p, 3))

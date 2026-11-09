@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """dira/config.toml: the answers the assistant saves, in two layers (machine defaults under
-~/.config/dira, the project's own dira/config.toml), and the loop constants derived from them."""
+~/.config/dira, the project's own dira/config.toml), and the loop settings derived from them."""
 
 from __future__ import annotations
 
@@ -191,8 +191,8 @@ def trial(
     return Config(cfg.project_dir, data, cfg.layers)
 
 
-def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
-    """The loop constants from the few saved knobs; `[advanced]` overrides any of them.
+def settings_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
+    """The loop settings from the few saved knobs; `[advanced]` overrides any of them.
     `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
     from dira.agents import runners
     from dira.agents.prompts import ROLES
@@ -211,7 +211,7 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     name = str(r.get("name") or runners.default_name())
     default_model = runners.get(name).default_model
     model = r.get("labeler_model") or default_model
-    k: dict[str, Any] = {
+    settings: dict[str, Any] = {
         "batch_size": labelers,
         "workers": min(labelers, MAX_WORKERS),
         "min_sep_m": None if unit is None else 14 * float(unit),
@@ -232,17 +232,17 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         # the iterations whose maps are kept (the latest ones), 0 for every one
         "keep_maps": int(p.get("keep_maps") or 0),
     }
-    if k["effort"] not in EFFORTS:
-        raise ValueError(f"effort must be one of {', '.join(EFFORTS)}: {k['effort']}")
-    if k["keep_maps"] < 0:
-        raise ValueError(f"[project] keep_maps must be 0 (no cap) or more: {k['keep_maps']}")
-    unknown = sorted(set(cfg["advanced"]) - set(k))
+    if settings["effort"] not in EFFORTS:
+        raise ValueError(f"effort must be one of {', '.join(EFFORTS)}: {settings['effort']}")
+    if settings["keep_maps"] < 0:
+        raise ValueError(f"[project] keep_maps must be 0 (no cap) or more: {settings['keep_maps']}")
+    unknown = sorted(set(cfg["advanced"]) - set(settings))
     if unknown:
         raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}")
-    k |= dict(cfg["advanced"])
+    settings |= dict(cfg["advanced"])
     for role, known in ROLES.items():  # checked after any [advanced] override
-        caps = k[f"{role}_capabilities"]
+        caps = settings[f"{role}_capabilities"]
         if not isinstance(caps, list) or not all(isinstance(c, str) and c in known for c in caps):
             raise ValueError(f"[{role}] capabilities must list some of {', '.join(known)}: {caps}")
-        k[f"{role}_capabilities"] = [c for c in known if c in caps]
-    return k
+        settings[f"{role}_capabilities"] = [c for c in known if c in caps]
+    return settings

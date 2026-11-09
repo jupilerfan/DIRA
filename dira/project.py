@@ -103,14 +103,14 @@ class Project:
         if (root / "project.json").exists():
             raise FileExistsError(f"project exists: {root}")
         c = pipelinefile.load_pipeline(cfg)
-        k = config.constants_for(cfg, c.unit_m)
+        settings = config.settings_for(cfg, c.unit_m)
         root.mkdir(parents=True, exist_ok=True)
         meta = {
             "name": cfg.name,
             "project_dir": str(cfg.project_dir.resolve()),
             "image": str(cfg.image),
             "out_dir": str(cfg.out_dir.resolve()),
-            "constants": k,
+            "settings": settings,
             "iteration": 0,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "format": FORMAT,
@@ -136,7 +136,7 @@ class Project:
 
     def drift(self, cfg: config.Config) -> list[str]:
         """What the live `cfg` and pipeline.py change about this run's pipeline: every project
-        setting but the loop constants, and the pipeline file itself."""
+        setting but the loop settings, and the pipeline file itself."""
         saved, live = self.snapshot.project, cfg.project
         keys = sorted((set(saved) | set(live)) - set(RESUMABLE))
         out = [k for k in keys if saved.get(k) != live.get(k)]
@@ -153,12 +153,16 @@ class Project:
         return load_pipeline(self)
 
     @property
-    def k(self) -> dict:
-        return self.meta["constants"]
+    def settings(self) -> dict:
+        """The loop settings this run was created with: the config's knobs and its
+        `[advanced]` overrides."""
+        if "settings" not in self.meta and "constants" in self.meta:  # saved before the rename
+            self.meta["settings"] = self.meta.pop("constants")
+        return self.meta["settings"]
 
     def capabilities(self, role: str) -> tuple[str, ...]:
         # a run from before has them all
-        return tuple(self.k.get(f"{role}_capabilities", ROLES[role]))
+        return tuple(self.settings.get(f"{role}_capabilities", ROLES[role]))
 
     @property
     def labeler_tools(self) -> tuple[str, ...]:
@@ -285,7 +289,7 @@ class Project:
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
             "tokens": self.tokens(),
-            "constants": self.k,
+            "settings": self.settings,
             "out_dir": self.meta["out_dir"],
             "history": history(self),
         }
@@ -324,8 +328,8 @@ class Project:
         """Delete the maps of all but the latest `keep_maps` iterations (0: keep every one)."""
         from dira import domain
 
-        if self.k["keep_maps"]:
-            for _, d in self.mapped()[: -self.k["keep_maps"]]:
+        if self.settings["keep_maps"]:
+            for _, d in self.mapped()[: -self.settings["keep_maps"]]:
                 domain.drop(d)
 
     def warm(self) -> None:
@@ -339,7 +343,7 @@ class Project:
 
         from dira.agents import runners, unit_http
 
-        k = self.k
+        settings = self.settings
         bound = nullcontext()  # a job on the shared HTTP server binds its token for its life
         if job.mcp is not None:
             srv = unit_http.server_for(self)  # restarted since the job was built: its new port
@@ -351,10 +355,10 @@ class Project:
                 job.tools = tuple(name for name in job.tools if name in available_tools)
             return runner.run_job(
                 job,
-                runners.get(k["runner"]),
-                model=model or k["model"],
-                effort=k["effort"],
-                timeout_s=k["timeout_s"],
+                runners.get(settings["runner"]),
+                model=model or settings["model"],
+                effort=settings["effort"],
+                timeout_s=settings["timeout_s"],
             )
 
     def unit_job(
@@ -395,4 +399,4 @@ class Project:
 
     def rng(self, salt: int = 0, t: int | None = None) -> np.random.Generator:
         it = self.iteration if t is None else int(t)
-        return np.random.default_rng([int(self.k["seed"]), it, salt])
+        return np.random.default_rng([int(self.settings["seed"]), it, salt])

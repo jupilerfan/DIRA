@@ -152,7 +152,7 @@ def run(
 
     signal.signal(signal.SIGTERM, on_term)
     try:
-        log = loop.run(project, int(iters or project.k["max_iters"]))
+        log = loop.run(project, int(iters or project.settings["max_iters"]))
     except Exception as exc:
         project.progress(error=f"{type(exc).__name__}: {exc}", stage="error")
         raise

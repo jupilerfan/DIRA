@@ -54,7 +54,7 @@ def import_run(project: Project, donor: Path) -> dict:
         mem.add(x.kind, x.path, f"{by}/{x.creator}", 0, x.text, x.at, x.meta)
     jobs = [f"{by}:{j}" for j in rows["job"]]
     project.write_labels(rows.assign(iteration=0, dropped=False, job=jobs)[LABEL_COLUMNS])
-    project.meta["constants"]["n_max"] += len(rows)  # the label budget is for new labels
+    project.settings["n_max"] += len(rows)  # the label budget is for new labels
     project.save()
     return {"donor": str(donor), "n": int(len(rows)), "memory": len(carried)}
 
@@ -101,7 +101,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
             )
         )
     if jobs:
-        results |= fan_out(jobs, workers=int(project.k["workers"]), run=project.run)
+        results |= fan_out(jobs, workers=int(project.settings["workers"]), run=project.run)
     return results
 
 
@@ -140,7 +140,11 @@ def label(project: Project) -> dict:
         if rec.status != "done":
             mem.done(rec.id, job, note)
     blind = [j for j, r in results.items() if not r.ok and "no call reached" in str(r.note)]
-    if results and len(blind) == len(results) and len(results) >= int(project.k["batch_size"]):
+    if (
+        results
+        and len(blind) == len(results)
+        and len(results) >= int(project.settings["batch_size"])
+    ):
         raise RuntimeError(  # the CLI lost its MCP tools (an expired token): stop, do not retry
             f"iteration {t}: none of the {len(results)} labelers reached the tool server; "
             "check the CLI's login and resume"

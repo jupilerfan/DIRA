@@ -649,7 +649,7 @@ if (H.id && REC[H.id]) open(H.id); else if (H.job && D.jobs[H.job]) openJob(H.jo
 
 /* ---------- latency profile */
 (function profile() {
-  const P = D.profile, K = D.constants || {};
+  const P = D.profile, K = D.settings || {};
   const COLORS = {boot: '#b8b8b8', model: '#4c78a8', tool: '#59a14f', exit: '#8c8c8c', job: '#eeeeee',
     first: '#9c755f', label: '#4c78a8', features: '#f28e2b', train: '#f28e2b', sample: '#bab0ab', next: '#bab0ab'};
   const JOBCATS = ['boot', 'model', 'tool', 'exit'];

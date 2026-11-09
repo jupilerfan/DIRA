@@ -32,22 +32,22 @@ def history(project: Project) -> list[dict]:
 
 
 def stop_check(project: Project) -> dict:
-    k = project.k
+    settings = project.settings
     rows = history(project)
     n_labels = int(len(project.active_labels()))
     t = len(rows)
     out = {"stop": False, "reason": "", "iterations": t, "n_labels": n_labels}
     recent = [r["changed"] for r in rows[-WINDOW:]]
-    if n_labels >= k["n_max"]:
-        out |= {"stop": True, "reason": f"label budget {k['n_max']} reached"}
-    elif t >= k["max_iters"]:
-        out |= {"stop": True, "reason": f"{k['max_iters']} iterations reached"}
+    if n_labels >= settings["n_max"]:
+        out |= {"stop": True, "reason": f"label budget {settings['n_max']} reached"}
+    elif t >= settings["max_iters"]:
+        out |= {"stop": True, "reason": f"{settings['max_iters']} iterations reached"}
     elif not project.pipeline.makes_map:
         out["reason"] = "no map: the run goes on until its samplers pick nothing or a cap"
-    elif not k.get("early_stop", True):
+    elif not settings.get("early_stop", True):
         out["reason"] = "early stop off: the run goes to its iteration cap"
-    elif len(recent) == WINDOW and None not in recent and max(recent) < k["eps"]:
-        why = f"under {k['eps']:.0%} of the map changed for {WINDOW} iterations"
+    elif len(recent) == WINDOW and None not in recent and max(recent) < settings["eps"]:
+        why = f"under {settings['eps']:.0%} of the map changed for {WINDOW} iterations"
         out |= {"stop": True, "reason": why}
     else:
         out["reason"] = "the map is still changing"

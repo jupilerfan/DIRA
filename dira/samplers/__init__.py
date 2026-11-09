@@ -95,7 +95,7 @@ class Sampler(ABC):
     `rng` (seeded for each iteration); `labels` (every label so far, one row each: `lon`, `lat`,
     `label`, `confidence`, `reason`, `iteration`, `dropped` for a place's older labels, ..., and
     `row`, its row in `places` or -1); and `project`: the whole run, for anything else (config
-    `project.k`, the trainer `project.pipeline.trainer`, memory, files).
+    `project.settings`, the trainer `project.pipeline.trainer`, memory, files).
     `ctx.ask(prompt, schema, image)` runs one agent job on the run's CLI, for a sampler that
     needs a VLM; `ctx.capabilities` lists what that job may do (`"web"`, from `[sampler]
     capabilities`), for its prompt. `project` is `None` inside `check`, where a sampler that needs
@@ -226,7 +226,7 @@ def spacing(ctx: SampleContext, min_sep_m: float | None) -> tuple[Any, float]:
     p = ctx.project
     if p is None or ctx.places is None:
         return None, 0.0
-    sep = p.k.get("min_sep_m") if min_sep_m is None else min_sep_m
+    sep = p.settings.get("min_sep_m") if min_sep_m is None else min_sep_m
     return meters(ctx.places), float(sep or 0.0)
 
 

@@ -81,7 +81,7 @@ def _table(rows: list[dict]) -> str:
 
 
 def write_report(project: Project, t: int, out: Path) -> Path:
-    pipeline, k = project.pipeline, project.k
+    pipeline, settings = project.pipeline, project.settings
     rows = []
     for r in history(project):
         d = project.it_dir(r["iteration"])
@@ -109,7 +109,7 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}"
         if pipeline.makes_map
         else "- No encoder or trainer: the run only labels, it makes no map",
-        f"- Runner: {k.get('runner')} ({k.get('model')})",
+        f"- Runner: {settings.get('runner')} ({settings.get('model')})",
         f"- Iterations done: {len(rows)}; labels: {int(len(project.active_labels()))}; "
         f"tokens: {used}; cost the CLI reported: {'n/a' if spent == 0 else f'${spent:.2f}'}",
         "",

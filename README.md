@@ -255,7 +255,7 @@ the map pixel that holds it, and predicts the iteration's windows. A run stops w
 the pixels mapped in two iterations change class three iterations in a row (`eps`), or at the
 label or iteration cap.
 
-Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
+Use the `[advanced]` section of `dira/config.toml` to override loop settings such as
 `timeout_s`, `effort`, `min_sep_m`, `eps`, and `early_stop` (`false` runs to the iteration cap
 instead of stopping when the map settles). An unknown key stops the run.
 

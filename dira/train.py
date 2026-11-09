@@ -59,7 +59,7 @@ def encoder_of(project: Project) -> Encoder:
 def weights_for(project: Project, df: pd.DataFrame) -> np.ndarray | None:
     if "confidence" not in df:
         return None
-    return confidence_factor(df["confidence"], dict(project.k["confidence_factor"]))
+    return confidence_factor(df["confidence"], dict(project.settings["confidence_factor"]))
 
 
 _POINTS: dict[tuple[str, int], np.ndarray] = {}  # 1 x 1 encodings of labels off the windows

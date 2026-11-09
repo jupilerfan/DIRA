@@ -44,7 +44,7 @@ GUARD = r"""#!/bin/sh
 echo "test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}" >&2
 exit 3
 """
-# the loop tests' constants: one iteration of 12 fake jobs, short timeouts
+# the loop tests' settings: one iteration of 12 fake jobs, short timeouts
 LABELERS = 12
 ADVANCED = {"timeout_s": 60}
 

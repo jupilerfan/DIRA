@@ -208,7 +208,7 @@ def setup(
     if not cfg.imagery or not cfg.project.get("classes"):
         raise ToolError("give imagery and classes on the first setup")
     try:
-        config.constants_for(cfg)
+        config.settings_for(cfg)
     except ValueError as exc:
         raise ToolError(f"nothing saved: {exc}") from exc
     if runctl.locked(cfg.run_root):

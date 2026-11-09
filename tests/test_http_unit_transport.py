@@ -51,4 +51,4 @@ def test_cli_labelers_share_the_http_tool_server(tmp_path, world, monkeypatch, r
         tokens.add(unit_http.HEADER in blob)
     assert tokens == {True}  # every job carried the session header
     assert unit_http.server_for(p).alive()  # one server served the whole iteration
-    assert p.k["runner"] == runner
+    assert p.settings["runner"] == runner

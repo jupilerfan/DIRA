@@ -25,13 +25,13 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         FAKE_ASK=json.dumps(ASK),
     )
     p = project(tmp_path, world, labelers=8)
-    k = p.k
+    settings = p.settings
     log = loop.run(p, 2)
     it, it1 = p.root / "iterations" / "000", p.root / "iterations" / "001"
     assert log[0]["label"]["failed"] == 0 and log[0]["label"]["notes"] >= 1
     assert log[0]["label"]["found"] == 0 and log[1]["label"]["found"] == 1
     assert all(lg["label"]["unlocated"] == 0 for lg in log)
-    assert len(log[0]["first"]["sites"]) == k["batch_size"] and "first" not in log[1]
+    assert len(log[0]["first"]["sites"]) == settings["batch_size"] and "first" not in log[1]
     explorers, again = [], []
     for d in sorted((it1 / "runs" / "label").glob("*")):
         recs = read_jsonl(d / "tools.jsonl")
@@ -51,10 +51,10 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     nx0 = json.loads((it / "next.json").read_text())
     assert nx0["n_region"] == 1  # the asker's region task counts against the batch
     posted = sum(len(v) for v in nx0["tasks"].values())
-    assert posted == k["batch_size"] and len(nx0["tasks"]["Asker"]) == 1
+    assert posted == settings["batch_size"] and len(nx0["tasks"]["Asker"]) == 1
     assert nx0["n_relabel"] == len(nx0["tasks"].get("Disputed", [])) == len(again)
     s1 = log[1]["label"]
-    assert s1["n"] == k["batch_size"] and s1["relabeled"] == len(again)
+    assert s1["n"] == settings["batch_size"] and s1["relabeled"] == len(again)
     run_dirs = sorted((it / "runs" / "label").glob("*"))
     for d in run_dirs:
         tools = read_jsonl((d / "tools.jsonl"))

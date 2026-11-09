@@ -432,7 +432,7 @@ def collect(project: Project, t: int) -> dict:
         "corners": corners(pipeline.dataset),
         "classes": list(pipeline.classes),
         "colors": render.colors_for(list(pipeline.classes), pipeline.colors),
-        "constants": project.k,
+        "settings": project.settings,
         "records": [record(mem, r) for r in recs],
         "events": flat,
         "jobs": jobs,

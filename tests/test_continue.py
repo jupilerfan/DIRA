@@ -52,7 +52,7 @@ def test_continue_from_carries_labels_and_notes(synthetic_project, tmp_path, mon
 
     r = loop.iterate(q)  # nothing left to label at iteration 0: it trains on the carried labels
     assert r["label"]["n"] == 0 and r["train"]["n_labels"] == len(after)
-    assert q.k["n_max"] == q.k["batch_size"] * q.k["max_iters"] + len(after)
+    assert q.settings["n_max"] == q.settings["batch_size"] * q.settings["max_iters"] + len(after)
     assert not r["stop"]["stop"], r["stop"]["reason"]
 
     # a donor over another region: its labels carry over, its notes (quadtree paths) do not

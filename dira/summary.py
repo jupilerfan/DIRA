@@ -74,7 +74,7 @@ def status_reply(name: str, root: Path, prog: dict, running: bool, log: list[str
     outputs = [str(p) for p in (out_dir / f for f in export.FILES.values()) if p.exists()]
     out |= {
         "iteration": int(prog.get("iterations_done", 0)),
-        "of": int(project.k["max_iters"]),
+        "of": int(project.settings["max_iters"]),
         "latest": latest(project),
         "tokens": project.tokens(),
         "usd": round(project.spent_usd(), 2),

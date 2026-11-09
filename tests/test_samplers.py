@@ -126,7 +126,7 @@ def test_a_custom_sampler_fills_the_batch(synthetic_project):
     taken = {place(a, b) for a, b in zip(p.labels()["lon"], p.labels()["lat"])}
     mapped = [place(*x) for x in p.current_map(0).places]  # every pixel, in row order
     cand = [list(x) for x in mapped if x not in taken]
-    assert res["new_sites"] == cand[: p.k["batch_size"]]
+    assert res["new_sites"] == cand[: p.settings["batch_size"]]
     assert list(res["tasks"]) == ["Ranked"]
 
 
@@ -139,7 +139,7 @@ def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project)
     p = synthetic_project
     p.pipeline.samplers = [Regions(), Disputed(), Ranked()]
     fabricate(p, n_mistakes=5)
-    batch = p.k["batch_size"]
+    batch = p.settings["batch_size"]
     res = sample.sample(p)
     tasks = res["tasks"]
     assert list(tasks) == ["Regions", "Disputed", "Ranked"]
@@ -170,7 +170,7 @@ class Listed(Sampler):
 
 def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_project):
     p = synthetic_project
-    batch = int(p.k["batch_size"])
+    batch = int(p.settings["batch_size"])
     out = sample.first(p)
     sites = {tuple(x) for x in out["sites"]}
     ds = p.pipeline.dataset
@@ -182,7 +182,7 @@ def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_proj
 
 def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_project):
     p = synthetic_project
-    batch = int(p.k["batch_size"])
+    batch = int(p.settings["batch_size"])
     sites = [tuple(x) for x in places_of(p.pipeline.dataset, np.arange(0, 7 * (batch + 3), 7))]
     p.pipeline.samplers = [Listed(sites)]
     out = sample.first(p)
@@ -208,7 +208,7 @@ def test_a_stopping_iteration_asks_no_sampler(synthetic_project, monkeypatch):
     p = synthetic_project
     p.pipeline.samplers = [Costly()]
     fabricate(p, n_mistakes=0)
-    p.meta["constants"]["n_max"] = 1  # the label cap is reached
+    p.settings["n_max"] = 1  # the label cap is reached
     monkeypatch.setattr(loop, "label", lambda project: {})
     out = loop.iterate(p)
     assert out["stop"]["stop"] and "label budget" in out["stop"]["reason"]

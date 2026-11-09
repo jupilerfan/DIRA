@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from dira.run import Run
 
 M_PER_DEG = 111_320.0
-FIRST_TRIES = 20  # random places drawn per slot before `random_places` gives up
+RANDOM_TRIES = 20  # random places drawn per slot before `random_places` gives up
 
 
 @dataclass
@@ -134,7 +134,7 @@ def random_picks(ctx: SampleContext, n: int) -> list[Pick]:
 
 def random_places(ctx: SampleContext, n: int) -> list[tuple[float, float]]:
     """Up to `n` random WGS84 places inside the region's bounds that hold imagery; each draw
-    reads the labeled square, and at most FIRST_TRIES draws are made per place."""
+    reads the labeled square, and at most RANDOM_TRIES draws are made per place."""
     from rasterio.warp import transform
 
     ds = ctx.dataset
@@ -142,7 +142,7 @@ def random_places(ctx: SampleContext, n: int) -> list[tuple[float, float]]:
         return []
     west, south, east, north = (float(v) for v in ds.bounds)
     out: list[tuple[float, float]] = []
-    for _ in range(FIRST_TRIES * n):
+    for _ in range(RANDOM_TRIES * n):
         if len(out) >= n:
             break
         x, y = ctx.rng.uniform(west, east), ctx.rng.uniform(south, north)

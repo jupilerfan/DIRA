@@ -42,7 +42,6 @@ LABEL_DTYPES = [
 ]  # fmt: skip
 FORMAT = 2  # labels and tasks keyed by WGS84 place; runs before keyed them by grid unit id
 META = "run.json"  # a run's saved state
-OLD_META = "project.json"  # its name before Project was called Run
 PROGRESS = "progress.json"
 _PIPELINES: dict[tuple, Pipeline] = {}
 _ASKS_LOCK = threading.Lock()
@@ -62,16 +61,8 @@ RESUMABLE = (
 )
 
 
-def meta_file(root: Path) -> Path:
-    """The file that holds the run's saved state: run.json, or project.json in a run saved
-    before the rename, until it saves again."""
-    root = Path(root)
-    old = root / OLD_META
-    return old if old.exists() and not (root / META).exists() else root / META
-
-
 def is_run(root: Path) -> bool:
-    return meta_file(root).exists()
+    return (Path(root) / META).exists()
 
 
 def load_pipeline(run: Run) -> Pipeline:
@@ -104,7 +95,7 @@ def timed(fn: Callable[[Run], dict], name: str) -> Callable[[Run], dict]:
 class Run:
     def __init__(self, root: Path):
         self.root = Path(root)
-        self.meta = json.loads(meta_file(self.root).read_text())
+        self.meta = json.loads((self.root / META).read_text())
         if self.meta.get("format") != FORMAT:
             raise ValueError(
                 f"{self.root} is a run from before DIRA keyed labels by place: start a new run"
@@ -191,7 +182,6 @@ class Run:
 
     def save(self) -> None:
         write_atomic(self.root / META, json.dumps(self.meta, indent=1))
-        (self.root / OLD_META).unlink(missing_ok=True)  # one file holds the state from now on
 
     def it_dir(self, t: int | None = None) -> Path:
         d = self.root / "iterations" / f"{self.iteration if t is None else t:03d}"

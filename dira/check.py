@@ -52,11 +52,11 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
         if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
             raise ValueError(f"{ds.name}.read at {ll}, {w} m is not a square: {arr.shape}")
     first = next(iter(ds.bands))
-    last = [len(ds.times) - 1] if ds.times else None  # a series also reads one date
+    last = [len(ds.time_labels) - 1] if ds.time_labels else None  # a series also reads one date
     one = ds.read(*ll, widths[-1], [first], last)
     if one.ndim != 4 or one.shape[1] != 1 or (last and one.shape[0] != 1):
         raise ValueError(
-            f"{ds.name}.read(bands=[{first!r}], times={last}) -> {one.shape}, "
+            f"{ds.name}.read(bands=[{first!r}], time_indices={last}) -> {one.shape}, "
             f"expected ({'1' if last else 'T'}, 1, H, W)"
         )
 
@@ -114,7 +114,7 @@ def _dataset(pipeline: Pipeline, out: dict) -> tuple[float, float]:
     out["dataset"] = {
         "unit_m": float(ds.unit_m),
         "bands": list(ds.bands),
-        "times": len(ds.times) if ds.times else 0,
+        "n_time_labels": len(ds.time_labels) if ds.time_labels else 0,
         "crs": str(getattr(ds, "crs", "")),
         "bounds": [float(v) for v in ds.bounds or ()],
         "region_m": round(view_m, 1),

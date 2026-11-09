@@ -56,7 +56,7 @@ def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_project
     p = synthetic_project
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
     stack = copy.copy(p.pipeline.dataset)
-    stack.name, stack.times = "stack", ("2024-06-01",)
+    stack.name, stack.time_labels = "stack", ("2024-06-01",)
     doc = read.tools([p.pipeline.dataset, stack], None, ex)["read"].__doc__ or ""
     assert "bands, expression and period apply" in doc
 

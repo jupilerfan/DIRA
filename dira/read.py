@@ -116,7 +116,7 @@ def describe(
         f"({OUT_PX} px a side) instead of the table, the dataset's square to label outlined in "
         "red at the center."
     )
-    some = "" if all(d.times for d in datasets) else ", for a dataset with dates"
+    some = "" if all(d.time_labels for d in datasets) else ", for a dataset with dates"
     if series:
         lines.append(
             f"period{some}: "
@@ -146,8 +146,8 @@ def entry(d: Dataset, default: bool, series: bool) -> str:
     if d.site_only:
         parts.append("Only at your site.")
     parts.append("Bands: " + "; ".join(f"{k} {v}" for k, v in d.bands.items()) + ".")
-    if d.times:
-        parts.append(f"Dates, one image each: {', '.join(d.times)}.")
+    if d.time_labels:
+        parts.append(f"Dates, one image each: {', '.join(d.time_labels)}.")
     elif series:
         parts.append("One image, no dates.")
     parts.append(f"Its square is {d.unit_m:g} m across.")
@@ -165,10 +165,12 @@ def reader(
     box_m = float(ds.unit_m)
 
     @functools.lru_cache(maxsize=4)
-    def pixels(width_m: float, rows: tuple, names: tuple, px: int | None = None) -> np.ndarray:
+    def pixels(
+        width_m: float, time_indices: tuple, names: tuple, px: int | None = None
+    ) -> np.ndarray:
         with IO_LOCK:  # GDAL handles are not thread-safe; tool calls run on threads
-            arr = np.asarray(ds.read(*ll, width_m, list(names), list(rows), px), np.float32)
-        want = (len(rows), len(names))
+            arr = np.asarray(ds.read(*ll, width_m, list(names), list(time_indices), px), np.float32)
+        want = (len(time_indices), len(names))
         if arr.ndim != 4 or arr.shape[:2] != want:
             raise ValueError(f"read returned shape {arr.shape}, expected {want} + (H, W)")
         if not site and not np.isfinite(arr).any():
@@ -181,56 +183,60 @@ def reader(
             raise ValueError("buffer must be more than 0 m")
         return 2.0 * b
 
-    def table(exprs: tuple[str, ...], rows: list[int], stat: str | None) -> str:
+    def table(exprs: tuple[str, ...], time_indices: list[int], stat: str | None) -> str:
         names = names_in(ds, exprs)
-        arr = pixels(box_m, tuple(rows), names)
+        arr = pixels(box_m, tuple(time_indices), names)
         means = ex.nan_reduce(np.nanmean, arr, axis=(2, 3))
         series = {name: means[:, i] for i, name in enumerate(names)}
         values = {e: ex.evaluate(e, series) for e in exprs}
         if stat is not None:
-            times = ds.times or []
-            over = f" over {times[rows[0]]} to {times[rows[-1]]}" if times else ""
+            labels = ds.time_labels or []
+            over = (
+                f" over {labels[time_indices[0]]} to {labels[time_indices[-1]]}" if labels else ""
+            )
             out = []
             for name, v in values.items():
                 val = ex.collapse(v, stat)
                 k = int(np.isfinite(v).sum())
-                if stat in ("peak", "trough") and np.isfinite(val) and times:
-                    shown = times[rows[int(val) - 1]]  # the date, not the row
+                if stat in ("peak", "trough") and np.isfinite(val) and labels:
+                    shown = labels[time_indices[int(val) - 1]]  # the date, not the index
                 else:
                     shown = ex.fmt_value(name, val, stat)
                 out.append(f"{stat} of {name}{over} = {shown} ({k} valid)")
             return "\n".join(out)
         extra: dict[str, Sequence] = {"n_px": np.isfinite(arr[:, 0]).sum(axis=(1, 2)).tolist()}
-        dates = [ds.times[t] for t in rows] if ds.times else None
+        dates = [ds.time_labels[t] for t in time_indices] if ds.time_labels else None
         return ex.series_table(values, dates, ex.fmt_value, extra)
 
-    def images(exprs: tuple[str, ...], rows: list[int], w: float) -> list:
+    def images(exprs: tuple[str, ...], time_indices: list[int], w: float) -> list:
         from mcp.server.mcpserver import Image  # the server's only mcp import; `dira` stays light
 
         names = names_in(ds, exprs)
-        tiles = tiles_of(ds, pixels(w, tuple(rows), names, OUT_PX), rows, exprs, names)
+        tiles = tiles_of(
+            ds, pixels(w, tuple(time_indices), names, OUT_PX), time_indices, exprs, names
+        )
         what = "to label" if site else f"at lon {ll[0]:.5f}, lat {ll[1]:.5f}"
         box = f"the {box_m:g} m square {what} is outlined in red"
         cap = f"{ds.name}, {w:g} m across, {how(ds, exprs)}; {box}."
         if len(tiles) > 1:
             dates = ", ".join(lab for lab, _ in tiles)
             cap = f"{cap} One image, dates left to right, top to bottom: {dates}."
-        elif ds.times:
+        elif ds.time_labels:
             cap = f"{tiles[0][0]}, {cap}"
             tiles = [("", tiles[0][1])]
         return [cap, Image(data=chips.sheet(tiles, OUT_PX, box_m / w), format="png")]
 
     def read(bands, buffer, period, expression, stat) -> str | list:
         stat = (stat or "").strip() or None
-        if stat and not ds.times:
+        if stat and not ds.time_labels:
             raise ValueError(f"{ds.name} has no time axis; omit stat")
         if buffer is None:
             what = exprs_of(bands, expression) or tuple(ds.bands)
-            return table(what, rows_of(ds, period) or all_rows(ds), stat)
+            return table(what, time_indices_of(ds, period) or all_time_indices(ds), stat)
         if stat:
             raise ValueError("stat collapses a table; omit buffer")
-        exprs, rows = image_args(ds, bands, expression, period)
-        return images(exprs, rows, width(buffer))
+        exprs, time_indices = image_args(ds, bands, expression, period)
+        return images(exprs, time_indices, width(buffer))
 
     return read
 
@@ -249,13 +255,13 @@ def point(lon, lat) -> tuple[float, float]:
 
 
 def image_args(ds: Dataset, bands, expression, period) -> tuple[tuple[str, ...], list[int]]:
-    """The expressions and time rows of an image read, defaults filled in and bounds checked;
+    """The expressions and time indices of an image read, defaults filled in and bounds checked;
     shared by `read` with a buffer and the region views. Without `period`, every date."""
     exprs = exprs_of(bands, expression) or default_exprs(ds)
     if len(exprs) not in (1, 3):
         raise ValueError("bands must be one name (grayscale) or three (RGB)")
-    rows = rows_of(ds, period)
-    return exprs, rows if rows is not None else all_rows(ds)
+    time_indices = time_indices_of(ds, period)
+    return exprs, time_indices if time_indices is not None else all_time_indices(ds)
 
 
 def exprs_of(bands, expression) -> tuple[str, ...] | None:
@@ -268,36 +274,38 @@ def exprs_of(bands, expression) -> tuple[str, ...] | None:
     return None
 
 
-def rows_of(ds: Dataset, period) -> list[int] | None:
-    """The rows of `ds.times` that `period` selects: a day picks the image holding it, a range
-    (`start/end`) every image that overlaps it."""
+def time_indices_of(ds: Dataset, period) -> list[int] | None:
+    """The indices into `ds.time_labels` that `period` selects: a day picks the image holding
+    it, a range (`start/end`) every image that overlaps it."""
     if period is None:
         return None
-    if not ds.times:
+    if not ds.time_labels:
         raise ValueError(f"{ds.name} has no time axis; omit period")
     if isinstance(period, str):
         period = [period]
-    have = [span(t) for t in ds.times]
-    rows: set[int] = set()
+    have = [span(t) for t in ds.time_labels]
+    time_indices: set[int] = set()
     for q in period:
         a, b = span(str(q))
         hit = [i for i, (s, e) in enumerate(have) if s <= b and a <= e]
         if not hit:
-            raise ValueError(f"no {ds.name} image on {q}: its dates are {', '.join(ds.times)}")
-        rows |= set(hit)
-    if not rows:
+            raise ValueError(
+                f"no {ds.name} image on {q}: its dates are {', '.join(ds.time_labels)}"
+            )
+        time_indices |= set(hit)
+    if not time_indices:
         raise ValueError("period must hold at least one date")
-    return sorted(rows)
+    return sorted(time_indices)
 
 
-def all_rows(ds: Dataset) -> list[int]:
-    return list(range(len(ds.times))) if ds.times else [0]
+def all_time_indices(ds: Dataset) -> list[int]:
+    return list(range(len(ds.time_labels))) if ds.time_labels else [0]
 
 
-def clearest_row(ds: Dataset, ll: tuple[float, float], width_m: float) -> int:
+def clearest_time_index(ds: Dataset, ll: tuple[float, float], width_m: float) -> int:
     """The time step with the most data in the square `width_m` wide around the WGS84 point
     (lon, lat), the latest among ties: the one step a single image shows. 0 for static data."""
-    if not ds.times:
+    if not ds.time_labels:
         return 0
     with IO_LOCK:
         arr = np.asarray(ds.read(*ll, width_m, [next(iter(ds.bands))], None, CLEAR_PX))
@@ -331,17 +339,17 @@ def how(ds: Dataset, exprs: Sequence[str], stretch: bool = True) -> str:
 def tiles_of(
     ds: Dataset,
     arr: np.ndarray,
-    rows: Sequence[int],
+    time_indices: Sequence[int],
     exprs: Sequence[str],
     names: Sequence[str],
 ) -> list[tuple[str, np.ndarray]]:
     """One RGB tile per time step of `arr`, whose bands are `names`."""
     fixed = ds.stretch if tuple(exprs) == tuple(ds.true_color or ()) else None
     tiles = []
-    for k, t in enumerate(rows):
+    for k, t in enumerate(time_indices):
         bands = {name: arr[k, i] for i, name in enumerate(names)}
         planes = np.stack([ex.evaluate(e, bands) for e in exprs])
-        lab = ds.times[t] if ds.times else ""
+        lab = ds.time_labels[t] if ds.time_labels else ""
         tiles.append((lab, chips.to_rgb(planes, fixed)))
     return tiles
 
@@ -419,7 +427,7 @@ def tools(
             return out
         return [f"{spot} {out[0]}", *out[1:]] if isinstance(out, list) else f"{spot}\n{out}"
 
-    series = any(d.times for d in datasets)
+    series = any(d.time_labels for d in datasets)
     view_doc = explorer.doc(series) if explorer is not None else ""
     read.__doc__ = describe(datasets, series, site, view_doc)
     read.places = places  # type: ignore

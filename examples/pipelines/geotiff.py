@@ -15,7 +15,7 @@ def build(cfg) -> Pipeline:
     data = RasterDataset(
         cfg.image,
         unit_m=p.get("unit_m"),  # None: one pixel per unit
-        times=p.get("times"),  # None: detect a "{time}_{band}" stack, else static
+        time_labels=p.get("time_labels"),  # None: detect a "{time}_{band}" stack, else static
         bands=p.get("bands"),  # None: band names from the descriptions
         description=p.get("description", ""),
         stretch=p.get("stretch"),  # None: 2..98 percentiles

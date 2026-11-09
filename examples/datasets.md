@@ -2,7 +2,7 @@
 
 `dira_examples/raster.py` reads one GeoTIFF: a static multiband image, or a time-major stack of period composites
 (T dates x B bands, plane `t * B + b + 1`) whose band descriptions read `"{time}_{band}"`
-or whose JSON tags `times` and `bands` list the axes. Each time is an ISO date
+or whose JSON tags `time_labels` and `bands` list the axes. Each time is an ISO date
 (`"2024-06-15"`) or an ISO interval of dates (`"2024-06-01/2024-06-30"`); sow's window keys
 (biweekly `2024_bw10`, monthly `2024_m06`, daily `2024_d153`) read as their dates. Labelers name dates, never step
 numbers. A JSON tag `qc` of the form
@@ -69,7 +69,7 @@ class S2Stack(Sentinel2):  # from dira_examples.datasets.sentinel
 Sentinel-1 shows the false-colour option: set `true_color = ("vv", "vh", "vv")`.
 
 For data that is not one GeoTIFF, subclass `dira.Dataset` directly: declare `description`,
-`bands` and `unit_m`, and implement `read(lon, lat, width_m, bands=None, times=None, px=None)`.
+`bands` and `unit_m`, and implement `read(lon, lat, width_m, bands=None, time_indices=None, px=None)`.
 A secondary dataset (a basemap, another period or region) needs nothing more; the pipeline's own
 imagery also declares `crs` and `bounds` (west, south, east, north), the region the labelers'
 views split; DIRA lays no grid over it. The `dira://contracts` resource has a complete example.

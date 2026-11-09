@@ -83,8 +83,8 @@ class JudgeSampler(Sampler):
         panels = []
         for i, path in enumerate(paths):
             lon, lat, width_m = spatial.square_of(ds, path)
-            rows = [read.clearest_row(ds, (lon, lat), width_m)]
-            left = spatial.view_image(pipeline, path, rows, read.default_exprs(ds), None)
+            time_indices = [read.clearest_time_index(ds, (lon, lat), width_m)]
+            left = spatial.view_image(pipeline, path, time_indices, read.default_exprs(ds), None)
             across = width_m / abs(float(m.layout.transform.a))  # map pixels across the view
             cls = map_panel(path, fx, fy, m.map_class, across)
             right = Image.fromarray(render.colorize(cls, pal)).resize(left.size, Image.NEAREST)

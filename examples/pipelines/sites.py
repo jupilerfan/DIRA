@@ -12,7 +12,7 @@ def build(cfg) -> Pipeline:
     data = RasterDataset(
         cfg.image,
         unit_m=p.get("unit_m"),
-        times=p.get("times"),
+        time_labels=p.get("time_labels"),
         bands=p.get("bands"),
         description=p.get("description", ""),
         stretch=p.get("stretch"),

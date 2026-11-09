@@ -52,10 +52,10 @@ def test_read_tool_serves_the_series(stack):
 def test_check_reads_one_date_of_a_series(stack):
     ll = _site(stack)
     check._declared(stack, ll, (stack.unit_m,))
-    every = copy.copy(stack)  # a read that ignores `times` returns every date
-    every.read = lambda lon, lat, w, bands=None, times=None, px=None: World.read(
+    every = copy.copy(stack)  # a read that ignores `time_indices` returns every date
+    every.read = lambda lon, lat, w, bands=None, time_indices=None, px=None: World.read(
         stack, lon, lat, w, bands, None, px
     )
-    t = len(stack.times)
-    with pytest.raises(ValueError, match=rf"times=\[{t - 1}\]\) -> \({t}, 1,"):
+    t = len(stack.time_labels)
+    with pytest.raises(ValueError, match=rf"time_indices=\[{t - 1}\]\) -> \({t}, 1,"):
         check._declared(every, ll, (stack.unit_m,))

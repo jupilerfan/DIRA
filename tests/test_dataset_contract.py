@@ -55,7 +55,7 @@ def _other(ds: Dataset) -> tuple[float, float]:
 
 
 def _steps(ds: Dataset) -> int:
-    return len(ds.times) if ds.times else 1
+    return len(ds.time_labels) if ds.time_labels else 1
 
 
 def test_declaration(pipeline):
@@ -83,7 +83,9 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
     ds = pipeline.dataset
     tool = read.tools(pipeline.datasets, _site(ds))["read"]
     read_ = at_site(tool, *_site(ds))
-    one = {"period": [ds.times[0]]} if ds.times else {}  # without period every date shows
+    one = (
+        {"period": [ds.time_labels[0]]} if ds.time_labels else {}
+    )  # without period every date shows
     out = read_(buffer=4 * ds.unit_m, **one)
     assert len(out) == 2 and isinstance(out[0], str) and "outlined in red" in out[0]
     arr = png_array(out[1].data)
@@ -97,7 +99,7 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
     for b in (2 * ds.unit_m, 50 * ds.unit_m, 1000 * ds.unit_m):  # any width, no cap
         assert f"{2 * b:g} m across" in read_(buffer=b, **one)[0]
     params = {"bands", "buffer", "expression", "lon", "lat"}
-    params |= {"period", "stat"} if ds.times else set()
+    params |= {"period", "stat"} if ds.time_labels else set()
     assert set(inspect.signature(tool).parameters) == params
 
 
@@ -116,7 +118,7 @@ def test_read_images_and_tables(pipeline):
     one = read_(expression=f"{names[0]} * 2").splitlines()
     assert len(one) == n and f"{names[0]} * 2" in one[0]
     with pytest.raises(ValueError):
-        read_(period=["2024-06-01"] if ds.times is None else ["1999-01-01"])
+        read_(period=["2024-06-01"] if ds.time_labels is None else ["1999-01-01"])
     for bad in (
         {"bands": ["nope"]},
         {"expression": "__import__('os')"},
@@ -153,12 +155,12 @@ def test_dataset_reads_never_overlap(pipeline, monkeypatch):
     lock = threading.Lock()
     original = type(ds).read
 
-    def slow(self, lon, lat, width_m, bands=None, times=None, px=None):
+    def slow(self, lon, lat, width_m, bands=None, time_indices=None, px=None):
         with lock:
             state["active"] += 1
             state["peak"] = max(state["peak"], state["active"])
         time.sleep(0.02)
-        out = original(self, lon, lat, width_m, bands, times, px)
+        out = original(self, lon, lat, width_m, bands, time_indices, px)
         with lock:
             state["active"] -= 1
         return out
@@ -213,7 +215,7 @@ def test_read_tool_does_not_scan_datasets(bounded, site):
         unit_m = 1.0
         reads = 0
 
-        def read(self, lon, lat, width_m, bands=None, times=None, px=None):
+        def read(self, lon, lat, width_m, bands=None, time_indices=None, px=None):
             self.reads += 1
             self.px = px
             n = px or 1

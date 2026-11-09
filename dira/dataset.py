@@ -60,10 +60,10 @@ class Dataset(ABC):
     - `bounds: (west, south, east, north)`: the area to label and map, in `crs` units.
 
     Optional, with defaults: `name` (the `dataset` a read call names; the lower-case class name),
-    `times: list[str] | None` (the time axis, each an ISO date `"2025-07-16"` or an ISO interval
-    `"2025-07-16/2025-07-31"` for a composite; when set, the `read` tool gains `period`, which takes
-    dates and ranges of dates, and `stat`, and tables and images show every date unless the agent
-    picks some),
+    `time_labels: list[str] | None` (the time axis, each an ISO date `"2025-07-16"` or an ISO
+    interval `"2025-07-16/2025-07-31"` for a composite; when set, the `read` tool gains `period`,
+    which takes dates and ranges of dates, and `stat`, and tables and images show every date
+    unless the agent picks some),
     `true_color: tuple[str, str, str] | None` (bands of the default image; `None` shows the first
     band in grayscale), `stretch: (lo, hi) | None` (the fixed display range of true color; `None`
     stretches each image to its 2..98 percentiles), and `site_only: bool` (`True`: labelers
@@ -71,11 +71,12 @@ class Dataset(ABC):
 
     Implement one method:
 
-    - `read(lon, lat, width_m, bands=None, times=None, px=None) -> (T, len(bands), H, W) float32`: a
-      square centered on the WGS84 point, `width_m` meters across, NaN where data is missing.
-      `bands` names the bands to return, in that order (`None`: every band). `times` holds 0-based
-      indices into `times` (`None`: every step; static data returns `T = 1`). `px` is the pixels
-      per side of the result (`None`: the native resolution). Every image a labeler sees asks
+    - `read(lon, lat, width_m, bands=None, time_indices=None, px=None)
+      -> (T, len(bands), H, W) float32`: a square centered on the WGS84 point, `width_m` meters
+      across, NaN where data is missing. `bands` names the bands to return, in that order
+      (`None`: every band). `time_indices` holds 0-based indices into `time_labels` (`None`:
+      every step; static data returns `T = 1`). `px` is the pixels per side of the result
+      (`None`: the native resolution). Every image a labeler sees asks
       for `px` = 448, however wide, so serve wide squares from overviews; a dataset that cannot
       serve a width raises an error, which the labeler reads.
 
@@ -103,7 +104,7 @@ class Dataset(ABC):
         def __init__(self):
             self.img = np.random.default_rng(0).random((3, 64, 64), dtype=np.float32)
 
-        def read(self, lon, lat, width_m, bands=None, times=None, px=None):
+        def read(self, lon, lat, width_m, bands=None, time_indices=None, px=None):
             (x,), (y,) = transform("EPSG:4326", self.crs, [lon], [lat])
             west, _, _, north = self.bounds
             n = max(1, round(width_m / self.unit_m))  # pixels across
@@ -129,7 +130,9 @@ class Dataset(ABC):
     bands: dict[str, str]  # band name -> short description, in the order `read` returns them
     unit_m: float  # side of the square the agent labels, averaged for numbers, outlined in red
     name: str  # the `dataset` a read call may name; the first class's lower-case name unless set
-    times: list[str] | None = None  # the time axis, each an ISO date or interval; None: static
+    time_labels: list[str] | None = (
+        None  # the time axis, each an ISO date or interval; None: static
+    )
     true_color: tuple[str, str, str] | None = None  # bands of the default image; None: first band
     stretch: tuple | None = None  # (lo, hi) of the true-color image; None: 2..98 percentiles
     # ---- the pipeline's own imagery says where the region lies; other datasets need not
@@ -150,13 +153,14 @@ class Dataset(ABC):
         lat: float,
         width_m: float,
         bands: Sequence[str] | None = None,
-        times: Sequence[int] | None = None,
+        time_indices: Sequence[int] | None = None,
         px: int | None = None,
     ) -> np.ndarray:
         """(T, len(bands), H, W) float32: a square `width_m` across, centered on the WGS84
         point, NaN where there is no data. `bands` names the bands to return, in that order (None:
-        every band, in `bands` order); `times` are indices into `times` (None: every step; static
-        data returns T = 1); `px` is the pixels per side (None: the native resolution)."""
+        every band, in `bands` order); `time_indices` are indices into `time_labels` (None: every
+        step; static data returns T = 1); `px` is the pixels per side (None: the native
+        resolution)."""
 
 
 def has_data(ds: Dataset, lon: float, lat: float) -> bool:

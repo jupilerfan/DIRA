@@ -138,7 +138,7 @@ def draw_grid(img: PILImage.Image, ub: tuple[float, float, float, float] | None)
 def view_image(
     pipeline: Pipeline,
     path,
-    rows: Sequence[int],
+    time_indices: Sequence[int],
     exprs: Sequence[str],
     mark: tuple[float, float] | None,
     data: Dataset | None = None,
@@ -150,14 +150,14 @@ def view_image(
     lon, lat, width_m = square_of(ds, path)
     names = read.names_in(data, exprs)
     with IO_LOCK:
-        arr = data.read(lon, lat, width_m, list(names), list(rows), OUT_PX)
+        arr = data.read(lon, lat, width_m, list(names), list(time_indices), OUT_PX)
     arr = np.asarray(arr, dtype=np.float32)
     ub = mark_box(ds, *mark, path, OUT_PX) if mark is not None else None
     tiles = []
-    for lab, rgb in read.tiles_of(data, arr, rows, exprs, names):
+    for lab, rgb in read.tiles_of(data, arr, time_indices, exprs, names):
         img = PILImage.fromarray(rgb)
         draw_grid(img, ub)
-        tiles.append((lab if len(rows) > 1 else "", np.asarray(img)))
+        tiles.append((lab if len(time_indices) > 1 else "", np.asarray(img)))
     return chips.sheet_image(tiles, OUT_PX)
 
 
@@ -225,8 +225,8 @@ class Explorer:
         if rec.at is not None:
             fx, fy = fracs(ds, [rec.lon], [rec.lat])
             mark = rec.at if bool(in_view(q, fx, fy)[0]) else None
-        exprs, rows = read.image_args(data, bands, expression, period)
-        img = view_image(self.pipeline, q, rows, exprs, mark, data=data)
+        exprs, time_indices = read.image_args(data, bands, expression, period)
+        img = view_image(self.pipeline, q, time_indices, exprs, mark, data=data)
         self.path, self.views = join(q), self.views + 1
         fx0, fy0, fx1, fy1 = box(q)
         width = (fx1 - fx0) * square(ds)[2]

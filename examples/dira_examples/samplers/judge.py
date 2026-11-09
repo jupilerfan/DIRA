@@ -58,7 +58,7 @@ class JudgeSampler(Sampler):
             except ValueError:  # the VLM's path: fall back to a view it saw
                 path = paths[len(out) % len(paths)]
             if hint:
-                out.append(Pick(path=path, hint=hint))
+                out.append(Pick(view_path=path, hint=hint))
         return out[:n]
 
     def paths(self, ctx: SampleContext) -> list[str]:

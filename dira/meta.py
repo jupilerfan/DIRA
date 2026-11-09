@@ -29,7 +29,7 @@ def post(project: Project, mem: Memory, picks: list[tuple[str, Pick]], iteration
     for name, p in picks:
         hint = {"hint": p.hint.strip()} if p.hint.strip() else {}
         if not p.located:  # a path past the last zoom names the leaf that holds it
-            path = quadtree.join(quadtree.parse(p.path)[:depth])
+            path = quadtree.join(quadtree.parse(p.view_path)[:depth])
             ids.append(mem.add(TASK, path, name, iteration, meta=hint))
             continue
         key = place(p.lon, p.lat)

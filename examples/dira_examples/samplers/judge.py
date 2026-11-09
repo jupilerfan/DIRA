@@ -41,7 +41,9 @@ class JudgeSampler(Sampler):
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         p = ctx.run
-        if p is None or self.every < 1 or (p.iteration + 1) % self.every:
+        if p is None or ctx.predicted_probs is None:  # nothing to review without a map
+            return []
+        if self.every < 1 or (p.iteration + 1) % self.every:
             return []
         paths = self.paths(ctx)
         if not paths:

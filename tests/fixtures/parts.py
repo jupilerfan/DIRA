@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from dira import IO_LOCK, Dataset, Encoder, Layout, Pick, Pipeline, Sampler, Trainer
-from dira.samplers import Sites, open_rows, scores
+from dira.samplers import Sites, open_rows, random_picks, scores
 
 ROOT = Path(__file__).resolve().parents[2]
 CLASSES = ["water", "forest", "field", "built"]
@@ -170,9 +170,12 @@ ASK_SCHEMA = {
 
 
 class Asker(Sampler):
-    """Asks an agent (`ctx.ask`) where to search, and posts its answers as region tasks."""
+    """Asks an agent (`ctx.ask`) where to search once there is a map, and posts its answers as
+    region tasks."""
 
     def pick(self, ctx, n):
+        if ctx.predicted_probs is None:
+            return []
         answer = ctx.ask(f"Where should {CLASSES} be labeled next?", ASK_SCHEMA) or {}
         return [Pick(view_path=t["path"], hint=t["hint"]) for t in answer.get("tasks", [])][:n]
 
@@ -197,9 +200,11 @@ class Disputed(Sampler):
 
 
 class LeastSure(Sampler):
-    """The least certain mapped places."""
+    """The least certain mapped places; random ones before there is a map."""
 
     def pick(self, ctx, n):
+        if ctx.predicted_probs is None:
+            return random_picks(ctx, n)
         rows = open_rows(ctx)
         if not len(rows):
             return []

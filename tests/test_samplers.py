@@ -3,7 +3,7 @@
 
 """The Sampler contract: `pick(ctx, n)` returns places best first and DIRA keeps the first `n`
 it can use; samplers run in order to fill one batch, each task naming its sampler; before any map
-`first(ctx, n)` picks the first batch."""
+`pick` gets no predictions."""
 
 import numpy as np
 import pandas as pd
@@ -14,7 +14,7 @@ from dira.core import place
 from dira.memory import Memory
 from dira.quadtree import inside
 from dira.run import LABEL_COLUMNS
-from dira.samplers import Pick, SampleContext, Sampler, fill, label_keys
+from dira.samplers import Pick, SampleContext, Sampler, fill, label_keys, random_picks
 from tests.fixtures.parts import Disputed
 from tests.fixtures.synthetic_run import fabricate
 
@@ -108,8 +108,6 @@ def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_run,
             out = [Pick(*P[u]) for u in (0, 1, 2)] + [Pick(0.0, 0.0)]
             return out + [Pick(*P[u]) for u in (3, 3, 4)] + [Pick(view_path="2")]
 
-        first = pick
-
     p.pipeline.samplers = [Mixed()]
     monkeypatch.setattr("dira.samplers.has_data", has_data)
     picks = sample.batch(p, sample.context(p, mapped=False))
@@ -165,17 +163,29 @@ class Listed(Sampler):
         done = label_keys(ctx.labels)
         return [Pick(*x) for x in self.places if x not in done]
 
-    first = pick
+
+def test_the_first_batch_is_picked_without_predictions(synthetic_run):
+    seen = []
+
+    class Watch(Sampler):
+        def pick(self, ctx, n):
+            seen.append((ctx.places, ctx.predicted_probs, ctx.features))
+            return []
+
+    p = synthetic_run
+    p.pipeline.samplers = [Watch(), *p.pipeline.samplers]
+    sample.first(p)
+    assert seen == [(None, None, None)]
 
 
-def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_run):
+def test_the_first_batch_comes_from_the_samplers_that_pick_without_a_map(synthetic_run):
     p = synthetic_run
     batch = int(p.settings["batch_size"])
     out = sample.first(p)
     sites = {tuple(x) for x in out["sites"]}
     ds = p.pipeline.dataset
     assert len(out["sites"]) == batch == len(sites) and all(inside(ds, *x) for x in sites)
-    assert list(out["tasks"]) == ["Asker"]  # the first sampler fills it alone
+    assert list(out["tasks"]) == ["LeastSure"]  # Asker and Disputed need a map: random_picks
     again = {tuple(x) for x in sample.first(p)["sites"]}
     assert not again & sites  # queued places are not repicked
 
@@ -203,6 +213,8 @@ def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_run
 def test_a_stopping_iteration_asks_no_sampler(synthetic_run, monkeypatch):
     class Costly(Sampler):
         def pick(self, ctx, n):
+            if ctx.predicted_probs is None:  # the first batch, before the iteration under test
+                return random_picks(ctx, n)
             raise AssertionError("asked on a stopping iteration")
 
     p = synthetic_run
@@ -222,8 +234,6 @@ def test_a_run_stops_only_once_its_samplers_return_no_pick(synthetic_run, monkey
 
         def pick(self, ctx, n):
             return self.rounds.pop(0)
-
-        first = pick  # the run makes no map
 
     p = synthetic_run
     here = tuple(places_of(p.pipeline.dataset, [3])[0])

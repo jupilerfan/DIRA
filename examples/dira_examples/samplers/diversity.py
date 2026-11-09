@@ -49,6 +49,8 @@ class DiversitySampler(Sampler):
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         import dira.samplers as samplers  # here: the package imports this module lazily
 
+        if ctx.predicted_probs is None:  # no map, no features: nothing to cluster
+            return samplers.random_picks(ctx, n)
         c = samplers.open_rows(ctx)
         if not len(c):
             return []

@@ -59,12 +59,12 @@ def import_run(run: Run, donor: Path) -> dict:
     return {"donor": str(donor), "n": int(len(rows)), "memory": len(carried)}
 
 
-def run_labelers(run: Run, mem: Memory, run_root) -> dict[str, runner.Result]:
+def run_labelers(run: Run, mem: Memory, run_root) -> dict[str, runner.AgentJobResult]:
     """Finished jobs of an interrupted run are reused until the ledger accounts for them (a
     task marked done before its label and cost were written is ingested again), stale claims
     released; then one fresh job per open task due by this iteration, the task claimed for it and
     given in its prompt. `unit_server.job_tools` decides each job's tools."""
-    results: dict[str, runner.Result] = {}
+    results: dict[str, runner.AgentJobResult] = {}
     t, accounted = run.iteration, run.accounted_jobs()
     for rec in mem.tasks("claimed", "done", st=mem.state()):
         job = str(rec.by)

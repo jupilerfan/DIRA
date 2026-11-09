@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from dira.agents.runner import MCP_NAME, Job, Parsed, compose_prompt
+from dira.agents.runner import MCP_NAME, Job, ParsedAttempt, compose_prompt
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _VERSION = re.compile(r"\d+\.\d+\.\d+(?:-\d+)?")
@@ -46,7 +46,7 @@ class Runner:
 
     def parse(
         self, job: Job, code: int, stderr: str, events: list[dict], model: str | None
-    ) -> Parsed:
+    ) -> ParsedAttempt:
         raise NotImplementedError
 
 

@@ -314,7 +314,7 @@ class Run:
         mine = [e for e in entries if iteration is None or e.get("iteration") == iteration]
         return runner.sum_tokens(e.get("tokens") for e in mine)
 
-    def ledger_jobs(self, stage: str, results: dict[str, runner.Result]) -> None:
+    def ledger_jobs(self, stage: str, results: dict[str, runner.AgentJobResult]) -> None:
         """One ledger line for `results` (job id to result): their cost and tokens."""
         usd = sum(r.cost_usd or 0.0 for r in results.values())
         tokens = runner.sum_tokens(r.tokens for r in results.values())
@@ -341,7 +341,7 @@ class Run:
 
         unit_http.server_for(self)
 
-    def run_job(self, job: runner.Job, model: str | None = None) -> runner.Result:
+    def run_job(self, job: runner.Job, model: str | None = None) -> runner.AgentJobResult:
         from contextlib import nullcontext
 
         from dira.agents import runners, unit_http

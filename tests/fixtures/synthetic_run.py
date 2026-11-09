@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from dira import config, domain, loop
-from dira.agents.runner import Result
+from dira.agents.runner import AgentJobResult
 from dira.core import place
 from dira.memory import Memory
 from dira.run import Run
@@ -104,7 +104,7 @@ def fabricate_run(p: Run, t0: float = 1_700_000_000.0) -> None:
 
     def result(d: Path, a: float, b: float, data: dict, usd: float) -> None:
         d.mkdir(parents=True, exist_ok=True)
-        res = Result(True, data, cost_usd=usd, wall_s=b - a, attempts=1, model="m")
+        res = AgentJobResult(True, data, cost_usd=usd, wall_s=b - a, attempts=1, model="m")
         res.t_start, res.t_end = t0 + a, t0 + b
         (d / "result.json").write_text(json.dumps(asdict(res)))
 

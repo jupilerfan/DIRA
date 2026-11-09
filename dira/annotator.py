@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 if TYPE_CHECKING:
-    from dira.agents.runner import Result
+    from dira.agents.runner import AgentJobResult
     from dira.core import Pipeline
 
 
@@ -40,7 +40,13 @@ class Annotator(ABC):
 
     @abstractmethod
     def ingest(
-        self, pipeline: Pipeline, res: Result, lon: float, lat: float, iteration: int, run_dir: Path
+        self,
+        pipeline: Pipeline,
+        res: AgentJobResult,
+        lon: float,
+        lat: float,
+        iteration: int,
+        run_dir: Path,
     ) -> tuple[list[dict], str]: ...
 
 
@@ -69,7 +75,13 @@ class Classify(Annotator):
         )
 
     def ingest(
-        self, pipeline: Pipeline, res: Result, lon: float, lat: float, iteration: int, run_dir: Path
+        self,
+        pipeline: Pipeline,
+        res: AgentJobResult,
+        lon: float,
+        lat: float,
+        iteration: int,
+        run_dir: Path,
     ) -> tuple[list[dict], str]:
         data = cast(dict, res.data)
         answer = str(data["label"]).strip()

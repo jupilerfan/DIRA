@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from dira import label
-from dira.agents.runner import Result
+from dira.agents.runner import AgentJobResult
 from dira.core import place
 from dira.memory import Memory
 from dira.run import Run
@@ -29,7 +29,9 @@ def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_run, 
     mem.claim(tid, "j0_00")
     job = p.it_dir() / "runs" / "label" / "j0_00"
     job.mkdir(parents=True)
-    res = Result(True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.25)
+    res = AgentJobResult(
+        True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.25
+    )
     (job / "result.json").write_text(json.dumps(asdict(res)))
 
     def crash(self, df):
@@ -59,7 +61,7 @@ def test_a_label_a_client_set_during_the_iteration_outranks_the_labeler(syntheti
         mem.claim(tid, job)
         run = p.it_dir() / "runs" / "label" / job
         run.mkdir(parents=True)
-        res = Result(
+        res = AgentJobResult(
             True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.1
         )
         (run / "result.json").write_text(json.dumps(asdict(res)))
@@ -91,7 +93,7 @@ def _answered(p, i: int, job: str, answer: str) -> None:
     mem.claim(tid, job)
     run = p.it_dir() / "runs" / "label" / job
     run.mkdir(parents=True)
-    res = Result(True, {"label": answer, "confidence": "high", "reason": answer}, 0.1)
+    res = AgentJobResult(True, {"label": answer, "confidence": "high", "reason": answer}, 0.1)
     (run / "result.json").write_text(json.dumps(asdict(res)))
 
 

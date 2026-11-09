@@ -125,9 +125,9 @@ def paint(codes: np.ndarray, case: Case) -> Image.Image:
 def true_color(imagery: Path) -> Image.Image:
     with rasterio.open(imagery) as src:
         tags = src.tags()
-        if "bands" in tags and "times" in tags:  # a time-major stack: mid-season red, green, blue
+        if "bands" in tags and "time_labels" in tags:  # a time-major stack: mid-season RGB
             bands = json.loads(tags["bands"])
-            t = len(json.loads(tags["times"])) // 2
+            t = len(json.loads(tags["time_labels"])) // 2
             idx = [t * len(bands) + bands.index(b) + 1 for b in ("b04", "b03", "b02")]
         else:
             idx = [1, 2, 3]

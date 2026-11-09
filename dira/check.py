@@ -42,12 +42,18 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
     if ds.stretch is not None and len(ds.stretch) != 2:
         raise ValueError(f"{ds.name}: stretch {ds.stretch} is not (lo, hi)")
     b = len(ds.bands)
+    steps = len(ds.time_labels) if ds.time_labels else 1
     for w in widths:
         arr = ds.read(*ll, w, None)
         if arr.ndim != 4 or arr.shape[1] != b or arr.dtype != np.float32:
             raise ValueError(
                 f"{ds.name}.read({ll[0]:.5f}, {ll[1]:.5f}, {w}) -> {arr.shape} {arr.dtype}, "
                 f"expected (T, {b}, H, W) float32"
+            )
+        if arr.shape[0] != steps:
+            raise ValueError(
+                f"{ds.name}.read returns {arr.shape[0]} time steps, but its time_labels list "
+                f"{steps if ds.time_labels else 'none (a static dataset reads 1)'}"
             )
         if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
             raise ValueError(f"{ds.name}.read at {ll}, {w} m is not a square: {arr.shape}")

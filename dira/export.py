@@ -9,16 +9,10 @@ run without a trainer has no map.tif."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
-import numpy as np
-import rasterio
-from rasterio.warp import transform as warp
-
-from dira import diagnostics, domain
-from dira.core import part_path, read_json
-from dira.predict import NODATA, class_band
+from dira import diagnostics, domain, predict
+from dira.core import read_json
 from dira.project import Project
 from dira.stop import history
 from dira.train import SUMMARY
@@ -30,136 +24,45 @@ FILES = {
     "html": "diagnostics.html",
 }
 CHANGE_NOTE = (
-    "Changed is the share of the map's units whose class changed since the last iteration, "
+    "Changed is the share of the pixels mapped in both iterations whose class changed, "
     "what the stop rule reads; it is not accuracy against ground truth."
 )
 
 
-def to_codes(mc: np.ndarray, unc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """uint8 class codes and confidence in percent, NODATA where unmapped."""
-    code = np.where(mc >= 0, mc, NODATA).astype(np.uint8)
-    conf = np.where(np.isfinite(unc), np.round((1.0 - unc) * 100), NODATA).astype(np.uint8)
-    conf[code == NODATA] = NODATA
-    return code, conf
-
-
-def _grid(project: Project, arr: np.ndarray) -> np.ndarray:
-    ds = project.pipeline.dataset
-    h, w = ds.grid_shape()
-    return arr.reshape(int(ds.side), int(ds.side))[:h, :w]
-
-
 def write_map(project: Project, t: int, out: Path) -> Path:
-    pipeline, it = project.pipeline, project.it_dir(t)
-    ds = pipeline.dataset
-    transform = ds.unit_transform
-    if ds.crs is None or transform is None:
-        raise ValueError(f"{type(ds).__name__} is not georeferenced: no crs or unit_transform")
-    code, conf = to_codes(
-        _grid(project, np.load(it / "map_class.npy")),
-        _grid(project, np.load(it / "uncertainty.npy")),
-    )
-    tmp = part_path(out)
-    profile = dict(
-        driver="GTiff",
-        width=code.shape[1],
-        height=code.shape[0],
-        count=2,
-        dtype="uint8",
-        nodata=NODATA,
-        crs=ds.crs,
-        transform=transform,
-        tiled=True,
-        blockxsize=256,
-        blockysize=256,
-        compress="deflate",
-    )
-    with rasterio.open(tmp, "w", **profile) as dst:
-        dst.write(code, 1)
-        dst.write(conf, 2)
-        class_band(dst, 1, pipeline.classes, pipeline.colors)
-        dst.set_band_description(2, "confidence of the mapped class, percent")
-        dst.update_tags(
-            classes=json.dumps(pipeline.classes), iteration=str(t), dira=project.meta["name"]
-        )
-    os.replace(tmp, out)
+    """Iteration `t`'s map in the encoder's layout; the windows it did not map stay empty."""
+    pipeline, lay = project.pipeline, project.layout
+    m = project.current_map(t)
+    tags = {"iteration": t, "dira": project.meta["name"]}
+    with predict.map_file(out, lay, pipeline.classes, pipeline.colors, tags) as dst:
+        for w, at in predict.by_window(lay, m.pixels).items():
+            predict.write_window(dst, lay, w, m.pixels[at], m.map_class[at], m.uncertainty[at])
     return out
-
-
-def write_tiles(project: Project, t: int, out: Path) -> Path:
-    """A tiled run's map as one COG per tile under `out/tiles/` (the tiles holding a mapped
-    unit; the rest are gone), listed in `out/tiles.json`."""
-    from rasterio import CRS
-    from rasterio.transform import Affine
-
-    from dira.predict import write_codes
-
-    pipeline = project.pipeline
-    ds = pipeline.dataset
-    mc, unc = domain.load(project.it_dir(t))
-    tdir = out / "tiles"
-    tdir.mkdir(parents=True, exist_ok=True)
-    ids, boxes, at_tile = ds.tile_lookup(mc.units)
-    meta = {"classes": pipeline.classes, "colors": pipeline.colors, "iteration": t}
-    listed = {}
-    hit = np.unique(at_tile)
-    touched = {ids[j] for j in hit[hit >= 0]}
-    for tid, (r0, c0, r1, c1) in zip(ids, boxes):
-        if tid not in touched:
-            continue
-        rows = np.arange(r0, r1, dtype=np.int64)
-        cols = np.arange(c0, c1, dtype=np.int64)
-        grid = rows[:, None] * int(ds.side) + cols[None, :]
-        code, conf = to_codes(np.asarray(mc[grid]), np.asarray(unc[grid]))
-        transform = ds.unit_transform * Affine.translation(int(c0), int(r0))
-        write_codes(tdir / f"{tid}.tif", code, conf, ds.crs, transform, meta)
-        listed[tid] = {"file": f"tiles/{tid}.tif", "units": [int(v) for v in (r0, c0, r1, c1)]}
-    for old in tdir.glob("*.tif"):
-        if old.stem not in listed:
-            old.unlink()
-    index = {
-        "iteration": t,
-        "crs": CRS.from_user_input(ds.crs).to_string(),  # a dataset may declare a string
-        "unit_m": ds.unit_m,
-        "grid": ds.grid_spec(),
-        "domain_units": len(mc),
-        "tiles": listed,
-    }
-    path = out / "tiles.json"
-    path.write_text(json.dumps(index, indent=1))
-    return path
 
 
 def write_labels(project: Project, out: Path) -> Path:
     pipeline = project.pipeline
-    df = project.labels()
-    xy = pipeline.xy()
     feats = []
-    if len(df) and pipeline.dataset.crs is not None:
-        units = df["unit"].to_numpy(int)
-        crs = pipeline.dataset.crs
-        pts = np.asarray(xy[units])
-        lon, lat = warp(crs, "EPSG:4326", pts[:, 0].tolist(), pts[:, 1].tolist())
-        for (i, r), x, y in zip(df.iterrows(), lon, lat):
-            code = int(r["label"])
-            answer = r.get("answer")
-            feats.append(
-                {
-                    "type": "Feature",
-                    "geometry": {"type": "Point", "coordinates": [round(x, 6), round(y, 6)]},
-                    "properties": {
-                        "unit": int(r["unit"]),
-                        "class": pipeline.classes[code] if code >= 0 else "unknown",
-                        "code": code,
-                        "answer": answer if isinstance(answer, str) else None,
-                        "confidence": r.get("confidence"),
-                        "reason": r.get("reason"),
-                        "iteration": int(r["iteration"]),
-                        "job": r.get("job"),
-                        "dropped": bool(r["dropped"]),
-                    },
-                }
-            )
+    for r in project.labels().to_dict("records"):
+        code = int(r["label"])
+        answer = r.get("answer")
+        lon, lat = round(float(r["lon"]), 7), round(float(r["lat"]), 7)
+        feats.append(
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [lon, lat]},
+                "properties": {
+                    "class": pipeline.classes[code] if code >= 0 else "unknown",
+                    "code": code,
+                    "answer": answer if isinstance(answer, str) else None,
+                    "confidence": r.get("confidence"),
+                    "reason": r.get("reason"),
+                    "iteration": int(r["iteration"]),
+                    "job": r.get("job"),
+                    "dropped": bool(r["dropped"]),
+                },
+            }
+        )
     out.write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
     return out
 
@@ -191,18 +94,17 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     spent = project.spent_usd()
     tokens = project.tokens()
     used = f"{tokens['input'] + tokens['cache_read']:,} in, {tokens['output']:,} out"
-    ds = pipeline.dataset
     lines = [
         f"# {project.meta['name']}",
         "",
         f"- Image: `{project.meta['image']}`",
         f"- Classes: {', '.join(pipeline.classes)}",
-        f"- Unit: {ds.unit_m:g} m; "
+        f"- Labeled square: {pipeline.unit_m:g} m"
         + (
-            f"tiled grid, domain {summary.get('domain_tiles', 0)} tiles, "
-            f"{summary.get('domain_units', 0)} units"
-            if ds.tiled
-            else f"grid {ds.side} x {ds.side} units, {ds.n_tiles} tiles"
+            f"; map {project.layout.height} x {project.layout.width} pixels, the last iteration "
+            f"mapped {summary.get('pixels', 0):,} in {summary.get('windows', 0)} windows"
+            if pipeline.makes_map
+            else ""
         ),
         f"- Encoder: {type(pipeline.encoder).__name__}; trainer: {type(pipeline.trainer).__name__}"
         if pipeline.makes_map
@@ -228,9 +130,8 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     lines += ["## Outputs", ""]
     if has_map:
         lines.append(
-            f"- `{out.parent / ('tiles.json' if ds.tiled else 'map.tif')}`: band 1 class code "
-            "(colormap), band 2 confidence in percent, nodata 255"
-            + (", one COG per tile under tiles/" if ds.tiled else "")
+            f"- `{out.parent / 'map.tif'}`: band 1 class code (colormap), band 2 confidence in "
+            "percent, nodata 255"
         )
     lines += [
         f"- `{out.parent / 'labels.geojson'}`: every label as a WGS84 point with class, "
@@ -244,7 +145,11 @@ def write_report(project: Project, t: int, out: Path) -> Path:
     return out
 
 
-def export(project: Project, t: int | None = None, out: Path | None = None) -> dict:
+def export(
+    project: Project, t: int | None = None, out: Path | None = None, full: bool = False
+) -> dict:
+    """An iteration's outputs (the newest map by default); `full` maps every window of the
+    layout with that iteration's model, not only the windows it mapped."""
     t = project.iteration if t is None else int(t)
     done = project.mapped()
     if done and not (project.it_dir(t) / domain.MAP).exists():  # not made yet: the newest map
@@ -253,10 +158,9 @@ def export(project: Project, t: int | None = None, out: Path | None = None) -> d
     out = Path(out) if out is not None else Path(project.meta["out_dir"])
     out.mkdir(parents=True, exist_ok=True)
     f = {k: out / v for k, v in FILES.items()}
-    tiled = project.tiled
     paths = {}
     if has_map:
-        made = write_tiles(project, t, out) if tiled else write_map(project, t, f["map"])
+        made = predict.full_map(project, t, f["map"]) if full else write_map(project, t, f["map"])
         paths["map"] = str(made)
     paths |= {
         "labels": str(write_labels(project, f["labels"])),

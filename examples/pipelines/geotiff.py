@@ -15,7 +15,6 @@ def build(cfg) -> Pipeline:
     data = RasterDataset(
         cfg.image,
         unit_m=p.get("unit_m"),  # None: one pixel per unit
-        tile_m=p.get("tile_m"),  # None: automatic
         times=p.get("times"),  # None: detect a "{time}_{band}" stack, else static
         bands=p.get("bands"),  # None: band names from the descriptions
         description=p.get("description", ""),
@@ -27,7 +26,7 @@ def build(cfg) -> Pipeline:
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
         datasets=[data],
-        encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
+        encoder=PixelStatsEncoder(data),
         trainer=RandomForestTrainer(),
         samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
     )

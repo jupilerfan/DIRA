@@ -24,8 +24,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "runner": {"name": "", "labeler_model": "", "effort": "high"},
     "advanced": {},
 }
-# `[project] continue_from` has no default: the run directory of an earlier run on the same grid
-# and classes whose active labels and notes this run starts from.
+# `[project] continue_from` has no default: the run directory of an earlier run with the same
+# classes whose active labels this run starts from (and its notes, over the same region).
 ASKED = ("imagery", "classes")  # the keys without a default: the agent asks for them
 BRIEF = "BRIEF.md"
 MAX_WORKERS = 48
@@ -202,9 +202,8 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     labelers, iters = int(p["labelers"]), int(p["max_iters"])
     if labelers < 1 or iters < 1:
         raise ValueError(f"labelers and max_iters must be 1 or more: {labelers}, {iters}")
-    for key in ("unit_m", "tile_m"):
-        if p.get(key) is not None and float(p[key]) <= 0:
-            raise ValueError(f"{key} must be more than 0: {p[key]}")
+    if p.get("unit_m") is not None and float(p["unit_m"]) <= 0:
+        raise ValueError(f"unit_m must be more than 0: {p['unit_m']}")
     names = [str(c).strip().lower() for c in p.get("classes") or []]
     if names and (len(names) < 2 or "" in names or len(set(names)) < len(names)):
         raise ValueError(f"give two or more classes whose names differ, case aside: {names}")
@@ -230,21 +229,13 @@ def constants_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         "seed": 0,
         "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
         "early_stop": True,  # False: only the caps stop a run, never the plateau rule
-        # a tiled grid maps at most this many tiles with data a round, 0 every one; the tiles
-        # holding labels always
-        "max_tiles": int(p.get("max_tiles") or 0),
-        # disk caps, 0 for none: a tiled run's feature cache in GB (the tiles read longest ago
-        # go), and the iterations whose maps are kept (the latest ones)
-        "cache_gb": float(p.get("cache_gb") or 0),
+        # the iterations whose maps are kept (the latest ones), 0 for every one
         "keep_maps": int(p.get("keep_maps") or 0),
     }
     if k["effort"] not in EFFORTS:
         raise ValueError(f"effort must be one of {', '.join(EFFORTS)}: {k['effort']}")
-    if k["max_tiles"] < 0:
-        raise ValueError(f"[project] max_tiles must be 0 (every tile) or more: {k['max_tiles']}")
-    for key in ("cache_gb", "keep_maps"):
-        if k[key] < 0:
-            raise ValueError(f"[project] {key} must be 0 (no cap) or more: {k[key]}")
+    if k["keep_maps"] < 0:
+        raise ValueError(f"[project] keep_maps must be 0 (no cap) or more: {k['keep_maps']}")
     unknown = sorted(set(cfg["advanced"]) - set(k))
     if unknown:
         raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}")

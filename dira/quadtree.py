@@ -1,9 +1,10 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The quadtree over a grid region: zoom 0 is the whole box; every view splits into quadrants
-1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right, and a path such as "2/4/1" names a view.
-Pure geometry between paths, unit-square fractions and unit ids; a leaf is about LEAF_UNITS wide."""
+"""The quadtree over the region: zoom 0 is the square around the dataset's bounds, from their
+top-left corner; every view splits into quadrants 1 top-left, 2 top-right, 3 bottom-left,
+4 bottom-right, and a path such as "2/4/1" names a view. Pure geometry between paths, fractions
+of the square and WGS84 places; a leaf is about LEAF_UNITS labeled squares wide."""
 
 from __future__ import annotations
 
@@ -20,8 +21,18 @@ CENSUS_ZOOM = 2
 QUADRANTS = "1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right"
 
 
-def depth(side: int) -> int:
-    return max(1, round(math.log2(side / LEAF_UNITS)))
+def square(ds: Dataset) -> tuple[float, float, float]:
+    """(west, north, size): the square around the region's bounds, in `crs` units."""
+    if ds.bounds is None or ds.crs is None:
+        raise ValueError(
+            f"{ds.name} declares no region: the pipeline's dataset needs crs and bounds"
+        )
+    west, south, east, north = (float(v) for v in ds.bounds)
+    return west, north, max(east - west, north - south)
+
+
+def depth(ds: Dataset) -> int:
+    return max(1, round(math.log2(max(square(ds)[2] / float(ds.unit_m), 1) / LEAF_UNITS)))
 
 
 def parse(path) -> tuple[int, ...]:
@@ -60,55 +71,52 @@ def spot(path, x: float, y: float) -> tuple[float, float]:
     return fx0 + (fx1 - fx0) * x / 100, fy0 + (fy1 - fy0) * y / 100
 
 
-def lonlat_at(ds: Dataset, path, x: float, y: float) -> tuple[float, float]:
-    """The WGS84 point (lon, lat) `x`, `y` percent into the view at `path`."""
-    fx, fy = spot(path, x, y)
-    side = int(ds.side)
-    lon, lat = ds.point(fy * side, fx * side)
+def lonlat_of(ds: Dataset, fx: float, fy: float) -> tuple[float, float]:
+    """The WGS84 place at fractions `fx`, `fy` of the region's square."""
+    from rasterio.warp import transform
+
+    west, north, size = square(ds)
+    (lon,), (lat,) = transform(ds.crs, "EPSG:4326", [west + fx * size], [north - fy * size])
     return float(lon), float(lat)
 
 
-def unit_at(ds: Dataset, path, x: float, y: float) -> int:
-    """The unit under `x`, `y` percent of the view at `path`."""
-    fx, fy = spot(path, x, y)
-    side = int(ds.side)
-    return min(int(fy * side), side - 1) * side + min(int(fx * side), side - 1)
+def lonlat_at(ds: Dataset, path, x: float, y: float) -> tuple[float, float]:
+    """The WGS84 place `x`, `y` percent into the view at `path`."""
+    return lonlat_of(ds, *spot(path, x, y))
 
 
-def grid_of_box(ds: Dataset, b: tuple[float, float, float, float]) -> np.ndarray:
-    fx0, fy0, fx1, fy1 = b
-    side = int(ds.side)
-    r0, c0 = int(round(fy0 * side)), int(round(fx0 * side))
-    r1, c1 = max(int(round(fy1 * side)), r0 + 1), max(int(round(fx1 * side)), c0 + 1)
-    rows, cols = np.arange(r0, min(r1, side)), np.arange(c0, min(c1, side))
-    return rows[:, None] * side + cols[None, :]
+def fracs(ds: Dataset, lon, lat) -> tuple[np.ndarray, np.ndarray]:
+    """(fx, fy) of WGS84 places as fractions of the region's square (x right, y down)."""
+    from rasterio.warp import transform
+
+    lon = np.atleast_1d(np.asarray(lon, dtype=np.float64))
+    lat = np.atleast_1d(np.asarray(lat, dtype=np.float64))
+    if not len(lon):
+        return np.zeros(0), np.zeros(0)
+    west, north, size = square(ds)
+    xs, ys = transform("EPSG:4326", ds.crs, lon.tolist(), lat.tolist())
+    return (np.asarray(xs) - west) / size, (north - np.asarray(ys)) / size
 
 
-def unit_grid(ds: Dataset, path) -> np.ndarray:
-    return grid_of_box(ds, box(path))
+def inside(ds: Dataset, lon: float, lat: float) -> bool:
+    """Whether the place lies inside the region's bounds."""
+    from rasterio.warp import transform
+
+    if ds.bounds is None or ds.crs is None:
+        return True
+    west, south, east, north = (float(v) for v in ds.bounds)
+    (x,), (y,) = transform("EPSG:4326", ds.crs, [float(lon)], [float(lat)])
+    return west <= x <= east and south <= y <= north
 
 
-def units_across(ds: Dataset, path) -> int:
-    """Units per side of a view, the width `unit_grid` would have."""
-    fx0, _, fx1, _ = box(path)
-    side = int(ds.side)
-    c0 = int(round(fx0 * side))
-    return min(max(int(round(fx1 * side)), c0 + 1), side) - c0
+def in_view(path, fx, fy) -> np.ndarray:
+    """Which fractions lie inside the view at `path`."""
+    bx0, by0, bx1, by1 = box(path)
+    fx, fy = np.asarray(fx), np.asarray(fy)
+    return (fx >= bx0) & (fx < bx1) & (fy >= by0) & (fy < by1)
 
 
-def imaged_share(ds: Dataset, path) -> float:
-    """Share of a view's units with imagery; 1.0 when the dataset has no `valid` mask."""
-    return 1.0 if ds.valid is None else float(ds.valid[unit_grid(ds, path)].mean())
-
-
-def unit_frac(side: int, unit: int) -> tuple[float, float]:
-    """The unit's centre as fractions of the region (x right, y down)."""
-    row, col = divmod(int(unit), side)
-    return (col + 0.5) / side, (row + 0.5) / side
-
-
-def path_of_unit(ds: Dataset, unit: int, zoom: int) -> str:
-    fx, fy = unit_frac(int(ds.side), unit)
+def path_of_frac(fx: float, fy: float, zoom: int) -> str:
     q: list[int] = []
     fx0, fy0, fx1, fy1 = 0.0, 0.0, 1.0, 1.0
     for _ in range(zoom):
@@ -120,21 +128,32 @@ def path_of_unit(ds: Dataset, unit: int, zoom: int) -> str:
     return join(q)
 
 
-def unit_box(ds: Dataset, unit: int, path, out_px: int) -> tuple[float, float, float, float]:
+def path_at(ds: Dataset, lon: float, lat: float, zoom: int) -> str:
+    """The path of the zoom-`zoom` view that holds the place."""
+    fx, fy = fracs(ds, [lon], [lat])
+    return path_of_frac(float(fx[0]), float(fy[0]), zoom)
+
+
+def mark_box(ds: Dataset, lon: float, lat: float, path, out_px: int) -> tuple:
+    """(x0, y0, x1, y1) in the pixels of an `out_px` image of the view at `path`: the `unit_m`
+    square around the place."""
     fx0, fy0, fx1, fy1 = box(path)
-    side = int(ds.side)
-    row, col = divmod(int(unit), side)
+    fx, fy = fracs(ds, [lon], [lat])
+    half = float(ds.unit_m) / square(ds)[2] / 2
     sx, sy = out_px / (fx1 - fx0), out_px / (fy1 - fy0)
-    x0, y0 = (col / side - fx0) * sx, (row / side - fy0) * sy
-    return x0, y0, ((col + 1) / side - fx0) * sx, ((row + 1) / side - fy0) * sy
+    cx, cy = (float(fx[0]) - fx0) * sx, (float(fy[0]) - fy0) * sy
+    return cx - half * sx, cy - half * sy, cx + half * sx, cy + half * sy
 
 
-def census(ds: Dataset, units: np.ndarray, codes: np.ndarray, classes: list[str]) -> list[str]:
-    """Labels per zoom-CENSUS_ZOOM view by class, fullest first, then how many views are empty."""
+def census(ds: Dataset, places: np.ndarray, codes: np.ndarray, classes: list[str]) -> list[str]:
+    """Labels per zoom-CENSUS_ZOOM view by class, fullest first, then how many views are empty.
+    Labels outside the region, such as ones carried over from another region, are left out."""
     by_path: dict[str, Counter] = {}
-    for u, c in zip(units, codes):
-        if c >= 0:
-            by_path.setdefault(path_of_unit(ds, int(u), CENSUS_ZOOM), Counter())[classes[c]] += 1
+    places = np.asarray(places, dtype=np.float64).reshape(-1, 2)
+    fx, fy = fracs(ds, places[:, 0], places[:, 1])
+    for (lon, lat), x, y, c in zip(places, fx, fy, codes):
+        if c >= 0 and inside(ds, lon, lat):
+            by_path.setdefault(path_of_frac(x, y, CENSUS_ZOOM), Counter())[classes[c]] += 1
     out = []
     for q in sorted(by_path, key=lambda p: (-sum(by_path[p].values()), p)):
         parts = ", ".join(f"{k} {v}" for k, v in by_path[q].most_common())

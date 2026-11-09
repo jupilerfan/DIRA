@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 """Two iterations with every mechanism on: notes, a sampler that asks an agent, region tasks
-pinned by their labelers, and labeled units sent back."""
+pinned by their labelers, and labeled places sent back."""
 
 import json
 
@@ -46,7 +46,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         else:
             assert "unit-pin" not in avail and "`pin`" not in prompt
         if json.loads((d / "result.json").read_text())["data"]["reason"].startswith("again:"):
-            again.append(d.name)  # the claim showed the unit's earlier labels
+            again.append(d.name)  # the claim showed the place's earlier labels
     assert len(explorers) == 1
     nx0 = json.loads((it / "next.json").read_text())
     assert nx0["n_region"] == 1  # the asker's region task counts against the batch
@@ -64,7 +64,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         argv = json.loads((d / "argv.json").read_text())  # one `copilot -p` process per job
         avail = argv[argv.index("--available-tools") + 1 :]
         assert MEMORY <= set(avail) and {"web_search", "web_fetch"} <= set(avail)
-        assert "unit-pin" not in avail  # a unit task has its site
+        assert "unit-pin" not in avail  # a place task has its site
         assert "--allow-all-urls" in argv and "--acp" not in argv
         prompt = (d / "prompt.md").read_text()
         assert "# Your task\nM" in prompt and "# Brief" in prompt and "Judge" not in prompt
@@ -91,7 +91,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
     regions = [x for x in m.tasks(st=st) if x.meta.get("hint") == hint]
     assert len(regions) == 2 and regions[0].status == "done"
     assert regions[0].meta["found_by"] == regions[0].jobs[0] == regions[0].by == explorers[0]
-    assert regions[0].unit is not None and {"x", "y"} <= set(regions[0].meta)
+    assert regions[0].at is not None and {"x", "y"} <= set(regions[0].meta)
     assert "predicted" not in regions[0].meta and "uncertainty" not in regions[0].meta
     assert {x.creator for x in regions} == {"Asker"}
     assert regions[0].events[-1]["text"].startswith("label: ") and regions[0].path.count("/") == 2

@@ -12,9 +12,10 @@ import math
 import numpy as np
 from PIL import Image
 
-from dira import Sampler, domain, quadtree, read, render, spatial
+from dira import Sampler, quadtree, read, render, spatial
 from dira.samplers import Pick, SampleContext
 
+MAP_PX = 128  # map panel cells a side, painted from the mapped pixels inside the view
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -61,29 +62,31 @@ class JudgeSampler(Sampler):
         return out[:n]
 
     def paths(self, ctx: SampleContext) -> list[str]:
-        """Random views at distinct zooms, from zoom 2 to the leaf, each at least half imaged."""
-        ds = ctx.project.pipeline.dataset
-        depth = quadtree.depth(int(ds.side))
-        zooms = [z for z in range(min(2, depth), depth + 1) if z >= ds.min_zoom] or [depth]
+        """Views at distinct zooms, from zoom 2 to the leaf, each around a random mapped place."""
+        ds = ctx.dataset
+        depth = quadtree.depth(ds)
+        zooms = list(range(min(2, depth), depth + 1)) or [depth]
+        if ctx.places is None or not len(ctx.places):
+            return []
         out = []
         for z in np.resize(ctx.rng.permutation(zooms), self.views):
-            paths = [quadtree.join(q) for q in ctx.rng.integers(1, 5, (50, int(z)))]
-            share = [quadtree.imaged_share(ds, q) for q in paths]
-            ok = [q for q, s in zip(paths, share) if s >= 0.5]
-            out.append(ok[0] if ok else paths[int(np.argmax(share))])
+            lon, lat = ctx.places[int(ctx.rng.integers(len(ctx.places)))]
+            out.append(quadtree.path_at(ds, lon, lat, int(z)))
         return out
 
     def sheet(self, project, paths: list[str]):
         """One image of the views, each the imagery on the left and the map on the right."""
         pipeline, ds = project.pipeline, project.pipeline.dataset
-        map_class = domain.load_map(project.it_dir())
+        m = project.current_map()
+        fx, fy = quadtree.fracs(ds, m.places[:, 0], m.places[:, 1])
         pal = render.palette(pipeline.classes, pipeline.colors)
         panels = []
         for i, path in enumerate(paths):
             lon, lat, width_m = spatial.square_of(ds, path)
             rows = [read.clearest_row(ds, (lon, lat), width_m)]
             left = spatial.view_image(pipeline, path, rows, read.default_exprs(ds), None)
-            cls = np.asarray(map_class[quadtree.unit_grid(ds, path)]).astype(int)
+            across = width_m / abs(float(m.layout.transform.a))  # map pixels across the view
+            cls = map_panel(path, fx, fy, m.map_class, across)
             right = Image.fromarray(render.colorize(cls, pal)).resize(left.size, Image.NEAREST)
             title = f'view {i + 1} · path "{path}"'
             pair = (np.asarray(left), np.asarray(right))
@@ -108,7 +111,7 @@ class JudgeSampler(Sampler):
             "right.\n\n"
             "Name up to three places where new labels would fix the map most: in `path`, a "
             "view's path or a quadrant of it; in `hint`, the class to find and what it looks "
-            "like there. Labelers read each hint, search that region and label one unit."
+            "like there. Labelers read each hint, search that region and label one place."
             + (
                 "\n\nYou may search the web for context, such as the region's crop calendar or "
                 "what each class looks like there."
@@ -116,3 +119,19 @@ class JudgeSampler(Sampler):
                 else ""
             )
         )
+
+
+def map_panel(
+    path: str, fx: np.ndarray, fy: np.ndarray, map_class: np.ndarray, across: float
+) -> np.ndarray:
+    """(n, n) class codes of the view at `path`, painted from the mapped pixels at fractions
+    `fx`, `fy` of the region; -1 where nothing is mapped. `n` is at most MAP_PX and never more
+    than the `across` map pixels the view spans, so every cell holds a pixel's centre."""
+    n = int(min(MAP_PX, max(1, round(across))))
+    x0, y0, x1, y1 = quadtree.box(path)
+    inside = quadtree.in_view(path, fx, fy)
+    cols = ((fx[inside] - x0) / (x1 - x0) * n).astype(int).clip(0, n - 1)
+    rows = ((fy[inside] - y0) / (y1 - y0) * n).astype(int).clip(0, n - 1)
+    out = np.full((n, n), -1, dtype=int)
+    out[rows, cols] = map_class[inside]
+    return out

@@ -255,7 +255,7 @@ def call(s, tool, args):
     return text, [c for c in content if c["type"] == "image"], ok
 
 TASK_ID = re.compile(r"^(M\d{4,}) · ", re.M)
-REGION_LINE = re.compile(r"^(M\d{4,}) · label · path: ", re.M)  # a task line without a unit
+REGION_LINE = re.compile(r"^(M\d{4,}) · label · path: ", re.M)  # a task line without a place
 LONLAT = re.compile(r"lon: (-?[\d.]+) · lat: (-?[\d.]+)")
 
 def place(text):  # the lon and lat of the newest record line in a reply
@@ -308,9 +308,10 @@ def session():
         return {}
     if REGION_LINE.search(task_text):
         task_text = region(s)
-    m = re.search(r"unit: (\d+)", task_text)  # errors depend on the site, not on the job
+    m = LONLAT.search(task_text)  # errors depend on the site, not on the job
     if m:
-        rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(m.group(1)))
+        site = int(abs(float(m.group(1))) * 1e5) + int(abs(float(m.group(2))) * 1e5)
+        rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + site)
     where = place(task_text)
     imgs, texts = read_site(s, listed, where)
     post = os.environ.get("FAKE_NOTE")

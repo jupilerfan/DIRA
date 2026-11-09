@@ -25,36 +25,39 @@ from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
 
 from dira import chips, read
-from dira.core import Pipeline
-from dira.dataset import IO_LOCK, Dataset
+from dira.core import Pipeline, place
+from dira.dataset import IO_LOCK, Dataset, has_data
 from dira.memory import REASON_CHARS, Memory, Record, path_of
 from dira.quadtree import (
     QUADRANTS,
     box,
     depth,
-    imaged_share,
+    fracs,
+    in_view,
+    inside,
     join,
     lonlat_at,
+    lonlat_of,
+    mark_box,
     parse,
-    path_of_unit,
-    unit_at,
-    unit_box,
-    unit_grid,
+    path_of_frac,
+    spot,
+    square,
 )
-from dira.read import OUT_PX
+from dira.read import OUT_PX, near
 
 if TYPE_CHECKING:
     from dira.project import Project
 
 SEARCH_VIEWS = 12
-GRID = (255, 230, 0)  # quadrant lines and digits; never confused with the red unit mark
+GRID = (255, 230, 0)  # quadrant lines and digits; never confused with the red site mark
 MARK = (255, 0, 0)
 
 
 # the cache serves every job's tool threads of the in-process tool server at once
 _LABELS: dict[tuple, dict] = {}
 _CACHE_LOCK = threading.Lock()
-LABEL_READ = ["unit", "label", "dropped", "confidence", "reason", "iteration"]
+LABEL_READ = ["lon", "lat", "label", "dropped", "confidence", "reason", "iteration"]
 
 
 def label_table(project) -> dict[str, np.ndarray] | None:
@@ -75,21 +78,24 @@ def label_table(project) -> dict[str, np.ndarray] | None:
 
 
 def label_arrays(project) -> tuple[np.ndarray, np.ndarray]:
-    """(units, class codes) of every label not dropped, abstentions included as -1."""
+    """((n, 2) places, class codes) of every label not dropped, abstentions included as -1."""
     t = label_table(project)
     if t is None:
-        return np.array([], dtype=int), np.array([], dtype=int)
+        return np.zeros((0, 2)), np.array([], dtype=int)
     keep = ~t["dropped"].astype(bool)
-    return t["unit"].astype(int)[keep], t["label"].astype(int)[keep]
+    places = np.stack([t["lon"].astype(float), t["lat"].astype(float)], 1)
+    return places[keep], t["label"].astype(int)[keep]
 
 
-def earlier_labels(project, unit: int) -> list[str]:
-    """The labels a unit holds and held, oldest first, one line each: what a labeler sees when a
-    sampler sends it back to a labeled unit."""
+def earlier_labels(project, lon: float, lat: float) -> list[str]:
+    """The labels a place holds and held, oldest first, one line each: what a labeler sees when
+    a sampler sends it back to a labeled place."""
     t = label_table(project)
     if t is None:
         return []
-    at = np.flatnonzero(t["unit"].astype(int) == int(unit))
+    key = place(lon, lat)
+    hit = [place(a, b) == key for a, b in zip(t["lon"], t["lat"])]
+    at = np.flatnonzero(np.asarray(hit, dtype=bool))
     at = at[np.argsort(t["iteration"][at], kind="stable")]
     classes = project.pipeline.classes
     out = []
@@ -105,9 +111,8 @@ def earlier_labels(project, unit: int) -> list[str]:
 def square_of(ds: Dataset, path) -> tuple[float, float, float]:
     """(lon, lat, width_m): the quadtree view at `path` as a WGS84 center and a width."""
     fx0, fy0, fx1, fy1 = box(path)
-    side = int(ds.side)
-    lon, lat = ds.point((fy0 + fy1) / 2 * side, (fx0 + fx1) / 2 * side)
-    return lon, lat, (fx1 - fx0) * side * float(ds.unit_m)
+    lon, lat = lonlat_of(ds, (fx0 + fx1) / 2, (fy0 + fy1) / 2)
+    return lon, lat, (fx1 - fx0) * square(ds)[2]
 
 
 # ---- rendering
@@ -135,11 +140,11 @@ def view_image(
     path,
     rows: Sequence[int],
     exprs: Sequence[str],
-    mark: int | None,
+    mark: tuple[float, float] | None,
     data: Dataset | None = None,
 ) -> PILImage.Image:
-    """The view at `path` of `data` (the pipeline's imagery by default) on the imagery's grid,
-    `mark` outlined."""
+    """The view at `path` of `data` (the pipeline's imagery by default) over the region's
+    square, the place `mark` outlined."""
     ds = pipeline.dataset
     data = ds if data is None else data
     lon, lat, width_m = square_of(ds, path)
@@ -147,7 +152,7 @@ def view_image(
     with IO_LOCK:
         arr = data.read(lon, lat, width_m, list(names), list(rows), OUT_PX)
     arr = np.asarray(arr, dtype=np.float32)
-    ub = unit_box(ds, mark, path, OUT_PX) if mark is not None else None
+    ub = mark_box(ds, *mark, path, OUT_PX) if mark is not None else None
     tiles = []
     for lab, rgb in read.tiles_of(data, arr, rows, exprs, names):
         img = PILImage.fromarray(rgb)
@@ -164,24 +169,17 @@ class Explorer:
     def __init__(self, project: Project, pipeline: Pipeline, mem: Memory, job: str):
         self.project, self.pipeline, self.mem, self.job = project, pipeline, mem, job
         self.ds = pipeline.dataset
-        self.n = depth(int(self.ds.side))
+        self.n = depth(self.ds)
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
         self.notes = "memory" in project.capabilities("labeler")  # captions count notes it can read
 
     def doc(self, series: bool) -> str:
         """What `read` says about its `path` mode; `series` when any dataset has dates."""
-        ds = self.ds
-        side = int(ds.side)
-        km = side * ds.unit_m / 1000
-        leaf_m = side * ds.unit_m / 2**self.n
+        size = square(self.ds)[2]
+        km = size / 1000
+        leaf_m = size / 2**self.n
         apply = "bands, expression and period apply" if series else "bands and expression apply"
-        wide = ""
-        if ds.tiled:
-            wide = (
-                f"The region is too large to view whole: a path needs at least {ds.min_zoom} "
-                "digits. "
-            )
         lines = [
             f"path: a view of the region ({km:.1f} km across), cut into four quadrants, "
             f"{QUADRANTS}, numbered on the image. Quadrant digits from the whole region joined "
@@ -190,13 +188,11 @@ class Explorer:
             "digits to zoom out, add one to zoom in. A path alone moves you to that view and "
             f"shows it, of `dataset` if given, your site outlined in red; {apply}; buffer is "
             "ignored. With x and y, percent from the left and top of that view, the path names a "
-            f"spot instead, read like lon and lat. {wide}At most {SEARCH_VIEWS} views per job. "
+            f"spot instead, read like lon and lat. At most {SEARCH_VIEWS} views per job. "
             "The caption gives the zoom, the width in metres and the labels already inside the "
             "view by class"
             + (", and how many notes are filed at this path or above." if self.notes else "."),
-            "Locations without imagery in the mapping region cannot be labeled. When coverage "
-            "is incomplete, the caption gives the imaged share of the view, regardless of "
-            "the dataset shown.",
+            "Places without imagery cannot be labeled.",
         ]
         return "\n".join(lines)
 
@@ -225,18 +221,18 @@ class Explorer:
             raise ToolError(
                 f"{SEARCH_VIEWS} views used: read places with lon and lat, or a path with x and y"
             )
-        if len(q) < ds.min_zoom:
-            raise ToolError(f"views start at zoom {ds.min_zoom}: start from your task's path")
-        grid = unit_grid(ds, q)
-        mark = rec.unit if rec.unit is not None and np.isin(rec.unit, grid) else None
+        mark = None
+        if rec.at is not None:
+            fx, fy = fracs(ds, [rec.lon], [rec.lat])
+            mark = rec.at if bool(in_view(q, fx, fy)[0]) else None
         exprs, rows = read.image_args(data, bands, expression, period)
         img = view_image(self.pipeline, q, rows, exprs, mark, data=data)
         self.path, self.views = join(q), self.views + 1
         fx0, fy0, fx1, fy1 = box(q)
-        width = (fx1 - fx0) * int(ds.side) * ds.unit_m
+        width = (fx1 - fx0) * square(ds)[2]
         how = read.how(data, exprs, stretch=False)
-        units, codes = label_arrays(self.project)
-        inside = np.isin(units, grid.ravel())
+        places, codes = label_arrays(self.project)
+        inside = in_view(q, *fracs(ds, places[:, 0], places[:, 1]))
         held = Counter(self.pipeline.classes[c] for c in codes[inside] if c >= 0)
         have = ", ".join(f"{k} {v}" for k, v in held.most_common())
         notes = ""
@@ -244,12 +240,11 @@ class Explorer:
             above = [x for x in self.mem.at(q, st) if x.kind == "note"]
             n = sum(1 for x in above if len(parse(x.path)) <= len(q))
             notes = f"; {n} notes at this path or above"
-        imaged = "" if ds.valid is None else f", {imaged_share(ds, q):.0%} imaged"
         site = "your site outlined in red" if mark is not None else "your site is not in it"
         what = "" if data is ds else f"{data.name}, "
         cap = (
             f'zoom {len(q)} of {self.n}, path "{join(q) or "whole"}", {what}{width:g} m across, '
-            f"{how}{imaged}; {site}; labels inside this view: {have or 'none'}{notes}. "
+            f"{how}; {site}; labels inside this view: {have or 'none'}{notes}. "
             f"Quadrants: {QUADRANTS}. `read` with this path and x and y reads a spot of it."
         )
         return [cap, Image(data=chips.png(img), format="png")]
@@ -262,21 +257,23 @@ class Explorer:
         """Pin the held region task `rec` at `x`, `y` percent of the latest view (the task's own
         view before any was read); the located record, `read` still to be bound by the caller."""
         ds = self.ds
-        if rec.unit is not None:
-            raise ToolError(f"{rec.id} already sits at unit {rec.unit}; label it with `read`")
+        if rec.at is not None:
+            raise ToolError(f"{rec.id} already sits at a place; label it with `read`")
         if x is None or y is None or not (0 <= x <= 100 and 0 <= y <= 100):
             raise ToolError("give both x and y as percentages 0..100 of the latest view")
         path = self.path if self.path is not None else rec.path
-        if not path and ds.tiled:
-            raise ToolError("read a view first (`read` with your task's path), then pin in it")
-        unit = unit_at(ds, path_of(path or "", self.n), x, y)
+        fx, fy = spot(path_of(path or "", self.n), x, y)
+        lon, lat = place(*lonlat_of(ds, fx, fy))
+        leaf = path_of_frac(fx, fy, self.n)  # from the spot itself: exact on a view's edge
         region = parse(rec.path)
-        if parse(path_of_unit(ds, unit, self.n))[: len(region)] != region:
+        if parse(leaf)[: len(region)] != region:
             raise ToolError(f'that spot is outside your task\'s region "{rec.path}"; pin inside it')
+        if not inside(ds, lon, lat):
+            raise ToolError("that spot is outside the mapped area; pin inside it")
         labeled, _ = label_arrays(self.project)
-        if (labeled == unit).any():
-            raise ToolError(f"unit {unit} at that spot is labeled; pick another spot")
-        if ds.valid is not None and not ds.valid[unit]:
-            raise ToolError(f"unit {unit} has no imagery (black); pick another spot")
-        meta = self.pipeline.site(unit) | {"found_by": self.job, "x": x, "y": y}
-        return self.mem.locate(rec.id, self.job, unit, path_of_unit(ds, unit, self.n), meta)
+        if any(near((lon, lat), (a, b), float(ds.unit_m)) for a, b in labeled):
+            raise ToolError("the place at that spot is labeled; pick another spot")
+        if not has_data(ds, lon, lat):
+            raise ToolError("that spot has no imagery (black); pick another spot")
+        meta = {"found_by": self.job, "x": x, "y": y}
+        return self.mem.locate(rec.id, self.job, lon, lat, leaf, meta)

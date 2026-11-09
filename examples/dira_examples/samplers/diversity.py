@@ -1,10 +1,10 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Diversity sampler: k-means over a random sample of the open units in standardized feature
-space, `k` chosen by silhouette between the batch size and `k_max`, and the unit nearest each
-cluster's centre labeled, so a batch spans the imagery's kinds rather than its most uncertain
-pixels. Off by default: put `DiversitySampler()` in place of `UncertaintySampler()` in
+"""Diversity sampler: k-means over a random sample of the open mapped places in standardized
+feature space, `k` chosen by silhouette between the batch size and `k_max`, and the place
+nearest each cluster's centre labeled, so a batch spans the imagery's kinds rather than its most
+uncertain pixels. Off by default: put `DiversitySampler()` in place of `UncertaintySampler()` in
 `dira/pipeline.py`."""
 
 from __future__ import annotations
@@ -42,14 +42,14 @@ def standardize(X: np.ndarray, mu: np.ndarray, sd: np.ndarray) -> np.ndarray:
 
 @dataclass
 class DiversitySampler(Sampler):
-    sample: int = 4096  # open units drawn at random and clustered
+    sample: int = 4096  # open places drawn at random and clustered
     k_max: int = 24  # largest k tried; the smallest is the batch size
     min_sep_m: float | None = None  # None: the run's [advanced] min_sep_m
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         import dira.samplers as samplers  # here: the package imports this module lazily
 
-        c = samplers.open_units(ctx)
+        c = samplers.open_rows(ctx)
         if not len(c):
             return []
         S = np.sort(ctx.rng.choice(c, min(self.sample, len(c)), replace=False))  # memmap order
@@ -63,7 +63,7 @@ class DiversitySampler(Sampler):
             X -= km.cluster_centers_[km.labels_]
             score, group = -np.linalg.norm(X, axis=1), km.labels_
         xy, sep = samplers.spacing(ctx, self.min_sep_m)
-        return [samplers.Pick(u) for u in with_spares(S, score, group, n, xy, sep)]
+        return [samplers.Pick(*ctx.places[r]) for r in with_spares(S, score, group, n, xy, sep)]
 
     def _cluster(self, X: np.ndarray, n: int, rng: np.random.Generator):
         """K-means on `X` at the silhouette-best k in [n, k_max]; None if X has no clusters."""

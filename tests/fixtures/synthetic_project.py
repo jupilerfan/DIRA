@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""A project on the demo world with a fabricated iteration 0, for tests of sampling and the
-validity mask that need a map without running agents."""
+"""A project on the demo world with a fabricated iteration 0, for tests of sampling and export
+that need a map without running agents."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import pandas as pd
 
 from dira import config, domain, loop
 from dira.agents.runner import Result
+from dira.core import place
 from dira.memory import Memory
 from dira.project import Project
 from tests.conftest import make_project_dir
@@ -38,22 +39,26 @@ def project(
     return Project(cfg.run_root)
 
 
-def fabricate(p: Project, n_mistakes: int, units=None) -> pd.DataFrame:
-    """Iteration 0 as if labeled and trained: 20 labels in three tiles (or one at each of
-    `units`), a map that disagrees with the first `n_mistakes` labels, and an uncertainty
-    field."""
+def fabricate(p: Project, n_mistakes: int, places=None) -> pd.DataFrame:
+    """Iteration 0 as if labeled and trained over every window: 20 labels at random map pixels
+    (or one at each of `places`), a map that disagrees with the first `n_mistakes` labels, and
+    an uncertainty field."""
     rng = np.random.default_rng(0)
     pipeline = p.pipeline
     k = len(pipeline.classes)
-    tiles = [str(t) for t in p.rng(salt=0).permutation(p.train_tiles)[:3]]
-    if units is None:
-        units = rng.choice(pipeline.dataset.units_of_tiles(tiles), 20, replace=False)
-    units = np.asarray(units)
-    n = len(units)
+    parts = [domain.window_features(p.root, pipeline.encoder, w) for w in p.layout.windows()]
+    pixels = np.sort(np.concatenate([px for px, _ in parts]))
+    if places is None:
+        rows = np.sort(rng.choice(len(pixels), 20, replace=False))
+        places = p.layout.places(pixels[rows])
+    places = np.asarray(places, dtype=np.float64).reshape(-1, 2)
+    rows = domain.rows_of(pixels, p.layout.pixels(places[:, 0], places[:, 1]))
+    n = len(places)
     labels = rng.integers(0, k, n)
     df = pd.DataFrame(
         {
-            "unit": units,
+            "lon": [place(*x)[0] for x in places],
+            "lat": [place(*x)[1] for x in places],
             "label": labels,
             "confidence": "high",
             "reason": "",
@@ -67,9 +72,9 @@ def fabricate(p: Project, n_mistakes: int, units=None) -> pd.DataFrame:
     df.to_parquet(it / "labels.parquet", index=False)
     predicted = labels.copy()
     predicted[:n_mistakes] = (labels[:n_mistakes] + 1) % k
-    probs = rng.dirichlet(np.ones(k), pipeline.n_units)
-    probs[units] = np.eye(k)[predicted] * 0.7 + 0.3 / k
-    domain.save(it, None, probs.argmax(1), 1 - probs.max(1), probs=probs)
+    probs = rng.dirichlet(np.ones(k), len(pixels))
+    probs[rows] = np.eye(k)[predicted] * 0.7 + 0.3 / k
+    domain.save(it, pixels, probs.argmax(1), 1 - probs.max(1), probs)
     (it / "train.json").write_text(json.dumps({"iteration": 0, "n_labels": n}))
     return df
 
@@ -82,14 +87,6 @@ def write_history(p: Project, rows) -> None:
     for t, changed in enumerate(rows):
         row = {"iteration": t, "n_labels": 10 * (t + 1), "changed": changed}
         (p.it_dir(t) / "train.json").write_text(json.dumps(row))
-
-
-def fake_iteration(project: Project, t: int, units, labels, dropped=()) -> None:
-    it = project.it_dir(t)
-    df = pd.DataFrame({"unit": units, "label": labels})
-    df[~df["unit"].isin(dropped)].to_parquet(it / "labels.parquet", index=False)
-    rng = np.random.default_rng(t)
-    np.save(it / "map_class.npy", rng.integers(0, 4, project.meta["n_units"]).astype(np.int16))
 
 
 STAGES = (("first", 0, 0.1), ("label", 0, 20), ("features", 20, 20.2), ("train", 20, 21))
@@ -118,7 +115,8 @@ def fabricate_run(p: Project, t0: float = 1_700_000_000.0) -> None:
             f.write(json.dumps({"t": t0 + at, "tool": tool, "dur_ms": ms}) + "\n")
     result(it / "runs" / "ask" / "a0_00", 22, 29, {"tasks": []}, 0.2)
     m = Memory(p.root)
-    tid = m.add("label", "1/1/1", "LeastSure", 0, unit=650, meta={"tile": "r0c1"})
+    lon, lat = p.layout.places([650])[0]
+    tid = m.add("label", "1/1/1", "LeastSure", 0, at=(lon, lat))
     m.claim(tid, "j0_00")
     m.done(tid, "j0_00", "label: forest (high). green")
     m.add("note", "1/1", "j0_00", 0, "green is forest")

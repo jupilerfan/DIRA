@@ -1,9 +1,9 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The mistake sampler: labeled units where the map disagrees with the label, the map's most
-confident first, as plain label tasks. The labeler sees the unit's earlier labels and decides
-again from the imagery. A unit is sent back once: units labeled twice are left alone."""
+"""The mistake sampler: labeled places where the map disagrees with the label, the map's most
+confident first, as plain label tasks. The labeler sees the place's earlier labels and decides
+again from the imagery. A place is sent back once: places labeled twice are left alone."""
 
 from __future__ import annotations
 
@@ -21,17 +21,19 @@ class MistakeSampler(Sampler):
         df = ctx.labels
         if not len(df):
             return []
-        newest = df[~df["dropped"]].sort_values("iteration").drop_duplicates("unit", keep="last")
-        newest = newest[newest["label"] >= 0]
-        once = df["unit"].value_counts()
-        newest = newest[newest["unit"].map(once).eq(1)]
-        units = newest["unit"].to_numpy(np.int64)
-        if not len(units):
+        key = ["lon", "lat"]
+        newest = df[~df["dropped"]].sort_values("iteration").drop_duplicates(key, keep="last")
+        newest = newest[(newest["label"] >= 0) & (newest["row"] >= 0)]  # labeled and mapped
+        once = df.groupby(key).size()
+        newest = newest[once.loc[list(zip(newest["lon"], newest["lat"]))].to_numpy() == 1]
+        rows = newest["row"].to_numpy(np.int64)
+        if not len(rows):
             return []
-        unc, cls = scores(ctx, units)
+        unc, cls = scores(ctx, rows)
         wrong = np.isfinite(unc) & (cls != newest["label"].to_numpy())
         conf = np.where(wrong, 1.0 - unc, -1.0)
         order = np.argsort(-conf)[: int(wrong.sum())]
         cap = int(round(self.share * n))
-        hint = "The map disagrees with this unit's label: look again and label what you see."
-        return [Pick(int(u), hint=hint) for u in units[order][:cap]]
+        hint = "The map disagrees with this place's label: look again and label what you see."
+        lon, lat = newest["lon"].to_numpy(), newest["lat"].to_numpy()
+        return [Pick(float(lon[i]), float(lat[i]), hint=hint) for i in order[:cap]]

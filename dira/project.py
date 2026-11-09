@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""On-disk run state: dira/runs/<name>/ with labels, cached features, iterations, ledger."""
+"""On-disk run state: dira/runs/<name>/ with labels, kept features, iterations, ledger."""
 
 from __future__ import annotations
 
@@ -34,8 +34,13 @@ if TYPE_CHECKING:
 # every tool a labeler's tool server can serve (`agents.unit_server`); `Project.labeler_tools`
 # keeps those of the run's capabilities
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS)
-LABEL_COLUMNS = ["unit", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"]
-LABEL_DTYPES = ["int64", "int64", "object", "object", "int64", "bool", "object", "object"]
+LABEL_COLUMNS = [
+    "lon", "lat", "label", "confidence", "reason", "iteration", "dropped", "job", "answer"
+]  # fmt: skip
+LABEL_DTYPES = [
+    "float64", "float64", "int64", "object", "object", "int64", "bool", "object", "object"
+]  # fmt: skip
+FORMAT = 2  # labels and tasks keyed by WGS84 place; runs before keyed them by grid unit id
 PROGRESS = "progress.json"
 _PIPELINES: dict[tuple, Pipeline] = {}
 _ASKS_LOCK = threading.Lock()
@@ -51,7 +56,6 @@ RESUMABLE = (
     "brief",
     "name",
     "continue_from",
-    "cache_gb",
     "keep_maps",
 )
 
@@ -65,14 +69,7 @@ def load_pipeline(project: Project) -> Pipeline:
     key = (str(project.root), path.stat().st_mtime_ns)
     if key not in _PIPELINES:
         _PIPELINES.clear()
-        pipeline = pipelinefile.load_pipeline(project.snapshot, path)
-        saved = project.meta.get("grid")
-        spec = pipeline.dataset.grid_spec() if saved else {}
-        if saved and spec != {k: saved.get(k) for k in spec}:
-            raise ValueError(
-                f"the tiles' grid moved from {saved}: pass grid= from the run's project.json"
-            )
-        _PIPELINES[key] = pipeline
+        _PIPELINES[key] = pipelinefile.load_pipeline(project.snapshot, path)
     return _PIPELINES[key]
 
 
@@ -94,7 +91,10 @@ class Project:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.meta = json.loads((self.root / "project.json").read_text())
-        self._features: Any = None
+        if self.meta.get("format") != FORMAT:
+            raise ValueError(
+                f"{self.root} is a run from before DIRA keyed labels by place: start a new run"
+            )
         self._asks: dict[int, int] = {}  # the asks made so far in each iteration
 
     @classmethod
@@ -113,18 +113,12 @@ class Project:
             "constants": k,
             "iteration": 0,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "n_units": c.n_units,
-            "n_tiles": c.dataset.n_tiles,
-            "side": int(c.dataset.side),
+            "format": FORMAT,
             "unit_m": float(c.unit_m),
+            "crs": None if c.dataset.crs is None else str(c.dataset.crs),
+            "bounds": None if c.dataset.bounds is None else [float(v) for v in c.dataset.bounds],
             "classes": c.classes,
         }
-        if c.dataset.tiled:
-            spec = c.dataset.grid_spec()
-            meta |= {"tiled": True, "grid": spec}
-            if spec and not cfg.project.get("grid"):  # pinned: unit ids never move between runs
-                cfg.project["grid"] = spec
-                config.save(cfg.project_dir, project={"grid": spec})
         write_atomic(root / "project.json", json.dumps(meta, indent=1))
         p = cls(root)
         p._snapshot(cfg)
@@ -172,70 +166,6 @@ class Project:
         off = {t for n, c in CAPABILITIES.items() if n not in on for t in c.tools}
         return tuple(t for t in LABELER_TOOLS if t not in off)
 
-    @property
-    def train_tiles(self) -> list[str]:
-        """The tiles a sampler draws from: every tile of one image, or on a tiled grid this
-        iteration's domain."""
-        return self.domain_tiles() if self.tiled else self.pipeline.dataset.tile_ids()
-
-    @property
-    def tiled(self) -> bool:
-        """A run on a tiled grid: it maps and samples its domain only."""
-        return bool(self.meta.get("tiled"))
-
-    def domain_tiles(self) -> list[str]:
-        """The tiles a tiled run maps this iteration, at most `max_tiles` of the arrived ones (0:
-        all): until the cap the last iteration's tiles and new ones, then `tilerank` swaps the
-        least diverse of the last map for new ones. New tiles are those never mapped, in a fixed
-        shuffled order. The seed iteration keeps to whole tiles (the area clips none of them)
-        while any has arrived."""
-        import hashlib
-
-        from dira import domain, tilerank
-
-        ds = self.pipeline.dataset
-        arrived = (self.iteration == 0 and ds.full_tiles()) or ds.tile_ids()
-        cap = int(self.k["max_tiles"])
-        if not cap:
-            return arrived
-        last: list[str] = []
-        seen: set[str] = set()
-        src = None  # the last iteration that mapped tiles: its tiles and their class counts
-        for t in range(self.iteration):
-            got = domain.tiles(self.it_dir(t))
-            if got is not None:
-                last, src = got, t
-                seen.update(got)
-        seed = self.k["seed"]
-        new = sorted(
-            (t for t in arrived if t not in seen),
-            key=lambda t: hashlib.sha1(f"{seed}:{t}".encode(), usedforsecurity=False).digest(),
-        )
-        ok = set(arrived)
-        counts = domain.tile_classes(self.it_dir(src)) if src is not None else {}
-        H = tilerank.entropy(counts, len(self.pipeline.classes))
-        return tilerank.next_tiles([t for t in last if t in ok], H, new, cap)
-
-    def domain_units(self, tiles: list[str] | None = None) -> np.ndarray:
-        """A tiled run's units: every valid unit of `tiles` (this iteration's domain tiles by
-        default), whole."""
-        ds = self.pipeline.dataset
-        return ds.units_of_tiles(self.domain_tiles() if tiles is None else tiles)
-
-    def candidates(self) -> np.ndarray:
-        """Units a sampler may pick from: the valid units; on a tiled grid those of this
-        iteration's domain, or of every arrived tile in a run without a map, which encodes
-        nothing and so needs no domain."""
-        if not self.tiled:
-            return self.pipeline.dataset.valid_units
-        if not self.pipeline.makes_map:
-            ds = self.pipeline.dataset
-            return ds.units_of_tiles(ds.tile_ids())
-        from dira.domain import DOMAIN
-
-        path = self.it_dir() / DOMAIN
-        return np.load(path) if path.exists() else self.domain_units()
-
     def memory(self) -> Memory:
         return memory.Memory(self.root)
 
@@ -255,31 +185,25 @@ class Project:
         dirs = sorted((self.root / "iterations").glob("[0-9]*"))
         return [(int(d.name), d) for d in dirs]
 
-    def features(self) -> Any:
-        if self._features is not None:
-            return self._features
+    @property
+    def layout(self):
+        """The map's pixels: the encoder's `Layout`."""
         encoder = self.pipeline.encoder
         if encoder is None:
             raise ValueError("the pipeline has no encoder: its run only labels")
-        if self.tiled:
-            from dira.tilestore import FeatureStore
+        return encoder.layout
 
-            ds = self.pipeline.dataset
-            root = self.snapshot.cache_dir / "tiles"
-            cap = int(self.k["cache_gb"] * 1e9)
-            store = FeatureStore(ds, encoder, root, max_bytes=cap)
-            self._features = store
-            return store
-        path = self.root / "features.npy"
-        if path.exists():
-            self._features = np.load(path, mmap_mode="r")
-            return self._features
-        X = encoder.encode_all()
-        if not isinstance(X, np.memmap):  # an encoder without its own cache: keep one in the run
-            np.save(path, np.asarray(X, dtype=np.float32))
-            X = np.load(path, mmap_mode="r")
-        self._features = X
-        return X
+    def current_map(self, t: int | None = None):
+        """Iteration `t`'s map (this iteration's by default)."""
+        from dira import domain
+
+        return domain.Map(self.it_dir(t), self.layout)
+
+    def map_features(self, m):
+        """The kept features of a map's pixels, indexed by its rows."""
+        from dira import domain
+
+        return domain.Features(self.root, self.layout, m.pixels)
 
     def labels(self) -> pd.DataFrame:
         import pandas as pd
@@ -311,10 +235,10 @@ class Project:
             yield
 
     def active_labels(self) -> pd.DataFrame:
-        """Each labeled unit's newest class: the rows the model trains on."""
+        """Each labeled place's newest class: the rows the model trains on."""
         df = self.labels()
         df = df[(~df["dropped"]) & (df["label"] >= 0)].sort_values("iteration", kind="stable")
-        return df.drop_duplicates("unit", keep="last")
+        return df.drop_duplicates(["lon", "lat"], keep="last")
 
     def ledger(self, entry: dict) -> None:
         with (self.root / "ledger.jsonl").open("a") as f:
@@ -358,8 +282,6 @@ class Project:
             "image": self.meta["image"],
             "iteration": self.iteration,
             "classes": self.meta["classes"],
-            "n_units": self.meta["n_units"],
-            "n_tiles": self.meta.get("n_tiles"),
             "n_labels": int(len(self.active_labels())),
             "usd": round(self.spent_usd(), 2),
             "tokens": self.tokens(),

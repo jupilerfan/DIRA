@@ -13,9 +13,10 @@ are left out of the tool's signature and its description.
 With an explorer (`dira.spatial.Explorer`), a place can also be a quadtree view: `path` alone
 moves the job to that view and shows it, and `path` with `x` and `y` (percent of that view) names
 a spot, converted to lon and lat and read like them. A call with no place fails. Datasets return
-arrays through `Dataset.read` at a WGS84 point (a unit's center for the site), only the bands a
-formula names; this module evaluates formulas, validates, renders, formats and writes the
-description. Building the tool does no I/O.
+arrays through `Dataset.read` at a WGS84 point, only the bands a formula names, and every image
+at OUT_PX pixels a side however wide, so a wide view costs no more than a narrow one; this
+module evaluates formulas, validates, renders, formats and writes the description. Building the
+tool does no I/O.
 """
 
 from __future__ import annotations
@@ -33,12 +34,7 @@ from dira.dataset import IO_LOCK, Dataset, span
 
 OUT_PX = 448
 TOOL_NAMES = ("read",)
-BUFFER_UNITS = 100  # the largest buffer, in units: a safety bound on the read, not a menu
 CLEAR_PX = 32  # pixels per side of the read that finds a square's clearest date
-
-
-def max_buffer(ds: Dataset) -> float:
-    return BUFFER_UNITS * float(ds.unit_m)
 
 
 def near(a: tuple[float, float], b: tuple[float, float], m: float) -> bool:
@@ -49,17 +45,16 @@ def near(a: tuple[float, float], b: tuple[float, float], m: float) -> bool:
 
 
 class Places:
-    """Where one job's `read` may go, its allow list. The site (the held task's unit, set at
+    """Where one job's `read` may go, its allow list. The site (the held task's place, set at
     the job's start or by a pin) takes every dataset; any other point takes every dataset that is
-    not `site_only`. A point within one unit of the site reads the site."""
+    not `site_only`. A point within one `unit_m` of the site reads the site."""
 
     def __init__(self, ds: Dataset):
         self.ds = ds
-        self.unit: int | None = None
         self.center: tuple[float, float] | None = None  # the site's WGS84 point
 
-    def site(self, unit: int) -> None:
-        self.unit, self.center = int(unit), self.ds.center(int(unit))
+    def site(self, lon: float, lat: float) -> None:
+        self.center = (float(lon), float(lat))
 
     def resolve(self, d: Dataset, ll: tuple[float, float]) -> tuple[tuple[float, float], str]:
         """The point to read and what it is: "site" or "away"; a ValueError naming the places
@@ -80,7 +75,7 @@ class Places:
 def describe(
     datasets: Sequence[Dataset],
     series: bool,
-    unit: int | None = None,
+    site: tuple[float, float] | None = None,
     view_doc: str = "",
 ) -> str:
     """The tool description the agent reads, generated from the datasets' declarations;
@@ -96,15 +91,14 @@ def describe(
     else:
         lines = ["The dataset:"]
     lines += [f"- {entry(d, d is ds and len(datasets) > 1, series)}" for d in datasets]
-    ll = ds.lonlat(int(unit)) if unit is not None else None
-    site = (
-        f"your site, lon {ll[0]:.5f}, lat {ll[1]:.5f}"
-        if ll is not None
+    where = (
+        f"your site, lon {site[0]:.5f}, lat {site[1]:.5f}"
+        if site is not None
         else "your site, the lon and lat you were given"
     )
     every = " (or a `path`, below)" if view_doc else ""
     lines.append(
-        f"lon, lat: the WGS84 place to read, on every call{every}: {site}, or any other point, "
+        f"lon, lat: the WGS84 place to read, on every call{every}: {where}, or any other point, "
         "read the same way, e.g. to compare with a place whose class you are sure of."
     )
     lines.append(
@@ -118,9 +112,9 @@ def describe(
         "color (image)."
     )
     lines.append(
-        "buffer: meters from the location to the image edge, up to the dataset's limit; returns "
-        "an image instead of the table, the dataset's square to label outlined in red at the "
-        "center."
+        "buffer: meters from the location to the image edge, any width; returns an image "
+        f"({OUT_PX} px a side) instead of the table, the dataset's square to label outlined in "
+        "red at the center."
     )
     some = "" if all(d.times for d in datasets) else ", for a dataset with dates"
     if series:
@@ -156,7 +150,7 @@ def entry(d: Dataset, default: bool, series: bool) -> str:
         parts.append(f"Dates, one image each: {', '.join(d.times)}.")
     elif series:
         parts.append("One image, no dates.")
-    parts.append(f"Its square is {d.unit_m:g} m across; buffer up to {max_buffer(d):g} m.")
+    parts.append(f"Its square is {d.unit_m:g} m across.")
     return " ".join(parts)
 
 
@@ -171,9 +165,9 @@ def reader(
     box_m = float(ds.unit_m)
 
     @functools.lru_cache(maxsize=4)
-    def pixels(width_m: float, rows: tuple[int, ...], names: tuple[str, ...]) -> np.ndarray:
+    def pixels(width_m: float, rows: tuple, names: tuple, px: int | None = None) -> np.ndarray:
         with IO_LOCK:  # GDAL handles are not thread-safe; tool calls run on threads
-            arr = np.asarray(ds.read(*ll, width_m, list(names), list(rows)), dtype=np.float32)
+            arr = np.asarray(ds.read(*ll, width_m, list(names), list(rows), px), np.float32)
         want = (len(rows), len(names))
         if arr.ndim != 4 or arr.shape[:2] != want:
             raise ValueError(f"read returned shape {arr.shape}, expected {want} + (H, W)")
@@ -183,8 +177,8 @@ def reader(
 
     def width(buffer) -> float:
         b = float(buffer)
-        if not 0 < b <= max_buffer(ds):
-            raise ValueError(f"buffer must be between 0 and {max_buffer(ds):g} m")
+        if not b > 0:
+            raise ValueError("buffer must be more than 0 m")
         return 2.0 * b
 
     def table(exprs: tuple[str, ...], rows: list[int], stat: str | None) -> str:
@@ -214,7 +208,7 @@ def reader(
         from mcp.server.mcpserver import Image  # the server's only mcp import; `dira` stays light
 
         names = names_in(ds, exprs)
-        tiles = tiles_of(ds, pixels(w, tuple(rows), names), rows, exprs, names)
+        tiles = tiles_of(ds, pixels(w, tuple(rows), names, OUT_PX), rows, exprs, names)
         what = "to label" if site else f"at lon {ll[0]:.5f}, lat {ll[1]:.5f}"
         box = f"the {box_m:g} m square {what} is outlined in red"
         cap = f"{ds.name}, {w:g} m across, {how(ds, exprs)}; {box}."
@@ -354,11 +348,11 @@ def tiles_of(
 
 def tools(
     datasets: Sequence[Dataset],
-    unit: int | None = None,
+    site: tuple[float, float] | None = None,
     explorer=None,
 ) -> dict[str, Callable]:
     """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first). Every
-    call names its place, with `lon` and `lat`, and the job's `Places` (`unit` its site) decides
+    call names its place, with `lon` and `lat`, and the job's `Places` (`site` its site) decides
     whether it may read there; `read.places` is that list, for the claim and
     the pin to change. An `explorer` (`dira.spatial.Explorer`) adds views: `path`
     alone calls `view(path, dataset, bands, expression, period)`, which moves the job to that
@@ -369,21 +363,21 @@ def tools(
     if len(by_name) < len(datasets):
         raise ValueError(f"two datasets share a name: {[d.name for d in datasets]}")
     places = Places(ds)
-    if unit is not None:
-        places.site(unit)
-    site: dict = {}  # the site's readers, kept apart so other places never evict them
+    if site is not None:
+        places.site(*site)
+    at: dict = {}  # the site's readers, kept apart so other places never evict them
 
     @functools.lru_cache(maxsize=4)  # each reader keeps up to four arrays
     def elsewhere(name: str, ll: tuple[float, float]) -> Callable:
         return reader(by_name[name], ll, site=False)
 
     def at_site(d: Dataset, ll: tuple[float, float]) -> Callable:
-        if site.get("unit") != places.unit:
-            site.clear()
-            site["unit"] = places.unit
-        if d.name not in site:
-            site[d.name] = reader(d, ll)
-        return site[d.name]
+        if at.get("center") != places.center:
+            at.clear()
+            at["center"] = places.center
+        if d.name not in at:
+            at[d.name] = reader(d, ll)
+        return at[d.name]
 
     def read(
         lon: float | None = None,
@@ -427,7 +421,7 @@ def tools(
 
     series = any(d.times for d in datasets)
     view_doc = explorer.doc(series) if explorer is not None else ""
-    read.__doc__ = describe(datasets, series, unit, view_doc)
+    read.__doc__ = describe(datasets, series, site, view_doc)
     read.places = places  # type: ignore
     drop: set[str] = set()
     if len(datasets) == 1:

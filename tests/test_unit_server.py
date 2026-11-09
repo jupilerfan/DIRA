@@ -13,8 +13,10 @@ from mcp.client.streamable_http import create_mcp_http_client, streamable_http_c
 
 from dira.agents import unit_http
 from dira.agents.runner import read_jsonl
+from dira.core import place
 from dira.memory import Memory
 from dira.project import LABELER_TOOLS
+from dira.quadtree import lonlat_of
 from tests.fixtures import is_red, png_array
 from tests.fixtures.synthetic_project import project
 
@@ -48,14 +50,19 @@ def _tools(run_dir) -> list[str]:
     return [r["tool"] for r in read_jsonl(run_dir / "tools.jsonl")]
 
 
+def _center(ds, u: int) -> tuple[float, float]:
+    """The place at the centre of square `u` of the world's 64 x 64 squares."""
+    row, col = divmod(u, 64)
+    return place(*lonlat_of(ds, (col + 0.5) / 64, (row + 0.5) / 64))
+
+
 def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    tid = Memory(synthetic_project.root).add("label", "", "system", 0, unit=2000)
-    Memory(synthetic_project.root).claim(tid, run_dir.name)  # the job holds unit 2000
+    lon, lat = _center(synthetic_project.pipeline.dataset, 2000)
+    tid = Memory(synthetic_project.root).add("label", "", "system", 0, at=(lon, lat))
+    Memory(synthetic_project.root).claim(tid, run_dir.name)  # the job holds that place
     env = _job(synthetic_project, run_dir)
-
-    lon, lat = synthetic_project.pipeline.dataset.center(2000)
 
     async def fn(s):
         tools = await s.list_tools()
@@ -81,14 +88,15 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
 def test_memory_tools_over_http(synthetic_project, tmp_path):
     p = synthetic_project
     m = Memory(p.root)
-    t1, t2 = (m.add("label", "1/1/1", "system", 0, unit=u, meta={"tile": "r0c0"}) for u in (7, 9))
+    ds = p.pipeline.dataset
+    t1, t2 = (m.add("label", "1/1/1", "system", 0, at=_center(ds, u)) for u in (7, 9))
     ra, rb = tmp_path / "j0_00", tmp_path / "j0_01"
     ra.mkdir()
     rb.mkdir()
     m.claim(t1, ra.name)
     m.claim(t2, rb.name)
     env_a, env_b = (_job(p, d) for d in (ra, rb))
-    lon, lat = p.pipeline.dataset.center(7)
+    lon, lat = _center(ds, 7)
 
     async def fa(s):
         early = await s.call_tool("read", {})  # no place: lon and lat are required
@@ -98,7 +106,8 @@ def test_memory_tools_over_http(synthetic_project, tmp_path):
 
     early, idx, rd = _call(env_a, fa)
     assert early.is_error and "give a place" in _text(early)
-    assert f"# Your task\n{t1} · label · unit: 7 · tile: r0c0" in _text(idx)
+    line = f"{t1} · label · lon: {lon:.5f} · lat: {lat:.5f} · path: 1/1/1"
+    assert f"# Your task\n{line}" in _text(idx)
     assert t2 not in _text(idx) and not rd.is_error  # only the job's own task
 
     async def fb(s):
@@ -134,7 +143,9 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
     m.claim(g1, ra.name)
     m.claim(g2, rb.name)
     env_a, env_b = (_job(p, d) for d in (ra, rb))
-    lon, lat = p.pipeline.dataset.center(260)
+    ds = p.pipeline.dataset
+    lon, lat = _center(ds, 260)
+    corner = place(*lonlat_of(ds, 4 / 64, 4 / 64))  # the centre of leaf 1/1/1: 260's corner
 
     async def fa(s):
         out = {}
@@ -173,12 +184,12 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
     assert "zoom 3 of 3" in _text(a["leaf"])
     pin = _text(a["pin"])
     assert not a["pin"].is_error and pin.startswith(f"pinned {g1}\n# {g1} · label · path 1/1/1")
-    assert "unit: 260" in pin and "found by: j0_00" in pin
+    assert f"lon: {corner[0]:.5f} · lat: {corner[1]:.5f}" in pin and "found by: j0_00" in pin
     assert pin.endswith(
-        f'Your site: unit 260, lon {lon:.5f}, lat {lat:.5f}. Your view: path "1/1/1".'
+        f'Your site: lon {corner[0]:.5f}, lat {corner[1]:.5f}. Your view: path "1/1/1".'
     )
-    assert not a["chip"].is_error
-    spot = _text(a["spot"])  # the centre of the leaf 1/1/1 is unit 260's corner: its site
+    assert not a["chip"].is_error  # 260's centre is within one square of the site
+    spot = _text(a["spot"])  # the centre of the leaf 1/1/1: the pinned site
     assert spot.startswith('x 50, y 50 of view "1/1/1" is lon ') and not a["spot"].is_error
     assert a["no_place"].is_error and "give a place, lon and lat, or a path" in _text(a["no_place"])
     assert a["again"].is_error and "already sits" in _text(a["again"])
@@ -189,12 +200,12 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
         return await s.call_tool("pin", {"x": 50.0, "y": 50.0})
 
     taken = _call(env_b, fb)
-    assert taken.is_error and "already has task" in _text(taken)  # unit 260 is taken
+    assert taken.is_error and "already has task" in _text(taken)  # the place is taken
     st = m.state()
-    assert st[g1].status == "claimed" and st[g1].by == "j0_00" and st[g1].unit == 260
+    assert st[g1].status == "claimed" and st[g1].by == "j0_00" and st[g1].at == corner
     assert st[g1].path == "1/1/1" and st[g1].meta["hint"] == "find water"
     assert st[g1].meta["found_by"] == "j0_00" and st[g1].meta["x"] == 50.0
-    assert st[g2].unit is None and len(m.notes()) == 1
+    assert st[g2].at is None and len(m.notes()) == 1
     head = ["read", "pin", "read", "write_memory", "read_memory", "read_memory", "read", "pin"]
     assert _tools(ra)[:10] == [*head, "read", "pin"]
     recs = read_jsonl(ra / "tools.jsonl")

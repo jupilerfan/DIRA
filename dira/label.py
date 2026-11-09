@@ -3,7 +3,7 @@
 
 """Parallel labeling: one headless sub-agent per open task due this iteration; the harness
 claims each job's task in the spatial memory and gives it in the prompt, and the job answers as
-the pipeline's annotator asks, a class by default. The newest label at a unit wins; the unit's
+the pipeline's annotator asks, a class by default. The newest label at a place wins; the place's
 earlier labels stay in labels.parquet as history (`dropped`)."""
 
 from __future__ import annotations
@@ -18,23 +18,25 @@ from dira import memory, meta, spatial
 from dira.agents import prompts, runner
 from dira.agents.swarm import fan_out
 from dira.annotator import Classify
+from dira.core import place
 from dira.memory import Memory
 from dira.project import LABEL_COLUMNS, LABELER_TOOLS, Project
 
 
 def import_run(project: Project, donor: Path) -> dict:
-    """Continue from another run of the same grid and classes: its active labels (the latest per
-    unit) become this run's iteration-0 labels, each posted as a task done by the donor, so
-    iteration 0 trains on them, and the donor's notes carry over."""
+    """Continue from another run with the same classes: its active labels (the latest per
+    place) become this run's iteration-0 labels, each posted as a task done by the donor, so
+    iteration 0 trains on them. The donor's notes carry over only when both runs cover the same
+    region: a note sits at a quadtree path, a quadrant of its own region."""
     donor = Path(donor)
     if not (donor / "project.json").exists():
         raise ValueError(f"continue_from {donor}: not a run")
     d = Project(donor)
-    for k in ("n_units", "side", "classes"):
-        if project.meta[k] != d.meta[k]:
-            raise ValueError(f"continue_from {donor}: {k} differs from this run's")
+    if project.meta["classes"] != d.meta["classes"]:
+        raise ValueError(f"continue_from {donor}: classes differ from this run's")
+    same_region = all(project.meta.get(k) == d.meta.get(k) for k in ("crs", "bounds"))
     rows = d.active_labels().sort_values("iteration", kind="stable")
-    rows = rows.drop_duplicates("unit", keep="last").reset_index(drop=True)
+    rows = rows.drop_duplicates(["lon", "lat"], keep="last").reset_index(drop=True)
     if rows.empty:
         raise ValueError(f"continue_from {donor}: no labels")
     pipeline, by = project.pipeline, donor.name
@@ -42,24 +44,19 @@ def import_run(project: Project, donor: Path) -> dict:
     classes = project.meta["classes"]
     tasks = []
     for r in rows.to_dict("records"):
-        u = int(r["unit"])
+        at = place(r["lon"], r["lat"])
         answer = r["answer"] if isinstance(r["answer"], str) else classes[int(r["label"])]
         text = Classify.note(r | {"answer": answer})
-        tasks.append((meta.leaf(pipeline.dataset, u), u, pipeline.site(u), text))
+        tasks.append((meta.leaf(pipeline.dataset, *at), at, {}, text))
     mem.add_answered(tasks, by, 0)
-    carried = d.memory().notes()
+    carried = d.memory().notes() if same_region else []
     for x in carried:  # "<donor>/<creator>": never read as one of this run's jobs
-        mem.add(x.kind, x.path, f"{by}/{x.creator}", 0, x.text, x.unit, x.meta)
+        mem.add(x.kind, x.path, f"{by}/{x.creator}", 0, x.text, x.at, x.meta)
     jobs = [f"{by}:{j}" for j in rows["job"]]
     project.write_labels(rows.assign(iteration=0, dropped=False, job=jobs)[LABEL_COLUMNS])
     project.meta["constants"]["n_max"] += len(rows)  # the label budget is for new labels
     project.save()
-    return {
-        "donor": str(donor),
-        "n": int(len(rows)),
-        "tiles": sorted({str(t) for t in pipeline.dataset.tile_of(rows["unit"].to_numpy(int))}),
-        "memory": len(carried),
-    }
+    return {"donor": str(donor), "n": int(len(rows)), "memory": len(carried)}
 
 
 def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Result]:
@@ -95,7 +92,7 @@ def run_labelers(project: Project, mem: Memory, run_root) -> dict[str, runner.Re
     for i, rec in enumerate(due, start):
         job = f"j{t}_{i:02d}"
         rec = mem.claim(rec.id, job)
-        region = rec.unit is None
+        region = rec.at is None
         briefing = "\n".join(memory.briefing(mem, job, pipeline.dataset, earlier))
         prompt = prompts.labeler(pipeline, briefing, region, caps)
         jobs.append(
@@ -127,13 +124,13 @@ def label(project: Project) -> dict:
             continue
         if rec.status == "open":
             continue  # reopened for a later iteration since this job finished: nothing to attach
-        if rec.unit is None:  # a region task whose labeler never pinned a site
+        if rec.at is None:  # a region task whose labeler never pinned a site
             n["unlocated"] += 1
             if rec.status != "done":
                 mem.done(rec.id, job, "no site proposed for this task")
             continue
         run_dir = it / "runs" / "label" / job
-        new, note = pipeline.annotator.ingest(pipeline, res, int(rec.unit), t, run_dir)
+        new, note = pipeline.annotator.ingest(pipeline, res, *rec.at, t, run_dir)
         if not new:
             raise ValueError(
                 f"{type(pipeline.annotator).__name__}.ingest gave no label rows for job {job}; "
@@ -152,17 +149,20 @@ def label(project: Project) -> dict:
 
     def merge(old: pd.DataFrame) -> pd.DataFrame:
         old = old[~old["job"].isin(new["job"])].copy()  # a resumed iteration rewrites its rows
-        # a label a client set at a unit during this iteration outranks the labeler's answer
-        held = old.loc[old["iteration"].eq(t) & ~old["dropped"], "unit"]
-        add = new[~new["unit"].isin(held)]
-        # the newest class at a unit wins; an unknown answer leaves the unit's label as it was
-        answered = add.loc[add["label"] >= 0, "unit"]
-        old.loc[old["unit"].isin(answered) & (old["iteration"] < t), "dropped"] = True
+        # a label a client set at a place during this iteration outranks the labeler's answer
+        held = keys(old[old["iteration"].eq(t) & ~old["dropped"]])
+        add = new[pd.Series([k not in held for k in keys_of(new)], index=new.index, dtype=bool)]
+        # the newest class at a place wins; an unknown answer leaves the place's label as it was
+        answered = keys(add[add["label"] >= 0])
+        hit = [k in answered for k in keys_of(old)]
+        old.loc[pd.Series(hit, index=old.index, dtype=bool) & (old["iteration"] < t), "dropped"] = (
+            True
+        )
         return pd.concat([old, add], ignore_index=True)
 
     with project.labels_lock():  # a client may edit labels.parquet while a run labels
         old = project.labels()
-        before = set(old["unit"].astype(int))
+        before = keys(old)
         project.write_labels(merge(old))
     if results:  # a resumed iteration with nothing left to do leaves no ledger line
         project.ledger_jobs("label", results)
@@ -176,7 +176,7 @@ def label(project: Project) -> dict:
         "abstained": int((new["label"] < 0).sum()),
         **n,
         "found": found,  # jobs that searched a region and pinned their own site
-        "relabeled": int(new["unit"].isin(before).sum()),  # units that held a label before
+        "relabeled": sum(k in before for k in keys_of(new)),  # places that held a label before
         "by_class": {
             pipeline.classes[c]: int(n) for c, n in new["label"].value_counts().items() if c >= 0
         },
@@ -186,3 +186,11 @@ def label(project: Project) -> dict:
     }
     (it / "label_summary.json").write_text(json.dumps(summary, indent=1))
     return summary
+
+
+def keys_of(df: pd.DataFrame) -> list[tuple[float, float]]:
+    return [place(a, b) for a, b in zip(df["lon"], df["lat"])]
+
+
+def keys(df: pd.DataFrame) -> set[tuple[float, float]]:
+    return set(keys_of(df))

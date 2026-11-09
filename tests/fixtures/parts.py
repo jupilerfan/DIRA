@@ -2,21 +2,20 @@
 # Licensed under the MIT License.
 
 """Toy parts for the tests, written to the contracts in dira://contracts and kept plain: the
-synthetic world GeoTIFF read with rasterio (and a tiled view of it whose tiles arrive over
-time), each band's mean over a unit, a small random forest, and three samplers. `build` is the
+synthetic world GeoTIFF read with rasterio, each band's mean over a map pixel of `unit_m`, a
+small random forest, and three samplers. `build` is the
 test pipeline; `write_project` gives it a dira/ folder."""
 
 from __future__ import annotations
 
-import json
 import math
 import warnings
 from pathlib import Path
 
 import numpy as np
 
-from dira import IO_LOCK, Dataset, Encoder, Pick, Pipeline, Sampler, Trainer
-from dira.samplers import Sites, open_units, scores
+from dira import IO_LOCK, Dataset, Encoder, Layout, Pick, Pipeline, Sampler, Trainer
+from dira.samplers import Sites, open_rows, scores
 
 ROOT = Path(__file__).resolve().parents[2]
 CLASSES = ["water", "forest", "field", "built"]
@@ -71,7 +70,7 @@ class World(Dataset):
     name = "image"
     true_color = ("r", "g", "b")
 
-    def __init__(self, path, unit_m=None, tile_m=None, description="", stretch=None):
+    def __init__(self, path, unit_m=None, description="", stretch=None):
         import rasterio
 
         with IO_LOCK, rasterio.open(path) as src:
@@ -86,7 +85,6 @@ class World(Dataset):
         self.arr = arr.reshape(len(self.times or [0]), len(names), *arr.shape[1:])  # T, B, H, W
         self.bands = {n: n for n in names}
         self.unit_m = float(unit_m or self.res)
-        self.tile_m = tile_m
         self.description = description or DESCRIPTION
         self.stretch = tuple(stretch) if stretch else None
         if not {"r", "g", "b"} <= set(names):
@@ -115,72 +113,29 @@ class World(Dataset):
         return out
 
 
-class TiledWorld(World):
-    """The synthetic world as tiles that arrive over time: the ids listed in arrived.json beside
-    the GeoTIFF, or every tile."""
-
-    tiled = True
-
-    def __init__(self, path, **kw):
-        super().__init__(path, **kw)
-        self.listing = Path(path).with_name("arrived.json")
-        self.arrived: list[str] = []
-        self.refresh(force=True)
-
-    def refresh(self, force: bool = False) -> None:
-        every = Dataset.tile_ids(self)
-        ids = set(json.loads(self.listing.read_text())) if self.listing.exists() else set(every)
-        now = [t for t in every if t in ids]
-        if now != self.arrived:
-            self.arrived, self.epoch = now, self.epoch + 1
-
-    def tile_ids(self) -> list[str]:  # the rest of the tile methods follow it
-        return list(self.arrived)
-
-    def version(self, row0, col0, rows, cols) -> str:
-        return f"world|{self.epoch}"
-
-    def grid_spec(self) -> dict:
-        return {"side": int(self.side), "unit_m": float(self.unit_m)}
-
-
 class UnitMeans(Encoder):
-    """Each band's mean over a unit."""
+    """Each band's mean over a map pixel `unit_m` wide."""
 
     def __init__(self, ds: World):
         self.ds = ds
-        self._grid: np.ndarray | None = None
+        self.layout = Layout.over(ds.crs, ds.bounds, ds.unit_m)
+        self.calls: list[tuple[int, int, int, int]] = []
 
-    def grid(self) -> np.ndarray:
-        """(side, side, bands) of unit means, NaN off the imagery."""
-        if self._grid is None:
-            ds = self.ds
-            px, side = max(1, round(ds.unit_m / ds.res)), int(ds.side)
-            planes = ds.arr.reshape(-1, *ds.arr.shape[2:])  # every band of every date
-            b, h, w = planes.shape
-            full = np.full((b, side * px, side * px), np.nan, np.float32)
-            full[:, : min(h, side * px), : min(w, side * px)] = planes[:, : side * px, : side * px]
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)  # padding: all NaN
-                means = np.nanmean(full.reshape(b, side, px, side, px), axis=(2, 4))
-            self._grid = means.transpose(1, 2, 0).astype(np.float32)
-        return self._grid
-
-    def encode_all(self) -> np.ndarray:
-        g = self.grid()
-        return g.reshape(-1, g.shape[2])
-
-    def encode_box(self, row0, col0, rows, cols) -> np.ndarray:
-        g = self.grid()
-        out = np.full((rows, cols, g.shape[2]), np.nan, np.float32)
-        r0, c0 = max(row0, 0), max(col0, 0)
-        r1, c1 = min(row0 + rows, g.shape[0]), min(col0 + cols, g.shape[1])
+    def encode(self, row0, col0, rows, cols) -> np.ndarray:
+        self.calls.append((row0, col0, rows, cols))
+        ds = self.ds
+        px = max(1, round(ds.unit_m / ds.res))
+        planes = ds.arr.reshape(-1, *ds.arr.shape[2:])  # every band of every date
+        b, h, w = planes.shape
+        out = np.full((b, rows * px, cols * px), np.nan, np.float32)
+        r0, c0 = row0 * px, col0 * px
+        r1, c1 = min(r0 + rows * px, h), min(c0 + cols * px, w)
         if r1 > r0 and c1 > c0:
-            out[r0 - row0 : r1 - row0, c0 - col0 : c1 - col0] = g[r0:r1, c0:c1]
-        return out.reshape(-1, g.shape[2])
-
-    def version(self, row0, col0, rows, cols) -> str:
-        return f"means|{self.ds.version(row0, col0, rows, cols)}"
+            out[:, : r1 - r0, : c1 - c0] = planes[:, r0:r1, c0:c1]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # off the image: all NaN
+            means = np.nanmean(out.reshape(b, rows, px, cols, px), axis=(2, 4))
+        return means.reshape(b, rows * cols).T.astype(np.float32)
 
 
 class Forest(Trainer):
@@ -221,40 +176,40 @@ class Asker(Sampler):
 
 
 class Disputed(Sampler):
-    """Labeled units the map disagrees with, sent back once, up to half the batch."""
+    """Labeled places the map disagrees with, sent back once, up to half the batch."""
 
     def pick(self, ctx, n):
         df = ctx.labels
         if not len(df) or ctx.predicted_probs is None:
             return []
-        newest = df[~df["dropped"]].drop_duplicates("unit", keep="last")
-        newest = newest[
-            (newest["label"] >= 0) & newest["unit"].map(df["unit"].value_counts()).eq(1)
-        ]
-        units = newest["unit"].to_numpy(np.int64)
-        P = np.nan_to_num(np.asarray(ctx.predicted_probs[units], dtype=np.float32))
-        wrong = units[P.argmax(1) != newest["label"].to_numpy()]
-        return [Pick(int(u), hint="The map disagrees with this label.") for u in wrong][: n // 2]
+        key = ["lon", "lat"]
+        newest = df[~df["dropped"]].drop_duplicates(key, keep="last")
+        counts = df.groupby(key).size()
+        once = counts.loc[list(zip(newest["lon"], newest["lat"]))].to_numpy() == 1
+        newest = newest[(newest["label"] >= 0) & (newest["row"] >= 0) & once]
+        rows = newest["row"].to_numpy(np.int64)
+        P = np.nan_to_num(np.asarray(ctx.predicted_probs[rows], dtype=np.float32))
+        wrong = newest[P.argmax(1) != newest["label"].to_numpy()]
+        hint = "The map disagrees with this label."
+        return [Pick(a, b, hint=hint) for a, b in zip(wrong["lon"], wrong["lat"])][: n // 2]
 
 
 class LeastSure(Sampler):
-    """The least certain units."""
+    """The least certain mapped places."""
 
     def pick(self, ctx, n):
-        units = open_units(ctx)
-        if not len(units):
+        rows = open_rows(ctx)
+        if not len(rows):
             return []
-        unc, _ = scores(ctx, units)
-        return [Pick(int(u)) for u in units[np.argsort(-unc, kind="stable")][: 2 * n]]
+        unc, _ = scores(ctx, rows)
+        return [Pick(*ctx.places[r]) for r in rows[np.argsort(-unc, kind="stable")][: 2 * n]]
 
 
 def build(cfg) -> Pipeline:
     p = cfg["project"]
-    kind = TiledWorld if p.get("tiled") else World
-    data = kind(
+    data = World(
         cfg.image,
         unit_m=p.get("unit_m"),
-        tile_m=p.get("tile_m"),
         description=p.get("description", ""),
         stretch=p.get("stretch"),
     )

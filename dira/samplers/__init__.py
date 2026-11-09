@@ -3,9 +3,10 @@
 
 """Where to label next. The loop asks the pipeline's `Sampler`s, in order, for the places that
 fill the batch: `first` before any map, `pick` after each training step. A sampler returns
-`Pick`s, best first: a unit to label (`location`) or a region to search (`path`), each with an
-optional `hint`. DIRA keeps the first picks it can use until the batch is full: a unit with
-imagery, not queued and not picked already. Every task names the sampler that posted it."""
+`Pick`s, best first: a WGS84 place to label (`lon`, `lat`) or a region to search (`path`), each
+with an optional `hint`. DIRA keeps the first picks it can use until the batch is full: a place
+inside the region with imagery, not queued and not picked already. Every task names the sampler
+that posted it."""
 
 from __future__ import annotations
 
@@ -15,38 +16,46 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dira.domain import UnitMap, positions
-from dira.quadtree import parse
+from dira.dataset import Dataset, has_data, place
+from dira.quadtree import inside, parse
 
 if TYPE_CHECKING:
     import pandas as pd
 
     from dira.project import Project
 
+M_PER_DEG = 111_320.0
+FIRST_TRIES = 20  # random places drawn per slot before `first` gives up
+
 
 @dataclass
 class Pick:
-    """One label task for the next iteration: a unit (`location`, the row of `predicted_probs`
-    and `features`), or with no location a region to search (`path`, quadrant digits such as
-    "2/4"; "" is the whole region), where the labeler pins one unit. `hint` is an optional line
-    on what to look for."""
+    """One label task for the next iteration: a WGS84 place (`lon`, `lat`), or with no place a
+    region to search (`path`, quadrant digits such as "2/4"; "" is the whole region), where the
+    labeler pins a place. `hint` is an optional line on what to look for."""
 
-    location: int | None = None
+    lon: float | None = None
+    lat: float | None = None
     path: str = ""
     hint: str = ""
+
+    @property
+    def located(self) -> bool:
+        return self.lon is not None and self.lat is not None
 
 
 @dataclass(kw_only=True)
 class SampleContext:
-    """What a sampler sees. The arrays are indexed by unit, `x[units]`: over every unit, or on a
-    tiled grid lookups (`dira.domain`) that know the domain's units only. Before the first map
-    `predicted_probs` and `features` are None."""
+    """What a sampler sees. Row i of `predicted_probs` and `features` is the map pixel at
+    `places[i]`. Before the first map, and in a run that makes no map, the three are None."""
 
-    predicted_probs: Any  # (n_units, n_classes) the model's probabilities; NaN where unmapped
-    features: Any  # (n_units, d) the encoder's features
+    dataset: Dataset  # the pipeline's own imagery: its region, its `read`
+    places: Any  # (n, 2) WGS84 lon and lat of each mapped pixel
+    predicted_probs: Any  # (n, n_classes) the model's probabilities
+    features: Any  # (n, d) the encoder's features
     rng: np.random.Generator  # seeded per iteration: a deterministic sampler stays reproducible
-    labels: pd.DataFrame  # every label so far, older labels of a unit included (`dropped`)
-    project: Project | None = None  # the whole run: config, dataset, memory, agents; None in check
+    labels: pd.DataFrame  # every label so far; `row` is its row in `places`, -1 off them
+    project: Project | None = None  # the whole run: config, memory, agents; None in check
 
     def ask(self, prompt: str, schema: dict, image=None) -> dict | None:
         """One agent job on the run's coding CLI: `prompt` (with an optional `image` path), an
@@ -65,155 +74,165 @@ class SampleContext:
 class Sampler(ABC):
     """
     Provide `pick(ctx, n) -> list[Pick]`: places to label next, best first. Return `n` or more;
-    DIRA keeps the first `n` it can use and skips the rest: a unit without imagery, already
-    queued or already picked.
+    DIRA keeps the first `n` it can use and skips the rest: a place outside the region or without
+    imagery, already queued or already picked.
 
     A `dira.Pick` is one label task:
 
-    - `location`: a unit id, the row of `ctx.predicted_probs` and `ctx.features`, to label there.
-      A unit that has labels can be picked again; its labeler sees the earlier labels, and the
-      newest label wins.
-    - `path`: with no location, a region to search, as quadrant digits from the whole region
+    - `lon`, `lat`: a WGS84 place to label. `Pick(*ctx.places[i])` labels the map pixel of row
+      `i`. A place that has labels can be picked again (the same `lon` and `lat`, as `ctx.labels`
+      holds them); its labeler sees the earlier labels, and the newest label wins.
+    - `path`: with no place, a region to search, as quadrant digits from the whole region
       (1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; `"2/4"`; `""` is the whole region).
-      The labeler zooms in and pins one unit with `pin`.
+      The labeler zooms in and pins one place with `pin`.
     - `hint`: optional, the line the labeler reads on what to look for.
 
     Every task names the sampler that posted it (its class name).
 
-    The `ctx` argument is a `dira.SampleContext` with `predicted_probs` (`(n_units, n_classes)`,
-    NaN where nothing is mapped: argmax is the class, 1 minus the max the uncertainty), `features`,
-    `rng` (seeded for each iteration), `labels` (every label so far, one row each: `unit`, `label`,
-    `confidence`, `reason`, `iteration`, `dropped` for a unit's older labels, ...), and `project`:
-    the whole run, for anything else (config `project.k`, the dataset `project.pipeline.dataset`,
-    the trainer `project.pipeline.trainer`, memory, files). `ctx.ask(prompt, schema, image)` runs
-    one agent job on the run's CLI, for a sampler that needs a VLM; `ctx.capabilities` lists what
-    that job may do (`"web"`, from `[sampler] capabilities`), for its prompt. `project` is `None`
-    inside `check`, where a sampler that needs it returns nothing. Put a sampler's own settings,
-    such as a minimum distance, in its constructor. `dira.samplers.open_units(ctx)` lists the
-    unlabeled units a new task can go to.
+    The `ctx` argument is a `dira.SampleContext` with `places` (`(n, 2)` lon and lat of the
+    mapped pixels), `predicted_probs` (`(n, n_classes)`: argmax is the class, 1 minus the max the
+    uncertainty) and `features` (`(n, d)`), row for row; `dataset` (the pipeline's imagery);
+    `rng` (seeded for each iteration); `labels` (every label so far, one row each: `lon`, `lat`,
+    `label`, `confidence`, `reason`, `iteration`, `dropped` for a place's older labels, ..., and
+    `row`, its row in `places` or -1); and `project`: the whole run, for anything else (config
+    `project.k`, the trainer `project.pipeline.trainer`, memory, files).
+    `ctx.ask(prompt, schema, image)` runs one agent job on the run's CLI, for a sampler that
+    needs a VLM; `ctx.capabilities` lists what that job may do (`"web"`, from `[sampler]
+    capabilities`), for its prompt. `project` is `None` inside `check`, where a sampler that needs
+    it returns nothing. Put a sampler's own settings, such as a minimum distance, in its
+    constructor. `dira.samplers.open_rows(ctx)` lists the unlabeled rows a new task can go to.
 
     ```python
     from dira import Pick, Sampler
-    from dira.samplers import open_units
+    from dira.samplers import open_rows
 
 
     class Spread(Sampler):
         def pick(self, ctx, n):
-            units = open_units(ctx)
-            return [Pick(int(u)) for u in ctx.rng.permutation(units)[: 2 * n]]
+            rows = open_rows(ctx)
+            return [Pick(*ctx.places[r]) for r in ctx.rng.permutation(rows)[: 2 * n]]
     ```
 
     `Pipeline.samplers` is a list. The loop asks each sampler in order for the batch slots that
     remain. When there is no map, before the first one and in every iteration of a run without
-    a trainer, it calls `first(ctx, n)` instead of `pick`, with `predicted_probs` and `features`
-    None: the default picks random units with imagery. Override it for another first batch.
-    `dira.samplers.Sites` picks a fixed list of places. A run stops when its samplers return no
-    pick and no task is open.
+    a trainer, it calls `first(ctx, n)` instead of `pick`, with `places`, `predicted_probs` and
+    `features` None: the default picks random places with imagery in the region. Override it for
+    another first batch. `dira.samplers.Sites` picks a fixed list of places. A run stops when its
+    samplers return no pick and no task is open.
     """
 
     @abstractmethod
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]: ...
 
     def first(self, ctx: SampleContext, n: int) -> list[Pick]:
-        """Before any map: `n` random units with imagery."""
-        units = open_units(ctx)
-        return [Pick(int(u)) for u in ctx.rng.permutation(units)[:n]]
+        """Before any map: `n` random places with imagery in the region."""
+        return [Pick(lon, lat) for lon, lat in random_places(ctx, n)]
 
 
-def mapped_units(ctx: SampleContext) -> np.ndarray:
-    """The units with a prediction: every unit with imagery, or on a tiled grid the domain's;
-    none before any map."""
+def random_places(ctx: SampleContext, n: int) -> list[tuple[float, float]]:
+    """Up to `n` random WGS84 places inside the region's bounds that hold imagery; each draw
+    reads the labeled square, and at most FIRST_TRIES draws are made per place."""
+    from rasterio.warp import transform
+
+    ds = ctx.dataset
+    if ds.bounds is None or ds.crs is None or n <= 0:
+        return []
+    west, south, east, north = (float(v) for v in ds.bounds)
+    out: list[tuple[float, float]] = []
+    for _ in range(FIRST_TRIES * n):
+        if len(out) >= n:
+            break
+        x, y = ctx.rng.uniform(west, east), ctx.rng.uniform(south, north)
+        (lon,), (lat,) = transform(ds.crs, "EPSG:4326", [x], [y])
+        if has_data(ds, lon, lat):
+            out.append((float(lon), float(lat)))
+    return out
+
+
+def mapped_rows(ctx: SampleContext) -> np.ndarray:
+    """The rows with a prediction; none before any map."""
     P = ctx.predicted_probs
     if P is None:
         return np.zeros(0, dtype=np.int64)
-    if isinstance(P, UnitMap):
-        return P.units[np.isfinite(np.asarray(P.values[:, 0], dtype=np.float32))]
     return np.flatnonzero(np.isfinite(np.asarray(P[:, 0], dtype=np.float32)))
 
 
-def labeled_units(ctx: SampleContext) -> np.ndarray:
-    """Every unit that holds a label, older labels included."""
-    if not len(ctx.labels):
+def labeled_rows(ctx: SampleContext) -> np.ndarray:
+    """Every row that holds a label, older labels included."""
+    if not len(ctx.labels) or "row" not in ctx.labels:
         return np.zeros(0, dtype=np.int64)
-    return np.unique(ctx.labels["unit"].to_numpy(dtype=np.int64))
+    rows = ctx.labels["row"].to_numpy(dtype=np.int64)
+    return np.unique(rows[rows >= 0])
 
 
-def open_units(ctx: SampleContext) -> np.ndarray:
-    """The mapped units a new task can go to: unlabeled, and with the run at hand also among
-    the run's candidates (units with imagery) and not queued; before any map, every
-    candidate."""
-    units = mapped_units(ctx)
-    drop = labeled_units(ctx)
+def open_rows(ctx: SampleContext) -> np.ndarray:
+    """The mapped rows a new task can go to: unlabeled, and with the run at hand not queued."""
+    rows = mapped_rows(ctx)
+    drop = labeled_rows(ctx)
     p = ctx.project
-    if p is not None:
-        pool = np.asarray(p.candidates(), dtype=np.int64)
-        units = np.intersect1d(units, pool) if len(units) else pool  # no map yet: anywhere
-        drop = np.union1d(drop, sorted(p.memory().live_units()))
-    return units[~np.isin(units, drop)]
+    if p is not None and len(rows):
+        live = np.array(sorted(p.memory().live_places()), dtype=np.float64).reshape(-1, 2)
+        if len(live):
+            drop = np.union1d(drop, p.current_map().rows(live[:, 0], live[:, 1]))
+    return rows[~np.isin(rows, drop)]
+
+
+def label_keys(labels) -> set[tuple[float, float]]:
+    if not len(labels):
+        return set()
+    return {place(a, b) for a, b in zip(labels["lon"], labels["lat"])}
 
 
 class Sites(Sampler):
-    """Given places, WGS84 (lon, lat) points, labeled at the units they fall in, in order and
-    `batch_size` a round. A unit that has a label is not picked, also one from continue_from;
-    points off the imagery, or on a tile not arrived yet, are left out until they have imagery.
-    Put it first in `Pipeline.samplers` to label the places before the other samplers pick; as
-    the only sampler of a run without a trainer, the run labels the places and stops."""
+    """Given places, WGS84 (lon, lat) points, labeled in order, `batch_size` a round. A place
+    that has a label is not picked, also one from continue_from; places outside the region or
+    without imagery are left out. Put it first in `Pipeline.samplers` to label the places before
+    the other samplers pick; as the only sampler of a run without a trainer, the run labels the
+    places and stops."""
 
     def __init__(self, points):
         self.points = [(float(lon), float(lat)) for lon, lat in points]
 
-    def units(self, dataset) -> list[int]:
-        """The units with imagery that the points fall in, each once."""
-        units = [dataset.unit_of(lon, lat) for lon, lat in self.points]
-        units = [u for u in dict.fromkeys(units) if u is not None]
-        return [u for u, ok in zip(units, dataset.valid_at(units)) if ok]
+    def places(self, dataset) -> list[tuple[float, float]]:
+        """The points inside the region with imagery, each once."""
+        keys = list(dict.fromkeys(place(lon, lat) for lon, lat in self.points))
+        return [p for p in keys if inside(dataset, *p) and has_data(dataset, *p)]
 
     def first(self, ctx: SampleContext, n: int) -> list[Pick]:
-        if ctx.project is None:  # inside `check`, which maps the points itself
-            return []
-        done = set(labeled_units(ctx).tolist())  # units asked again: a tile may have arrived
-        return [Pick(u) for u in self.units(ctx.project.pipeline.dataset) if u not in done]
+        done = label_keys(ctx.labels)
+        return [Pick(*p) for p in self.places(ctx.dataset) if p not in done]
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         return self.first(ctx, n)
 
 
-def scores(ctx: SampleContext, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(uncertainty, predicted class) of `units`: 1 - the top probability, and its class."""
-    P = np.asarray(ctx.predicted_probs[units], dtype=np.float32).reshape(len(units), -1)
+def scores(ctx: SampleContext, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(uncertainty, predicted class) of `rows`: 1 - the top probability, and its class."""
+    P = np.asarray(ctx.predicted_probs[rows], dtype=np.float32).reshape(len(rows), -1)
     return 1.0 - P.max(1), P.argmax(1)
 
 
+def meters(places: np.ndarray) -> np.ndarray:
+    """(n, 2) WGS84 places as local meters (equirectangular around their mean latitude), for
+    distances of up to a few kilometers."""
+    p = np.asarray(places, dtype=np.float64).reshape(-1, 2)
+    k = np.cos(np.radians(np.nanmean(p[:, 1]) if len(p) else 0.0))
+    return np.stack([p[:, 0] * M_PER_DEG * k, p[:, 1] * M_PER_DEG], 1)
+
+
 def spacing(ctx: SampleContext, min_sep_m: float | None) -> tuple[Any, float]:
-    """(unit centres, least distance) for spacing a batch: `min_sep_m`, else the run's
-    `[advanced] min_sep_m`; no spacing without the run."""
+    """(row positions in meters, least distance) for spacing a batch: `min_sep_m`, else the
+    run's `[advanced] min_sep_m`; no spacing without the run or before a map."""
     p = ctx.project
-    if p is None or p.pipeline.unit_xy is None:
+    if p is None or ctx.places is None:
         return None, 0.0
     sep = p.k.get("min_sep_m") if min_sep_m is None else min_sep_m
-    return p.pipeline.unit_xy, float(sep or 0.0)
+    return meters(ctx.places), float(sep or 0.0)
 
 
 def name_of(sampler) -> str:
     """How tasks name the sampler that posted them."""
     return type(sampler).__name__
-
-
-class Pool:
-    """Units in a sorted pool and which of them are still free. It never holds an array over
-    every unit, so it serves grids too large for one."""
-
-    def __init__(self, pool: np.ndarray):
-        self.pool = np.unique(np.asarray(pool, dtype=np.int64))
-        self.free = np.ones(len(self.pool), dtype=bool)
-
-    def drop(self, units) -> None:
-        pos, hit = positions(self.pool, units)
-        self.free[pos[hit]] = False
-
-    def __contains__(self, unit) -> bool:
-        pos, hit = positions(self.pool, [unit])
-        return bool(hit[0] and self.free[pos[0]])
 
 
 def picks_of(sampler: Sampler, ctx: SampleContext, n: int) -> list[Pick]:
@@ -224,22 +243,17 @@ def picks_of(sampler: Sampler, ctx: SampleContext, n: int) -> list[Pick]:
 def fill(
     samplers,
     ctx: SampleContext,
-    pool: np.ndarray | None,
     n: int,
     queued=(),
     returned: dict[str, int] | None = None,
 ) -> list[tuple[str, Pick]]:
     """The batch as (sampler name, pick): each sampler in turn is asked for the slots the ones
-    before left, and DIRA keeps the first of its picks it can use. A unit pick needs a unit of
-    `pool` that is not queued and not picked already; with no pool, a unit with imagery, checked
-    pick by pick. A region pick needs a quadtree path.
-    `returned`, if given, gets how many picks each sampler that was asked returned."""
-    taken = {int(u) for u in queued}
-    free = Pool(pool) if pool is not None else None
-    if free is None:
-        if ctx.project is None:
-            raise ValueError("checking picks without a pool requires a project")
-        ds = ctx.project.pipeline.dataset
+    before left, and DIRA keeps the first of its picks it can use. A place pick needs a place
+    inside the region with imagery (one small read) that is not queued (`queued` holds place
+    keys) and not picked already. A region pick needs a quadtree path. `returned`, if given, gets
+    how many picks each sampler that was asked returned."""
+    ds = ctx.dataset
+    taken: set[tuple[float, float]] = set(queued)
     out: list[tuple[str, Pick]] = []
     for s in samplers:
         if len(out) >= n:
@@ -253,16 +267,13 @@ def fill(
                 break
             if not isinstance(p, Pick):
                 raise TypeError(f"{name}.pick returned {type(p).__name__}; return Pick items")
-            if p.location is None:
+            if not p.located:
                 parse(p.path)
-            else:
-                u = int(p.location)
-                if u in taken:
-                    continue
-                if free is not None and u not in free:
-                    continue
-                if free is None and not (0 <= u < ds.n_units and ds.valid_at([u])[0]):
-                    continue
-                taken.add(u)
-            out.append((name, p))
+                out.append((name, p))
+                continue
+            key = place(p.lon, p.lat)
+            if key in taken or not inside(ds, *key) or not has_data(ds, *key):
+                continue
+            taken.add(key)
+            out.append((name, Pick(key[0], key[1], p.path, p.hint)))
     return out

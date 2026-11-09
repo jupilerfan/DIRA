@@ -37,8 +37,6 @@ HEAVY = (
     "test_check.py",
     "test_dataset_contract.py",
     "test_train.py",
-    "test_valid_mask.py",
-    "test_tiles.py",
 )
 TESTS = Path(__file__).parent
 CLIS = ("copilot", "claude", "codex")
@@ -94,7 +92,7 @@ def no_real_cli(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(scope="session")
 def world(tmp_path_factory) -> Path:
-    """A 256 px hue-coded GeoTIFF: 64 x 64 units of 4 px at 10 m, 16 tiles."""
+    """A 256 px hue-coded GeoTIFF at 2.5 m: 64 x 64 map pixels of 10 m, one window."""
     from tests.fixtures.parts import make_world
 
     return make_world(tmp_path_factory.mktemp("world") / "demo.tif", size=256)

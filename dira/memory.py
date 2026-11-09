@@ -3,16 +3,16 @@
 
 """Spatial memory: one append-only memory.jsonl per project, replayed into records under a lock.
 
-Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path "",
-creator `system`), notes agents leave for the agents after them, and `label` tasks that go open,
-claimed, done: at a unit, or in a region where the labeler pins a unit. A task's creator is the
-sampler that posted it, and its `iteration` is the one that labels it. A record is its events:
-the `add`, every `reopen` (a unit that comes back as a task), `claim`, `release`, `locate` and
-`done`; kind, meta, status and holder are read off them. Every write replays the log under an
-exclusive lock, checks, then appends, so a write is atomic across the tool server's threads and
-the harness. The harness claims each task for the job it starts. The `read_memory`, `pin` and
-`write_memory` tools are built here; the region views behind `read(path=...)` and the x/y pin of
-`pin` live in `dira.spatial`.
+Every record has a quadtree `path`, a `kind`, a `creator` and an `iteration`: the brief (path
+"", creator `system`), notes agents leave for the agents after them, and `label` tasks that go
+open, claimed, done: at a place (WGS84 lon and lat), or in a region where the labeler pins a
+place. A task's creator is the sampler that posted it, and its `iteration` is the one that
+labels it. A record is its events: the `add`, every `reopen` (a place that comes back as a
+task), `claim`, `release`, `locate` and `done`; kind, meta, status and holder are read off them.
+Every write replays the log under an exclusive lock, checks, then appends, so a write is atomic
+across the tool server's threads and the harness. The harness claims each task for the job it
+starts. The `read_memory`, `pin` and `write_memory` tools are built here; the region views
+behind `read(path=...)` and the x/y pin of `pin` live in `dira.spatial`.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from dira.dataset import place
 from dira.quadtree import CENSUS_ZOOM, census, depth, join, parse
 
 PATH = "memory.jsonl"
@@ -38,11 +39,9 @@ DIGEST_NOTES = 30  # newest notes shown by the plain `read_memory()` call
 DIGEST_LINES = 60  # records shown by a scoped `read_memory(path=...)` call
 REASON_CHARS = 160  # of an earlier label's reason
 FIELDS = (
-    ("unit", "unit: {}"),
-    ("tile", "tile: {}"),
-    ("path", "path: {}"),
     ("lon", "lon: {:.5f}"),
     ("lat", "lat: {:.5f}"),
+    ("path", "path: {}"),
     ("found_by", "found by: {}"),
     ("hint", "hint: {}"),
 )
@@ -75,9 +74,15 @@ class Record:
     path: str
     creator: str
     text: str = ""
-    unit: int | None = None
+    lon: float | None = None
+    lat: float | None = None
     events: list[dict] = field(default_factory=list)  # every op on the record, in log order
     retracted: bool = False  # withdrawn by the user: kept for its id, hidden from every query
+
+    @property
+    def at(self) -> tuple[float, float] | None:
+        """The task's place, or None for a region task not pinned yet."""
+        return None if self.lon is None or self.lat is None else (self.lon, self.lat)
 
     @property
     def history(self) -> list[dict]:
@@ -121,12 +126,14 @@ class Record:
 def _apply(st: dict[str, Record], r: dict, n: int) -> None:
     ev = {k: v for k, v in r.items() if k != "id"} | {"n": n}
     if r["op"] == "add":
-        rec = Record(r["id"], r.get("path") or "", r["creator"], r.get("text") or "", r.get("unit"))
+        rec = Record(r["id"], r.get("path") or "", r["creator"], r.get("text") or "")
+        rec.lon, rec.lat = r.get("lon"), r.get("lat")
         st[r["id"]] = rec
     else:
         rec = st[r["id"]]
         if r["op"] == "locate":
-            rec.unit, rec.path = int(r["unit"]), r.get("path") or rec.path
+            rec.lon, rec.lat = float(r["lon"]), float(r["lat"])
+            rec.path = r.get("path") or rec.path
         elif r["op"] in ("reopen", "edit") and r.get("text"):
             rec.text = r["text"]
         elif r["op"] == "retract":
@@ -198,12 +205,13 @@ class Memory:
 
     # ---- harness side
     @staticmethod
-    def _add(st, kind, path, creator, iteration, text, unit, meta) -> dict:
+    def _add(st, kind, path, creator, iteration, text, at, meta) -> dict:
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind!r}")
         rec = {"op": "add", "id": f"M{len(st) + 1:04d}", "kind": kind, "path": path}
         rec |= {"creator": creator, "iteration": int(iteration), "text": text or ""}
-        return rec | {"unit": None if unit is None else int(unit), "meta": meta or {}}
+        lon, lat = (None, None) if at is None else place(*at)
+        return rec | {"lon": lon, "lat": lat, "meta": meta or {}}
 
     def add(
         self,
@@ -212,25 +220,25 @@ class Memory:
         creator: str,
         iteration: int,
         text: str = "",
-        unit: int | None = None,
+        at: tuple[float, float] | None = None,
         meta: dict | None = None,
     ) -> str:
-        """A record; for a task, `iteration` is the one that labels it."""
+        """A record; for a task, `iteration` is the one that labels it and `at` its place."""
         _, written = self._mutate(
-            lambda st: [self._add(st, kind, path, creator, iteration, text, unit, meta)]
+            lambda st: [self._add(st, kind, path, creator, iteration, text, at, meta)]
         )
         return written[0]["id"]
 
     def add_answered(
-        self, tasks: list[tuple[str, int, dict, str]], by: str, iteration: int
+        self, tasks: list[tuple[str, tuple[float, float], dict, str]], by: str, iteration: int
     ) -> list[str]:
-        """Tasks `(path, unit, meta, answer)` posted, claimed and done by `by` in one write: the
+        """Tasks `(path, place, meta, answer)` posted, claimed and done by `by` in one write: the
         labels a run carries over from another."""
 
         def go(st):
             out = []
-            for i, (path, unit, meta, text) in enumerate(tasks):
-                rec = self._add(st, TASK, path, by, iteration, "", unit, meta)
+            for i, (path, at, meta, text) in enumerate(tasks):
+                rec = self._add(st, TASK, path, by, iteration, "", at, meta)
                 rec["id"] = tid = f"M{len(st) + 1 + i:04d}"  # st grows only after go returns
                 out += [rec, {"op": "claim", "id": tid, "by": by}]
                 out.append({"op": "done", "id": tid, "by": by, "text": text})
@@ -312,12 +320,12 @@ class Memory:
         recs = self.records(st)
         return shallowest([x for x in recs if (p := parse(x.path))[: len(q)] == q[: len(p)]])
 
-    def by_unit(self, st: dict[str, Record] | None = None) -> dict[int, Record]:
-        return {int(x.unit): x for x in self.records(st) if x.task and x.unit is not None}
+    def by_place(self, st: dict[str, Record] | None = None) -> dict[tuple[float, float], Record]:
+        return {place(*x.at): x for x in self.records(st) if x.task and x.at is not None}
 
-    def live_units(self, st: dict[str, Record] | None = None) -> set[int]:
-        """Units with an open or claimed task."""
-        return {int(x.unit) for x in self.tasks("open", "claimed", st=st) if x.unit is not None}
+    def live_places(self, st: dict[str, Record] | None = None) -> set[tuple[float, float]]:
+        """Places with an open or claimed task."""
+        return {place(*x.at) for x in self.tasks("open", "claimed", st=st) if x.at is not None}
 
     def held(self, job: str, st: dict[str, Record] | None = None) -> Record | None:
         return next((x for x in self.tasks("claimed", st=st) if x.by == job), None)
@@ -341,27 +349,30 @@ class Memory:
                     best[job] = (n, rec)
         return {job: rec for job, (_, rec) in sorted(best.items())}
 
-    def unit_of_jobs(self, st: dict[str, Record] | None = None) -> dict[str, int]:
-        return {j: int(x.unit) for j, x in self.claims(st).items() if x.unit is not None}
+    def place_of_jobs(self, st: dict[str, Record] | None = None) -> dict[str, tuple]:
+        return {j: x.at for j, x in self.claims(st).items() if x.at is not None}
 
     # ---- agent side
-    def locate(self, id: str, by: str, unit: int, path: str, meta: dict) -> Record:
+    def locate(self, id: str, by: str, lon: float, lat: float, path: str, meta: dict) -> Record:
+        key = place(lon, lat)
+
         def go(st):
             rec = st.get(id)
             if rec is None or rec.status != "claimed" or rec.by != by:
                 raise ToolError(f"{id} is not a task you hold")
-            if rec.unit is not None:
-                raise ToolError(f"{id} already sits at unit {rec.unit}")
-            other = self.by_unit(st).get(int(unit))
+            if rec.at is not None:
+                raise ToolError(f"{id} already sits at lon {rec.lon}, lat {rec.lat}")
+            other = self.by_place(st).get(key)
             if other is not None:
-                raise ToolError(f"unit {unit} already has task {other.id}; look elsewhere")
-            return [{"op": "locate", "id": id, "unit": int(unit), "path": path, "meta": meta}]
+                raise ToolError(f"that place already has task {other.id}; look elsewhere")
+            op = {"op": "locate", "id": id, "lon": key[0], "lat": key[1]}
+            return [op | {"path": path, "meta": meta}]
 
         return self._mutate(go)[0][id]
 
     # ---- rendering
     def fields(self, rec: Record) -> list[tuple[str, str]]:
-        meta = {"unit": rec.unit, "path": rec.path or "whole"} | rec.meta
+        meta = {"path": rec.path or "whole", "lon": rec.lon, "lat": rec.lat} | rec.meta
         have = [(k, fmt) for k, fmt in FIELDS if meta.get(k) is not None]
         pairs = [fmt.format(meta[k]).partition(": ") for k, fmt in have]
         return [(label, value) for label, _, value in pairs]
@@ -391,17 +402,13 @@ class Memory:
         return "\n".join(lines)
 
 
-def where(rec: Record, ds, earlier: Callable[[int], list[str]]) -> str:
+def where(rec: Record, ds, earlier: Callable[[float, float], list[str]]) -> str:
     """The task's site and view as the labeler reads them, with the site's earlier labels."""
     view = f'path "{rec.path}"' if rec.path else 'path "" (the whole region)'
-    if rec.unit is None:
+    if rec.at is None:
         return f"No site yet. Your view: {view}; `read` it, then `pin` a spot with x and y."
-    ll = ds.lonlat(int(rec.unit))
-    site = f"unit {rec.unit}"
-    if ll is not None:
-        site += f", lon {ll[0]:.5f}, lat {ll[1]:.5f}"
-    out = f"Your site: {site}. Your view: {view}."
-    before = earlier(int(rec.unit))
+    out = f"Your site: lon {rec.lon:.5f}, lat {rec.lat:.5f}. Your view: {view}."
+    before = earlier(*rec.at)
     if before:
         out += "\nEarlier labels at your site, oldest first; decide from the imagery:\n"
         out += "\n".join(before)
@@ -412,7 +419,7 @@ def briefing(
     mem: Memory,
     job: str,
     ds,
-    earlier: Callable[[int], list[str]],
+    earlier: Callable[[float, float], list[str]],
     st: dict[str, Record] | None = None,
 ) -> list[str]:
     """What a labeler's prompt carries and the digest refreshes: the brief and the job's task."""
@@ -428,27 +435,27 @@ def briefing(
 def tools(
     mem: Memory,
     job: str,
-    bind: Callable[[int], None],
+    bind: Callable[[float, float], None],
     *,
     ds,
     classes: list[str],
     labels: Callable[[], tuple],
-    earlier: Callable[[int], list[str]],
+    earlier: Callable[[float, float], list[str]],
     iteration: int,
     locate: Callable[[Record, float | None, float | None], Record],
 ) -> dict[str, Callable]:
     """The memory tools of one job. `locate(record, x, y)` pins a held region task at a spot of
-    the latest view the job read (`dira.spatial.Explorer.locate`); `earlier(unit)` gives the
-    unit's earlier labels, one line each."""
-    n = depth(int(ds.side))
+    the latest view the job read (`dira.spatial.Explorer.locate`); `earlier(lon, lat)` gives the
+    place's earlier labels, one line each."""
+    n = depth(ds)
 
     def digest(st: dict[str, Record]) -> str:
         """The plain `read_memory()` reply: the prompt's briefing refreshed, plus the label
         census and the newest notes."""
         out = briefing(mem, job, ds, earlier, st)
-        units, codes = labels()
+        places, codes = labels()
         out.append(f"# Labels by zoom-{CENSUS_ZOOM} view (paths of {CENSUS_ZOOM} digits)")
-        out += census(ds, units, codes, classes)
+        out += census(ds, places, codes, classes)
         notes = mem.notes(st)
         newest = sorted(notes, key=lambda x: x.id)[-DIGEST_NOTES:]
         older = len(notes) - len(newest)
@@ -501,8 +508,8 @@ def tools(
         if rec is None:
             raise ToolError("you hold no task")
         rec = locate(rec, x, y)
-        if rec.unit is not None:
-            bind(int(rec.unit))
+        if rec.at is not None:
+            bind(*rec.at)
         return f"pinned {rec.id}\n" + mem.render(rec) + "\n" + where(rec, ds, earlier)
 
     def write_memory(text: str, path: str) -> str:

@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""An example Dataset: one GeoTIFF as a square grid of units, read from a tiled and overviewed
+"""An example Dataset: one GeoTIFF, read at any place from a tiled and overviewed
 copy.
 
 The GeoTIFF is static (one plane per band) or a time-major stack: T time steps x B bands, plane
@@ -31,14 +31,7 @@ from rasterio.windows import Window
 
 from dira.core import part_path
 from dira.dataset import Dataset, span
-from dira.grid import (  # noqa: F401  (MIN_SIDE: for tiles.py)
-    MIN_SIDE,
-    Grid,
-    grid_for,
-    side_for,
-    tile_units_for,
-    tile_units_from,
-)
+from dira.layout import Layout
 
 COG = {
     "driver": "COG",
@@ -49,7 +42,6 @@ COG = {
 }
 CODECS = ({"COMPRESS": "ZSTD", "LEVEL": 9, "PREDICTOR": 2}, {"COMPRESS": "DEFLATE", "PREDICTOR": 2})
 UNIT_PX_MIN, UNIT_PX_MAX = 1, 64
-VALID_SHARE = 0.5
 STRETCH_PX = 512
 ROWS_PER_WRITE = 1024
 PIXEL_STATS = 3  # features per plane from the pixel encoder: mean, std, neighbour mean
@@ -178,20 +170,6 @@ def read_box(
         win = Window.from_slices((r0, r1), (c0, c1))
         out[:, r0 - row0 : r1 - row0, c0 - col0 : c1 - col0] = src.read(indexes, window=win)
     return out
-
-
-def valid_mask(src, grid: Grid, plane: int) -> np.ndarray | None:
-    """Units with at least half their pixels imaged in `plane` (1-based); None when that is
-    every unit. The share is over the unit's pixels inside the raster (a boundless mask read
-    would come back as booleans, losing the share)."""
-    h, w = grid.h_units, grid.w_units
-    m = src.read_masks(plane, out_shape=(h, w), resampling=Resampling.average)
-    ok = m >= 255 * VALID_SHARE
-    if h == w == grid.side and bool(ok.all()):
-        return None
-    valid = np.zeros((grid.side, grid.side), dtype=bool)
-    valid[:h, :w] = ok
-    return valid.ravel()
 
 
 def thumb_shape(src, n: int) -> tuple[int, int, int]:
@@ -458,7 +436,6 @@ class RasterDataset(Dataset):
         image: Path | str,
         unit_m: float | None = None,
         *,
-        tile_m: float | None = None,
         bands: Sequence[str] | None = None,
         times: Sequence[str] | None = None,
         true_color: Sequence[str] | None = None,
@@ -480,12 +457,6 @@ class RasterDataset(Dataset):
         self.unit_m = float(self.unit_px * res)
         names = self._layout(src, bands, times, true_color, nodata)
         self._view_t = int(self.choose_view())
-        self.grid = grid_for(
-            self.width, self.height, self.unit_px, tile_units_from(tile_m, self.unit_m)
-        )
-        self.side, self.tiles_side = self.grid.side, self.grid.tiles_side
-        self.valid = valid_mask(src, self.grid, self.plane_index(self._view_t, 0))
-        self.unit_transform = self.transform @ Affine.scale(self.unit_px)
         self._set_stretch(stretch)
         self.description = describe(
             src,
@@ -708,5 +679,8 @@ class RasterDataset(Dataset):
             canvas[:, oy0 : oy0 + h, ox0 : ox0 + w] = self.planes_masked(arr)
         return canvas.reshape(-1, self.n_bands, out_px, out_px)
 
-    def grid_shape(self) -> tuple[int, int]:
-        return (self.grid.h_units, self.grid.w_units)
+    def layout(self) -> Layout:
+        """Map pixels of `unit_px` input pixels a side over the image, from its top-left."""
+        px = self.unit_px
+        h, w = math.ceil(self.height / px), math.ceil(self.width / px)
+        return Layout(self.crs, self.transform * Affine.scale(px), h, w)

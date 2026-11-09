@@ -6,6 +6,32 @@ All notable changes to DIRA are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- DIRA lays no grid over the imagery (#47). Labels, picks, tasks and memory records name WGS84
+  places (`lon`, `lat`) instead of unit ids, and `Pick(lon, lat)` replaces `Pick(location)`.
+  A `Dataset` needs only its bands, `unit_m` (the side of the labeled square), a region (`crs`,
+  `bounds`) and `read`; it may be of any size.
+- The `read` tool has no width cap: every image asks the dataset for 448 px a side, so wide
+  views come from overviews. `min_zoom` is gone.
+- DIRA looks for imagery only at the places it uses, with one small read (`has_data`); the
+  validity mask over every unit is gone.
+- The encoder sets the map's pixels: `Encoder.layout` (a `dira.Layout`) and
+  `encode(row0, col0, rows, cols)` replace `encode_all` and `encode_box`. An optional
+  `windows(iteration, rng)` chooses the windows an iteration maps, every window by default; each
+  window's features are kept in the run. `dira export --full` maps every window.
+- Samplers see the iteration's map row for row (`ctx.places`, `ctx.predicted_probs`,
+  `ctx.features`), with `open_rows` in place of `open_units` and each label's `row`.
+- `continue_from` needs the same classes, not the same grid; notes carry over only when both
+  runs cover the same region. Runs made before this change are refused.
+
+### Removed
+
+- Tiled datasets (`tiled`, `tile_m`, `tile_ids` and the other tile methods), `[project]
+  max_tiles` and `cache_gb`, the tile ranking, `dira.grid`, `dira.tilerank`, `dira.tilestore`,
+  and the example tiled dataset. Read many files as one image through a GDAL VRT or a dataset
+  that picks the files a read needs.
+
 ### Added
 
 - `[labeler] capabilities` in config.toml (set by `setup(labeler_capabilities=...)`
@@ -18,14 +44,13 @@ All notable changes to DIRA are listed here. The format follows
   which have no DIRA tools: `web` or nothing, `web` by default. `SampleContext.capabilities`
   lists it, and the example judge says it may search the web only when it can.
 - `dira.samplers.Sites(points)`: a sampler that labels given WGS84 points, a batch per
-  iteration, and skips units that already have a label, also ones from `continue_from`. `check`
-  reports how many sites fall on units with imagery and warns when the caps leave some
-  unlabeled.
+  iteration, and skips places that already have a label, also ones from `continue_from`.
+  `check` reports how many sites lie in the region with imagery and warns when the caps leave
+  some unlabeled.
 - `Pipeline.encoder` and `Pipeline.trainer` are optional, as a pair: a pipeline with neither
   only labels. Its run skips `train`, makes no map and writes no `map.tif`, and the samplers get
   `first` every iteration.
-- A run stops when its samplers return no pick and no task is open. On a tiled grid, a run
-  without a map may pick on every arrived tile; `max_tiles` caps only the tiles a run maps.
+- A run stops when its samplers return no pick and no task is open.
 - A trial ignores the big run's `[advanced]` `batch_size`, `workers`, `n_max` and `max_iters`,
   so only its own `iters` and `labelers` size it.
 - `dira.Annotator`: what a labeler is asked to make of its task (`instructions`), the schema

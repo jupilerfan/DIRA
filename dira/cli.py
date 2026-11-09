@@ -57,7 +57,6 @@ def inspect(paths: tuple[str, ...]) -> None:
 @click.option("--classes", help="Class names, separated by commas.")
 @click.option("--description", help="Saved as [project] description.")
 @click.option("--unit-m", type=float)
-@click.option("--tile-m", type=float, help="Tile width in meters.")
 @click.option("--labelers", type=int)
 @click.option("--max-iters", type=int)
 @click.option("--colors", help="Hex colors, separated by commas.")
@@ -184,13 +183,15 @@ def stop(home: str | None) -> None:
 @click.option("--project", "root", required=True, type=click.Path(exists=True, file_okay=False))
 @click.option("--iteration", "t", type=int)
 @click.option("--out", type=click.Path(file_okay=False))
-def export(root: str, t: int | None, out: str | None) -> None:
+@click.option("--full", is_flag=True, help="Map every window of the layout with the model.")
+def export(root: str, t: int | None, out: str | None, full: bool) -> None:
     """Write map.tif, labels.geojson, report.md, and diagnostics.html for an iteration (the latest
-    by default)."""
+    by default). With --full, map.tif covers every window of the encoder's layout, not only the
+    windows the iteration mapped."""
     from dira import export as _export
     from dira.project import Project
 
-    _echo(_export.export(Project(Path(root)), t, Path(out) if out else None))
+    _echo(_export.export(Project(Path(root)), t, Path(out) if out else None, full))
 
 
 if __name__ == "__main__":

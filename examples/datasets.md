@@ -71,5 +71,5 @@ Sentinel-1 shows the false-colour option: set `true_color = ("vv", "vh", "vv")`.
 For data that is not one GeoTIFF, subclass `dira.Dataset` directly: declare `description`,
 `bands` and `unit_m`, and implement `read(lon, lat, width_m, bands=None, times=None, px=None)`.
 A secondary dataset (a basemap, another period or region) needs nothing more; the pipeline's own
-imagery also declares `crs` and `bounds` (west, south, east, north), and DIRA lays the map's grid
-over them. The `dira://contracts` resource has a complete example.
+imagery also declares `crs` and `bounds` (west, south, east, north), the region the labelers'
+views split; DIRA lays no grid over it. The `dira://contracts` resource has a complete example.

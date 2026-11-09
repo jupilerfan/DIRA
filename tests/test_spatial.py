@@ -1,7 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The labelers' quadtree: paths, center units, region reads, the rendered view, the pin."""
+"""The labelers' quadtree over the region's bounds: paths, places, region reads, the rendered
+view, the pin."""
 
 import copy
 from types import SimpleNamespace
@@ -11,13 +12,28 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
 from dira import quadtree, read, spatial
+from dira.core import place
 from dira.memory import Memory
 from dira.quadtree import box, depth, join, parse
 from tests.fixtures import is_red, png_array
 
+SIDE = 64  # the world's 640 m square in 10 m labeled squares
+
+
+def center(ds, u: int) -> tuple[float, float]:
+    """The WGS84 centre of square `u` (row-major) of the world's 64 x 64 squares."""
+    row, col = divmod(u, SIDE)
+    return quadtree.lonlat_of(ds, (col + 0.5) / SIDE, (row + 0.5) / SIDE)
+
+
+def region(side: int):
+    return SimpleNamespace(
+        name="r", crs="EPSG:32618", bounds=(0.0, 0.0, side * 10.0, side * 5.0), unit_m=10.0
+    )
+
 
 def test_depth_and_path_math():
-    assert [depth(s) for s in (64, 40, 704, 1000, 8)] == [3, 2, 6, 7, 1]
+    assert [depth(region(s)) for s in (64, 40, 704, 1000, 8)] == [3, 2, 6, 7, 1]
     assert box("") == (0, 0, 1, 1) and box("2") == (0.5, 0, 1, 0.5) and box("3") == (0, 0.5, 0.5, 1)
     assert box("2/4/1") == (0.75, 0.25, 0.875, 0.375)
     assert parse(" 2 / 4 ") == (2, 4) and join((2, 4, 1)) == "2/4/1" and parse("") == ()
@@ -26,15 +42,12 @@ def test_depth_and_path_math():
             parse(bad)
 
 
-def test_census_and_path_of_unit(synthetic_project):
+def test_census_and_path_at(synthetic_project):
     ds = synthetic_project.pipeline.dataset
-    assert (
-        quadtree.path_of_unit(ds, 260, 3) == "1/1/1"
-        and quadtree.path_of_unit(ds, 60 * 64 + 60, 2) == "4/4"
-    )
-    lines = quadtree.census(
-        ds, np.array([260, 261, 60 * 64 + 60]), np.array([0, 0, 2]), ["a", "b", "c"]
-    )
+    assert quadtree.path_at(ds, *center(ds, 260), 3) == "1/1/1"
+    assert quadtree.path_at(ds, *center(ds, 60 * 64 + 60), 2) == "4/4"
+    places = np.array([center(ds, u) for u in (260, 261, 60 * 64 + 60)])
+    lines = quadtree.census(ds, places, np.array([0, 0, 2]), ["a", "b", "c"])
     assert lines[0] == "1/1: 2 labels (a 2)" and lines[1] == "4/4: 1 labels (c 1)"
     assert lines[2] == "14 of the 16 views hold no label yet"
 
@@ -51,7 +64,6 @@ def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_project
 def test_read_tool_with_views_does_not_read_imagery(synthetic_project, monkeypatch):
     p = synthetic_project
     ds = p.pipeline.dataset
-    ds.__dict__.pop("valid", None)
     calls = []
     original = ds.read
 
@@ -98,7 +110,7 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
     doc = ex.doc(False)
     assert doc.startswith("path: a view of the region") and "12 views" in doc
     assert "drop digits to zoom out" in doc and "x and y" in doc
-    lid = m.add("label", "1/1/1", "system", 0, unit=260)
+    lid = m.add("label", "1/1/1", "system", 0, at=center(p.pipeline.dataset, 260))
     lab = spatial.Explorer(p, p.pipeline, m, "j0_01")
     m.claim(lid, "j0_01")
     cap, img = lab.view("1/1/1")
@@ -123,32 +135,26 @@ def test_captions_count_notes_only_for_a_run_with_memory(synthetic_project):
 
 def test_view_with_a_map_and_the_pin(synthetic_project):
     p = synthetic_project
-    pipeline = p.pipeline
-    rng = np.random.default_rng(0)
-    it = p.it_dir(0)
-    np.save(it / "map_class.npy", rng.integers(0, 4, pipeline.n_units).astype(np.int16))
-    np.save(it / "uncertainty.npy", rng.random(pipeline.n_units).astype(np.float32))
+    ds = p.pipeline.dataset
     p.meta["iteration"] = 1
     gid, m, ex = _explorer(p, "j1_00", "water")
     cap, img = ex.view()
     assert png_array(img.data).shape == (448, 448, 3)  # imagery only: no view shows the map
     rec = m.state()[gid]
-    sid = m.add("label", "1/1/1", "system", 1, unit=5, meta={"tile": "r0c0"})
+    sid = m.add("label", "1/1/1", "system", 1, at=center(ds, 5))
     seed = m.state()[sid]
-    with pytest.raises(ToolError, match="already sits at unit 5"):
+    with pytest.raises(ToolError, match="already sits at a place"):
         ex.locate(seed, 50.0, 50.0)
     with pytest.raises(ToolError, match="both x and y"):
         ex.locate(rec, 50.0, None)
     with pytest.raises(ToolError, match="both x and y"):
         ex.locate(rec, 120.0, 50.0)
-    g = quadtree.unit_grid(pipeline.dataset, "")
-    spot = int(g[int(0.25 * g.shape[0]), int(0.75 * g.shape[1])])
-    located = ex.locate(rec, 75.0, 25.0)  # zoom 0: a spot by percentages resolves to one unit
-    assert (
-        located.unit == spot and located.meta["x"] == 75.0 and located.meta["found_by"] == "j1_00"
-    )
+    spot = place(*quadtree.lonlat_of(ds, 0.75, 0.25))
+    located = ex.locate(rec, 75.0, 25.0)  # zoom 0: a spot by percentages is one place
+    assert located.at == spot and located.meta["x"] == 75.0
+    assert located.meta["found_by"] == "j1_00"
     assert "predicted" not in located.meta and "uncertainty" not in located.meta
-    assert located.path == quadtree.path_of_unit(pipeline.dataset, spot, 3)
+    assert located.path == quadtree.path_of_frac(0.75, 0.25, 3) == "2/4/1"  # exact on edges
     gid2, _, ex2 = _explorer(p, "j1_01")
     ex2.view()  # the whole region again: that spot is taken now
     with pytest.raises(ToolError, match="already has task"):
@@ -157,18 +163,25 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
         ex.locate(m.state()[gid], 10.0, 10.0)
     ex2.view("1/1")
     inner = ex2.locate(m.state()[gid2], 50.0, 50.0)
-    assert inner.unit in quadtree.unit_grid(pipeline.dataset, "1/1")
-    assert m.state()[gid2].unit == inner.unit
+    middle = place(*quadtree.lonlat_of(ds, 0.125, 0.125))  # the centre of view "1/1"
+    assert inner.path.startswith("1/1/") and inner.at == middle
+    assert m.state()[gid2].at == inner.at
+    gid3, m3, ex3 = _explorer(p, "j1_02")
+    with pytest.raises(ToolError, match="labeled"):  # a pin within one square of a label
+        labeled = p.labels().assign(lon=[spot[0]], lat=[spot[1]], label=[0], iteration=[0])
+        p.write_labels(labeled.assign(dropped=False, job="j0_00"))
+        ex3.locate(m3.state()[gid3], 75.0, 25.0)
 
 
 def test_pin_without_a_view_uses_the_tasks_view(synthetic_project):
     p = synthetic_project
     gid, m, ex = _explorer(p)
-    rec = ex.locate(m.state()[gid], 0.0, 0.0)
-    assert rec.unit == 0 and ex.path is None
+    ds = p.pipeline.dataset
+    rec = ex.locate(m.state()[gid], 1.0, 1.0)
+    assert rec.at == place(*quadtree.lonlat_of(ds, 0.01, 0.01)) and ex.path is None
     gid2, _, ex2 = _explorer(p, "j0_01")
     with pytest.raises(ToolError, match="already has task"):
-        ex2.locate(m.state()[gid2], 0.0, 0.0)
+        ex2.locate(m.state()[gid2], 1.0, 1.0)
     m2 = Memory(p.root)
     g3 = m2.add("label", "4", "Asker", p.iteration, meta={"hint": "find roofs"})
     m2.claim(g3, "j0_02")
@@ -177,16 +190,19 @@ def test_pin_without_a_view_uses_the_tasks_view(synthetic_project):
     with pytest.raises(ToolError, match='outside your task.s region "4"'):
         ex3.locate(m2.state()[g3], 50.0, 50.0)
     ex3.view("4")
-    assert ex3.locate(m2.state()[g3], 0.0, 0.0).unit == 32 * 64 + 32  # quadrant 4's top-left
+    top_left = place(*quadtree.lonlat_of(ds, 0.5, 0.5))  # quadrant 4's top-left
+    assert ex3.locate(m2.state()[g3], 0.0, 0.0).at == top_left
 
 
-def test_spot_lonlat_and_unit_agree(synthetic_project):
+def test_spot_lonlat_and_fracs_agree(synthetic_project):
     ds = synthetic_project.pipeline.dataset
     assert quadtree.spot("2/4", 0, 100) == (0.75, 0.5)
-    assert quadtree.unit_at(ds, "", 0, 0) == 0 and quadtree.unit_at(ds, "", 100, 100) == 64 * 64 - 1
-    assert quadtree.unit_at(ds, "1/1/1", 50.0, 50.0) == 4 * 64 + 4 == 260
-    lon, lat = quadtree.lonlat_at(ds, "1/1/1", 56.25, 56.25)  # the centre of unit 260
-    assert np.allclose((lon, lat), ds.center(260))
+    lon, lat = quadtree.lonlat_at(ds, "1/1/1", 56.25, 56.25)  # the centre of square 260
+    assert np.allclose((lon, lat), center(ds, 260))
+    fx, fy = quadtree.fracs(ds, [lon], [lat])
+    assert np.allclose((fx[0], fy[0]), (4.5 / 64, 4.5 / 64))
+    assert quadtree.in_view("1/1/1", fx, fy)[0] and not quadtree.in_view("1/1/2", fx, fy)[0]
+    assert quadtree.inside(ds, lon, lat) and not quadtree.inside(ds, 0.0, 0.0)
     with pytest.raises(ValueError, match="percent"):
         quadtree.spot("", 101, 5)
 
@@ -198,7 +214,8 @@ def test_read_has_no_path_without_a_view(synthetic_project):
 
     p = synthetic_project
     ds = p.pipeline.dataset
-    plain = read.tools(p.pipeline.datasets, 2000)["read"]
+    lon, lat = center(ds, 2000)
+    plain = read.tools(p.pipeline.datasets, (lon, lat))["read"]
     assert not {"path", "x", "y"} & set(inspect.signature(plain).parameters)
     assert "path:" not in str(plain.__doc__)
     seen = []
@@ -207,11 +224,10 @@ def test_read_has_no_path_without_a_view(synthetic_project):
         doc=lambda *_: "path: x",
         lonlat=lambda path, x, y: quadtree.lonlat_at(ds, path, x, y),
     )
-    with_view = read.tools(p.pipeline.datasets, 2000, ex)["read"]
+    with_view = read.tools(p.pipeline.datasets, (lon, lat), ex)["read"]
     params = inspect.signature(with_view).parameters
     assert {"path", "x", "y"} <= set(params) and "path: x" in str(with_view.__doc__)
     assert with_view(path="2", bands=["r"]) == ["cap"] and seen == [("2", ds, ["r"], None, None)]
-    lon, lat = ds.center(2000)
     x, y = (2000 % 64 + 0.5) / 64 * 100, (2000 // 64 + 0.5) / 64 * 100
     spot = with_view(path="", x=x, y=y)  # the site's own centre, read by percent
     assert spot.startswith(f'x {x:g}, y {y:g} of view "" is lon ')

@@ -4,6 +4,7 @@
 """Task records: the fields a posted task carries, before and after a map exists."""
 
 from dira import meta
+from dira.core import place
 from dira.memory import Memory
 from dira.samplers import Pick
 from tests.fixtures.synthetic_project import fabricate as _fabricate
@@ -11,25 +12,25 @@ from tests.fixtures.synthetic_project import fabricate as _fabricate
 
 def test_posted_tasks_carry_the_site_and_the_pick(synthetic_project):
     p = synthetic_project
-    pipeline = p.pipeline
-    units = [int(u) for u in pipeline.dataset.valid_units[:3]]
+    ds = p.pipeline.dataset
+    places = [place(*x) for x in p.layout.places([0, 1, 2])]
     _fabricate(p, n_mistakes=2)
     m = Memory(p.root)
-    picks = [("MistakeSampler", Pick(u, hint="look again")) for u in units]
+    picks = [("MistakeSampler", Pick(*x, hint="look again")) for x in places]
     ids = meta.post(p, m, picks, 1)
     rec = m.state()[ids[0]]
-    assert set(rec.meta) == {"tile", "lat", "lon", "hint"}  # no map guess, map or not
-    assert rec.meta["tile"] == pipeline.dataset.tile_of(units[:1])[0] == "r0c0"
+    assert set(rec.meta) == {"hint"} and rec.at == places[0]  # no map guess, map or not
     assert rec.kind == "label" and rec.creator == "MistakeSampler" and rec.status == "open"
     assert rec.meta["hint"] == "look again" and rec.iteration == 1  # the iteration that labels it
-    assert rec.path == meta.leaf(p.pipeline.dataset, int(units[0])) and rec.path.count("/") == 2
-    assert m.line(rec).startswith(f"{ids[0]} · label · unit: {int(units[0])} · tile: r0c0")
-    again = meta.post(p, m, [("UncertaintySampler", Pick(units[0]))], 1)
-    assert again == ids[:1] and "hint" not in m.state()[ids[0]].meta  # the same unit reopens
+    assert rec.path == meta.leaf(ds, *places[0]) and rec.path.count("/") == 2
+    lon, lat = places[0]
+    assert m.line(rec).startswith(f"{ids[0]} · label · lon: {lon:.5f} · lat: {lat:.5f} · path: ")
+    again = meta.post(p, m, [("UncertaintySampler", Pick(*places[0]))], 1)
+    assert again == ids[:1] and "hint" not in m.state()[ids[0]].meta  # the same place reopens
     assert len(m.state()[ids[0]].history) == 2
     gids = meta.post(p, m, [("JudgeSampler", Pick(path="2/4", hint="find water"))], 1)
     (g,) = (m.state()[i] for i in gids)
-    assert g.kind == "label" and g.creator == "JudgeSampler" and g.path == "2/4" and g.unit is None
+    assert g.kind == "label" and g.creator == "JudgeSampler" and g.path == "2/4" and g.at is None
     assert g.iteration == 1 and g.meta == {"hint": "find water"}
     assert m.line(g) == f"{g.id} · label · path: 2/4 · hint: find water"
     deep = meta.post(p, m, [("JudgeSampler", Pick(path="2/4/4/4/4/1/3"))], 1)

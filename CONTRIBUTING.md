@@ -39,9 +39,9 @@ The [README](README.md) explains what DIRA does. Here is where to start reading:
 | The loop | `dira/loop.py` runs label, train and sample; `dira/runctl.py` starts and stops runs |
 | Labeling | `dira/label.py`, `dira/agents/` (one runner per CLI, the tool server labelers use, prompts) |
 | What labelers see | `dira/read.py`, `dira/chips.py`, `dira/render.py`, `dira/quadtree.py` |
-| Training and the map | `dira/train.py`, `dira/predict.py`, `dira/export.py` |
+| Training and the map | `dira/train.py`, `dira/domain.py`, `dira/layout.py`, `dira/predict.py`, `dira/export.py` |
 | Picking the next tasks | `dira/sample.py`, `dira/stop.py` |
-| Run state | `dira/project.py`, `dira/memory.py` (labels, notes, tasks), `dira/config.py`, `dira/grid.py` |
+| Run state | `dira/project.py`, `dira/memory.py` (labels, notes, tasks), `dira/config.py` |
 | Reports | `dira/summary.py`, `dira/diagnostics.py` |
 | Example parts | `examples/` (copied by users, not installed) |
 | Tests | `tests/`; `tests/fixtures/fake_cli.py` stands in for every coding CLI |

@@ -49,11 +49,7 @@ def next_step(state: str, trial: bool, outputs: list[str]) -> str:
     if state == "running":
         return "status(wait=true)"
     if state == "done":
-        shown = (
-            "labels and map"
-            if any(o.endswith(("map.tif", "tiles.json")) for o in outputs)
-            else "labels"
-        )
+        shown = "labels and map" if any(o.endswith("map.tif") for o in outputs) else "labels"
         return (
             f"show the trial's {shown}, and on a yes call run()"
             if trial

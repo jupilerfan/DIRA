@@ -25,9 +25,10 @@ the labels, and Samplers pick where to label next.
 
 Help the user design a good loop for their mapping task, then write it and test it with them.
 Propose a simple design that works well, and add to it when a trial shows a need.
-A run trains on few labels (labelers x iterations, often tens to a few hundred) and maps every
-unit. A unit can be as small as one input pixel: labelers see it outlined inside a wider view.
-The imagery can come as one file or many: by band, by date, by tile, or any other split.
+A run trains on few labels (labelers x iterations, often tens to a few hundred) and maps the
+encoder's pixels. A labeled square can be as small as one input pixel: labelers see it outlined
+inside a view of any width. The imagery can come as one file or many: by band, by date, by tile,
+or any other split; the Dataset reads it at any WGS84 place, and DIRA lays no grid over it.
 Before you write pipeline.py, tell the user your design in plain words, a line or two for each
 part: how the Dataset reads the imagery, which features the Encoder computes and why, the
 Trainer, and what each Sampler picks. Wait for the user's yes or changes. Ask again before you
@@ -77,8 +78,9 @@ class MyDataset(dira.Dataset):
 
 
 class MyEncoder(dira.Encoder):
-    \"\"\"What describes each unit.\"\"\"
-    def encode_all(self): ...           # (n_units, d) float32
+    \"\"\"The map's pixels and what describes each.\"\"\"
+    layout = dira.Layout.over(crs, bounds, pixel_m)   # the map's pixels
+    def encode(self, row0, col0, rows, cols): ...     # (rows * cols, d) float32
 
 
 class MyTrainer(dira.Trainer):
@@ -108,7 +110,7 @@ BRIEF_AND_MORE = """\
 
 ## More
 
-dira://contracts/more covers tiled datasets: a map built tile by tile, never as one array.
+dira://contracts/more covers large regions: wide views, and maps of many pixels.
 """
 CONTRACTS = "\n".join(
     [SKELETON, *map(section, (Dataset, Encoder, Trainer, Sampler, Annotator)), BRIEF_AND_MORE]
@@ -116,29 +118,20 @@ CONTRACTS = "\n".join(
 MORE = """\
 # DIRA interface reference: more
 
-## Tiled datasets
+## Large regions
 
-For an area too large for one array, set `tiled = True`. No array over every unit exists then:
-each iteration maps whole tiles (every arrived tile, or with `[project] max_tiles = N` at most N
-of them), the samplers pick from them, and the export writes one COG per
-tile under `out/<name>/tiles/`. A tiled dataset whose tiles arrive over time overrides
-`tile_ids()` (the tiles that can be read now; the other tile methods follow it),
-`full_tiles()` (those the area does not clip, which the first iteration maps),
-`refresh(force=False)` (list them again; a change bumps `epoch`), `version(row0, col0, rows,
-cols)` (what a box of units reads, the key of the feature cache), `prefetch(tiles)`, and
-`grid_spec()` (what pins the grid between runs, saved as `[project] grid`). Imagery is found
-tile by tile (`tile_mask`), never over the whole grid. The defaults fit a grid whose every tile
-is there from the start.
+DIRA lays no grid over the imagery and reads nothing up front: labels and tasks are WGS84
+places, and imagery is looked for only at the places DIRA uses, with one small read each.
+A Dataset of any size works the same way. Serve wide reads from overviews: every image a
+labeler sees asks `read` for 448 pixels a side, however wide the view. Many files read as one
+image through a GDAL VRT, or through a Dataset that picks the files a read needs.
 
-On a tiled dataset the encoder also implements these (a tiled run never calls `encode_all`,
-which may raise `NotImplementedError` there):
-
-- `encode_box(row0, col0, rows, cols) -> (rows * cols, d) float32`: the features of a box of
-  units (row-major), computed from the box alone plus whatever margin it reads itself.
-- `version(row0, col0, rows, cols) -> str`: changes whenever those features would, e.g.
-  `f"my-encoder-v1|{dataset.version(row0 - 1, col0 - 1, rows + 2, cols + 2)}"`.
-
-Features are cached per tile under `cache/tiles/`, keyed by `version`.
+The map has the encoder's pixels (`Encoder.layout`). An iteration encodes and predicts the
+windows the encoder's `windows(iteration, rng)` returns, every window of the layout by default
+(256 x 256 pixels each, `layout.windows()`). Each window is encoded once per run and kept under
+the run's `features/`. To keep iterations fast on a map of many pixels, return fewer windows,
+e.g. a fresh random set each iteration: samplers pick from what an iteration mapped, and region
+tasks reach anywhere. `dira export --full` maps every window with an iteration's model.
 """
 server = MCPServer("dira", instructions=INSTRUCTIONS)
 
@@ -171,7 +164,6 @@ def setup(
     classes: list[str] | None = None,
     name: str | None = None,
     unit_m: float | None = None,
-    tile_m: float | None = None,
     brief_text: str | None = None,
     labelers: int | None = None,
     runner: str | None = None,
@@ -184,8 +176,8 @@ def setup(
     """Save the run settings to dira/config.toml. Values not given keep their saved value.
 
     `imagery` lists the files, folders or patterns that the Datasets in dira/pipeline.py read.
-    `unit_m` (the map's pixel) and `tile_m` (the width of the tiles that group units) are in
-    meters; pipeline.py reads them from cfg. `labelers` is the number of Labelers for each
+    `unit_m` (the side of the square a labeler labels) is in meters; pipeline.py reads it from
+    cfg. `labelers` is the number of Labelers for each
     iteration. `labeler_capabilities` lists what labelers may do beyond reading and labeling: "web"
     (search and fetch), "memory" (read the shared notes and tasks), "notes" (write notes); all
     three by default, none with []. `sampler_capabilities` lists what a sampler's agent job may
@@ -201,7 +193,6 @@ def setup(
         "classes": [c.strip() for c in classes] if classes else None,
         "name": name,
         "unit_m": unit_m,
-        "tile_m": tile_m,
         "labelers": labelers,
         "max_iters": max_iters,
     }
@@ -241,7 +232,7 @@ def setup(
 @server.tool()
 def check() -> dict:
     """Test the parts in dira/pipeline.py one by one: the Datasets, the Encoder, the Trainer
-    with fake labels, and the Samplers. Report the grid, the timings, the first part that
+    with fake labels, and the Samplers. Report the layout, the timings, the first part that
     failed, and the parts only a live run tests."""
     cfg = config.load(home())
     if not cfg.pipeline_path.exists():
@@ -262,7 +253,7 @@ def run(
 
     With `trial`, start a new small run of the same pipeline.py, `<name>-trial`: `iters`
     (2 by default, 2 or more), `labelers` (2 by default), and optionally another model or
-    effort. A trial labels at most `labelers` units an iteration. Without `trial`, start or resume
+    effort. A trial labels at most `labelers` places an iteration. Without `trial`, start or resume
     the big run; `iters` caps this start, and the other values are trial only.
     """
     cfg = config.load(home())
@@ -304,7 +295,7 @@ def contracts() -> str:
 
 @server.resource("dira://contracts/more", mime_type="text/markdown")
 def contracts_more() -> str:
-    """Read the interface of tiled datasets."""
+    """Read how DIRA handles large regions: wide views and maps of many pixels."""
     return MORE
 
 

@@ -19,16 +19,18 @@ def stack(tmp_path_factory):
     return World(rasters.stack(tmp_path_factory.mktemp("stack") / "st.tif"))
 
 
-def _unit(ds) -> int:
-    return int(ds.valid_units[len(ds.valid_units) // 2])
+def _site(ds) -> tuple[float, float]:
+    """The centre of the stack, imaged on every date."""
+    from dira.quadtree import lonlat_of
+
+    return lonlat_of(ds, 0.5, 0.5)
 
 
 def test_read_tool_serves_the_series(stack):
     ds = stack
-    u = _unit(ds)
-    tool = read.tools([ds], u)["read"]
+    tool = read.tools([ds], _site(ds))["read"]
     assert {"period", "stat"} <= set(inspect.signature(tool).parameters)
-    read_ = at_site(tool, ds, u)
+    read_ = at_site(tool, *_site(ds))
     lines = read_().splitlines()
     assert len(lines) == 4 and lines[0].split()[0] == "date" and "valid" not in lines[0]
     assert lines[2].split()[0] == "2024-06-15"
@@ -48,7 +50,7 @@ def test_read_tool_serves_the_series(stack):
 
 
 def test_check_reads_one_date_of_a_series(stack):
-    ll = stack.center(_unit(stack))
+    ll = _site(stack)
     check._declared(stack, ll, (stack.unit_m,))
     every = copy.copy(stack)  # a read that ignores `times` returns every date
     every.read = lambda lon, lat, w, bands=None, times=None, px=None: World.read(

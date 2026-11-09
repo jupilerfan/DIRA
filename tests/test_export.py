@@ -8,9 +8,14 @@ import re
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import rasterio
 
-from dira import export
+from dira import export, loop
+from dira.project import Project
+from dira.train import train
+from tests.conftest import make_project_dir
+from tests.fixtures.parts import make_world
 from tests.fixtures.synthetic_project import STAGES, fabricate, fabricate_run
 
 
@@ -21,7 +26,7 @@ def test_export_writes_map_labels_and_report(synthetic_project):
     ds = p.pipeline.dataset
     with rasterio.open(res["map"]) as src:
         assert src.count == 2 and src.nodata == 255 and src.crs == ds.crs
-        assert src.width == src.height == 64 and src.transform == ds.unit_transform
+        assert src.width == src.height == 64 and src.transform == p.layout.transform
         code, conf = src.read(1), src.read(2)
         assert src.colormap(1)[0][:3] and "class code" in src.descriptions[0]
         assert json.loads(src.tags()["classes"]) == p.pipeline.classes
@@ -39,6 +44,27 @@ def test_export_writes_map_labels_and_report(synthetic_project):
     assert res["iteration"] == 0 and (p.root.parent.parent / "out").exists()
     mc = np.load(p.it_dir(0) / "map_class.npy")
     assert (code.reshape(-1) == mc).all()
+
+
+def test_the_map_covers_the_mapped_windows_and_full_covers_the_layout(tmp_path, monkeypatch):
+    big = make_world(tmp_path / "big" / "world.tif", size=640)  # 640 x 640 map pixels: 9 windows
+    cfg = make_project_dir(tmp_path / "dira", big, unit_m=2.5)
+    loop.create(cfg.run_root, cfg)
+    p = Project(cfg.run_root)
+    lay = p.layout
+    monkeypatch.setattr(p.pipeline.encoder, "windows", lambda t, rng: lay.windows()[:1])
+    places = lay.places([0, 300, 600 * lay.width])
+    labels = {"lon": places[:, 0], "lat": places[:, 1], "label": [0, 1, 2]}
+    p.write_labels(pd.DataFrame(labels | {"confidence": "high", "iteration": 0, "dropped": False}))
+    train(p)
+    with rasterio.open(export.export(p, 0)["map"]) as src:
+        code = src.read(1)
+        assert src.shape == (640, 640) and src.transform == lay.transform
+    assert (
+        (code[:256, :256] < 4).all() and (code[256:] == 255).all() and (code[:, 256:] == 255).all()
+    )
+    with rasterio.open(export.export(p, 0, full=True)["map"]) as src:
+        assert (src.read(1) < 4).all() and src.tags()["full"] == "True"
 
 
 def test_diagnostics_page(synthetic_project):

@@ -17,7 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DIGEST = (
-    "# Brief\nA stub.\n# Your task\nM0001 · label · unit: 5 · tile: r0c0 · path: 1/1\n# Notes (0)\n"
+    "# Brief\nA stub.\n# Your task\n"
+    "M0001 · label · lon: -74.00000 · lat: 40.00000 · path: 1/1\n# Notes (0)\n"
 )
 TOOLS = [
     {
@@ -32,7 +33,7 @@ TOOLS = [
     },
     {
         "name": "read",
-        "description": "Imagery at the task's unit. Its square is 10 m across; outlined in red.",
+        "description": "Imagery at the task's site. Its square is 10 m across; outlined in red.",
         "params": {"path": "string", "buffer": "number"},
     },
     {

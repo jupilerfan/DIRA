@@ -16,8 +16,10 @@ from dira.project import Project
 def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monkeypatch):
     p, cfg = synthetic_project, project_dir
     first, *rest = p.meta["classes"]
-    n = p.pipeline.n_units
-    row = {"unit": [0], "label": [0], "confidence": "high", "reason": "r", "iteration": 0}
+    lay = p.layout
+    lon, lat = lay.places([0])[0]
+    row = {"lon": [lon], "lat": [lat], "label": [0], "confidence": "high", "reason": "r"}
+    row["iteration"] = 0
     p.write_labels(pd.DataFrame(row | {"dropped": False, "job": "j0_00"}))
 
     # reordered classes: saved code 0 still exports as the class it was
@@ -32,7 +34,7 @@ def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monk
 
     # an edited pipeline.py never reaches the existing run, and resuming under it is refused too
     cfg.pipeline_path.write_text("def build(cfg):\n    raise RuntimeError('edited')\n")
-    assert Project(p.root).pipeline.n_units == n
+    assert Project(p.root).layout == lay
     assert Project(p.root).drift(config.load(cfg.project_dir)) == ["classes", "pipeline.py"]
 
     # setup refuses a live run, and notes an idle one

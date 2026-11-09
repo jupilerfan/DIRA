@@ -1,10 +1,11 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Stop rule: the map stopped changing (under `eps` of its units changed class, `WINDOW`
-iterations in a row), or a cap on labels or iterations. With `early_stop` off only the caps end
-a run. Any run also stops when its samplers return no pick and no task is open (`ran_out`);
-picks DIRA cannot use, such as units off a tiled run's domain, keep it going to a cap."""
+"""Stop rule: the map stopped changing (under `eps` of the pixels mapped in both iterations
+changed class, `WINDOW` iterations in a row), or a cap on labels or iterations. With
+`early_stop` off only the caps end a run. Any run also stops when its samplers return no pick
+and no task is open (`ran_out`); picks DIRA cannot use, such as places without imagery, keep it
+going to a cap."""
 
 from __future__ import annotations
 

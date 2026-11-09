@@ -9,19 +9,22 @@ import numpy as np
 import pandas as pd
 
 from dira import export, sample, train
+from dira.core import place
 from dira.memory import Memory
 
 
 def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     p = synthetic_project
     m = Memory(p.root)
-    tid = m.add("label", "1/1/1", "system", 0, unit=650, meta={"tile": "r0c1"})
+    here = place(*p.layout.places([650])[0])
+    tid = m.add("label", "1/1/1", "system", 0, at=here)
     m.claim(tid, "j0_00")
     m.done(tid, "j0_00", "label: unknown (low). fake abstain")
     p.write_labels(
         pd.DataFrame(
             {
-                "unit": [650],
+                "lon": [here[0]],
+                "lat": [here[1]],
                 "label": [-1],
                 "confidence": ["low"],
                 "reason": ["abstain"],
@@ -34,21 +37,10 @@ def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
     out = train.train(p)
     assert out["n_labels"] == 0 and out["mean_uncertainty"] is None and out["changed"] is None
     it = p.it_dir(0)
-    assert (np.load(it / "map_class.npy") == -1).all() and (it / "train.json").exists()
-    rows = [p.pipeline.site(u) for u in (7, 9)]  # no model: plain sites
-    assert all(set(r) == {"tile", "lat", "lon"} for r in rows)
-    p.write_labels(
-        pd.DataFrame(
-            {
-                c: []
-                for c in ("unit", "label", "confidence", "reason", "iteration", "dropped", "job")
-            }
-        )
-    )
-    assert set(p.pipeline.site(7)) == {"tile", "lat", "lon"}  # jobs all failed
-    nx = sample.sample(p)
+    assert len(np.load(it / "map_class.npy")) == 0 and (it / "train.json").exists()
+    nx = sample.sample(p)  # an empty map: the samplers pick as before any map
     assert nx["n_relabel"] == 0 and len(nx["new_sites"]) == p.k["batch_size"]
-    assert not any(np.isin(nx["new_sites"], [650]))
+    assert list(here) not in nx["new_sites"]
     exported = export.export(p, 0)
     assert json.loads((p.root / "project.json").read_text())["iteration"] == 1
     report = open(exported["report"]).read()

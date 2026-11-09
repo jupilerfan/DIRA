@@ -21,7 +21,7 @@ from tests.fixtures.parts import Asker, Disputed, Forest, LeastSure, UnitMeans, 
 
 def build(cfg):
     p = cfg["project"]
-    data = World(cfg.image, unit_m=p.get("unit_m"), tile_m=p.get("tile_m"))
+    data = World(cfg.image, unit_m=p.get("unit_m"))
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
@@ -37,8 +37,9 @@ def build(cfg):
 def test_the_test_pipeline_passes(project_dir):
     out = check.check(project_dir)
     assert out["ok"] and out["failed"] is None, out["errors"]
-    assert out["dataset"]["side"] == 64 and out["dataset"]["n_tiles"] == 16
+    assert out["dataset"]["unit_m"] == 10.0 and out["dataset"]["region_m"] == 640.0
     assert out["encoder"]["shape"] == [64 * 64, 3] and out["encoder"]["nan_share"] == 0.0
+    assert out["encoder"]["layout"] == [64, 64] and out["encoder"]["windows"] == 1
     assert out["trainer"]["proba_shape"] == [40, 4]
     assert out["sampler"]["names"] == ["Asker", "Disputed", "LeastSure"]
     assert 1 <= out["sampler"]["picked"] <= out["sampler"]["asked"] == 10
@@ -51,12 +52,13 @@ def test_a_broken_part_is_named(project_dir):
     cfg = project_dir
     src = PARTS.replace("encoder=UnitMeans(data)", "encoder=Bad()")
     src += (
-        "\n\nclass Bad:\n    def encode_all(self):\n        import numpy as np\n\n"
-        "        return np.zeros((10, 3), np.float32)\n"
+        "\n\nclass Bad:\n    def encode(self, row0, col0, rows, cols):\n"
+        "        import numpy as np\n\n"
+        "        return np.zeros((rows * cols, 3), np.float32)\n"
     )
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
-    assert not out["ok"] and out["failed"] == "encoder" and "encode_all" in out["errors"][0]
+    assert not out["ok"] and out["failed"] == "encoder" and "layout" in out["errors"][0]
 
 
 def test_parts_written_from_scratch_pass(project_dir):
@@ -77,10 +79,10 @@ class Ones(dira.Encoder):
     """Three features of one."""
 
     def __init__(self, data):
-        self.data = data
+        self.layout = dira.Layout.over(data.crs, data.bounds, data.unit_m)
 
-    def encode_all(self):
-        return np.ones((self.data.n_units, 3), np.float32)
+    def encode(self, row0, col0, rows, cols):
+        return np.ones((rows * cols, 3), np.float32)
 
 
 class Nearest(dira.Trainer):
@@ -90,8 +92,8 @@ class Nearest(dira.Trainer):
 
 class Random(dira.Sampler):
     def pick(self, ctx, n):
-        units = dira.samplers.open_units(ctx)
-        return [dira.samplers.Pick(int(u)) for u in ctx.rng.permutation(units)]
+        rows = dira.samplers.open_rows(ctx)
+        return [dira.samplers.Pick(*ctx.places[r]) for r in ctx.rng.permutation(rows)]
 '''
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
@@ -101,7 +103,7 @@ class Random(dira.Sampler):
     assert np.isfinite(out["timings"]["fit_s"])
 
 
-def test_a_fixed_site_list_anywhere_on_the_grid_passes(project_dir):
+def test_a_fixed_site_list_anywhere_in_the_region_passes(project_dir):
     cfg = project_dir
     src = PARTS.replace("samplers=[Asker(), Disputed(), LeastSure()]", "samplers=[Listed()]")
     src += """
@@ -111,7 +113,9 @@ import dira.samplers  # noqa: E402
 
 class Listed(dira.Sampler):
     def first(self, ctx, n):
-        return [dira.samplers.Pick(u) for u in (64 * 64 - 1, 64 * 64 - 70)]  # the last tile
+        ds = ctx.dataset
+        lay = dira.Layout.over(ds.crs, ds.bounds, ds.unit_m)
+        return [dira.samplers.Pick(*x) for x in lay.places([64 * 64 - 1, 64 * 64 - 70])]
 
     pick = first
 """

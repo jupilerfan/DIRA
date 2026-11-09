@@ -2,9 +2,10 @@
 # Licensed under the MIT License.
 
 """The contract between the loop and a user's pipeline: `Pipeline` composes the `Dataset`s the
-agents read, the `Encoder` that turns units into features, the `Trainer` that learns the map and
-the `Sampler`s that pick where to label next. Without an encoder and trainer a run makes no map
-and only labels what its samplers pick, such as given places with `dira.samplers.Sites`."""
+agents read, the `Encoder` that sets the map's pixels and describes them, the `Trainer` that
+learns the map and the `Sampler`s that pick where to label next. Without an encoder and trainer
+a run makes no map and only labels what its samplers pick, such as given places with
+`dira.samplers.Sites`."""
 
 from __future__ import annotations
 
@@ -19,23 +20,45 @@ from typing import Any
 import numpy as np
 
 from dira.annotator import Annotator, Classify
-from dira.dataset import Dataset
+from dira.dataset import PLACE_DECIMALS, Dataset, place  # noqa: F401  (re-exported)
+from dira.layout import Layout
 from dira.samplers import Sampler
 
 
 class Encoder(ABC):
     """
-    Provide `encode_all()`, which returns a `float32` array of shape `(n_units, d)`: one row per
-    unit and one column per feature. NaN values are allowed; training replaces them with median
-    values.
+    The encoder sets the map's pixels and describes each one with features: one map pixel is one
+    row of features, so the map is as fine as the encoder's rows (one input pixel, a model's
+    patch, a whole image).
 
-    The array can be a `numpy.memmap`, read from disk. PyTorch must never load in the main DIRA
-    process (its OpenMP clashes with scikit-learn's): run such an encoder as a `python -m ...`
-    command that writes a `.npy` file, and memory-map that file.
+    Declare `layout`, a `dira.Layout`: the map's CRS, the affine transform of its top-left
+    corner and pixel size, and its height and width in pixels. `Layout.over(crs, bounds,
+    pixel_m)` makes square pixels over the region.
+
+    Provide `encode(row0, col0, rows, cols)`, which returns a `float32` array of shape
+    `(rows * cols, d)`: the features of one window of map pixels, row by row, computed from the
+    window plus whatever margin the encoder reads itself. NaN values are allowed; training
+    replaces them with median values. A pixel whose features are all NaN has no imagery: it gets
+    no class. The loop encodes windows of up to 256 x 256 pixels, each once per run, and a 1 x 1
+    window at a label that lies outside them.
+
+    Optionally override `windows(iteration, rng)`: the windows an iteration encodes and predicts,
+    every window of the layout by default. Return fewer to keep iterations fast on a large map,
+    e.g. a fresh random set each iteration. Samplers pick from what the iteration mapped.
+
+    PyTorch must never load in the main DIRA process (its OpenMP clashes with scikit-learn's):
+    run such an encoder as a `python -m ...` command that writes a `.npy` file, and serve the
+    windows from that file, memory-mapped.
     """
 
+    layout: Layout
+
     @abstractmethod
-    def encode_all(self) -> np.ndarray: ...
+    def encode(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray: ...
+
+    def windows(self, iteration: int, rng: np.random.Generator) -> list[tuple[int, int, int, int]]:
+        """(row0, col0, rows, cols) of the windows to map this iteration: every one."""
+        return self.layout.windows()
 
 
 class Trainer(ABC):
@@ -81,39 +104,12 @@ class Pipeline:
 
     @property
     def dataset(self) -> Dataset:
-        """The pipeline's own imagery: geometry, tiles, views and the film come from it."""
+        """The pipeline's own imagery: the region and views come from it."""
         return self.datasets[0]
-
-    @property
-    def unit_xy(self) -> np.ndarray | None:
-        return self.dataset.unit_xy
 
     @property
     def unit_m(self) -> float:
         return self.dataset.unit_m
-
-    @property
-    def n_units(self) -> int:
-        return self.dataset.n_units
-
-    def xy(self) -> np.ndarray:
-        if self.unit_xy is None:
-            raise ValueError(f"pipeline {self.name} has no unit_xy")
-        return self.unit_xy
-
-    def site(self, unit: int, map_class=None, unc=None) -> dict:
-        """A task's site fields: tile and coordinates, plus the map's class and uncertainty at
-        the unit when a map is given."""
-        ll = self.dataset.lonlat(int(unit))
-        meta = {
-            "tile": str(self.dataset.tile_of([int(unit)])[0]),
-            "lon": None if ll is None else round(ll[0], 5),
-            "lat": None if ll is None else round(ll[1], 5),
-        }
-        if map_class is not None and unc is not None and map_class[unit] >= 0:
-            meta["predicted"] = self.classes[int(map_class[unit])]
-            meta["uncertainty"] = round(float(unc[unit]), 3)
-        return meta
 
 
 def read_json(path: Path, default=None):

@@ -34,7 +34,6 @@ def build(cfg) -> Pipeline:
     data = RasterDataset(
         cfg.image,
         unit_m=p.get("unit_m"),
-        tile_m=p.get("tile_m"),
         description=p.get("description", ""),
         stretch=p.get("stretch"),
         cache_dir=cfg.cache_dir,
@@ -44,7 +43,7 @@ def build(cfg) -> Pipeline:
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
         datasets=[data],
-        encoder=PixelStatsEncoder(data, cache_dir=cfg.cache_dir),
+        encoder=PixelStatsEncoder(data),
         trainer=RandomForestTrainer(n_estimators=300),
         samplers=[JudgeSampler(), MistakeSampler(), UncertaintySampler()],
     )

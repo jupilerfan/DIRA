@@ -112,7 +112,7 @@ is `<name>-trial`, starts fresh each time and is sized only by its own `iters` a
 
 `[project] labelers` is how many tasks each iteration labels, and `max_iters` caps the
 iterations. The label budget, `labelers × max_iters` unless `[advanced] n_max` sets it, counts
-the units with a label: a relabel or a failed job adds none, and labels imported with
+the places with a label: a relabel or a failed job adds none, and labels imported with
 `continue_from` raise the budget by their count. The stop check runs once per iteration, so the
 last batch can go past it.
 
@@ -134,8 +134,9 @@ class MyDataset(dira.Dataset):
 
 
 class MyEncoder(dira.Encoder):
-    """What describes each unit."""
-    def encode_all(self): ...           # (n_units, d) float32
+    """The map's pixels and what describes each."""
+    layout = dira.Layout.over(crs, bounds, pixel_m)   # the map's pixels
+    def encode(self, row0, col0, rows, cols): ...     # (rows * cols, d) float32
 
 
 class MyTrainer(dira.Trainer):
@@ -159,14 +160,22 @@ def build(cfg) -> dira.Pipeline:
 
 ### Dataset: read the imagery
 
-A `Dataset` declares its bands and the unit size, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. DIRA assigns each labeler job one task, and the prompt gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; a region task has no site yet, and its labeler moves through views inside the region and places one with `pin`. No view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares where the map lies (`crs` and `bounds`); DIRA lays the grid of units and tiles over it and finds the units with imagery.
-
-For areas too large for one array, a dataset sets `tiled = True`. No array spans every unit then: each iteration maps and samples whole tiles, every one that has arrived or at most `[project] max_tiles` of them (new tiles until the cap, then the 10% with the lowest class entropy in the last map give way to tiles never mapped), and a tile arriving mid-run joins at the next map. Features are encoded and cached per tile (`encode_box`; `[project] cache_gb` caps that cache, dropping the tiles read longest ago, and `keep_maps` keeps only the latest iterations' maps), the export writes one COG per tile, and `dira.predict` writes those COGs.
+A `Dataset` declares its bands and `unit_m`, the side of the square a labeler labels, then implements `read(lon, lat, width_m, bands=None, times=None, px=None)`: a square of imagery around a WGS84 point, only the bands asked for, at the native resolution or `px` pixels per side. Every image a labeler sees asks for 448 pixels a side, however wide, so serve wide reads from overviews; there is no cap on the width. Datasets need not share a grid, so a basemap, another period, or another region plug in the same way, and every `read` names its place: `lon` and `lat` (the labeler's site, or any other place), or a `path` of the region's quadtree. A path alone moves the labeler to that view and shows it, of any dataset; a path with `x` and `y`, percent of that view, names a spot that `read` turns into lon and lat. DIRA assigns each labeler job one task, and the prompt gives its site's lon and lat and its view, the smallest quadtree view around the site, so a labeler zooms out and in from there; a region task has no site yet, and its labeler moves through views inside the region and places one with `pin`. No view shows the map. A dataset with `site_only = True` reads only at the site. The pipeline's own imagery also declares the region (`crs` and `bounds`), which the quadtree views split. DIRA lays no grid over it and reads nothing up front: labels, picks and tasks are WGS84 places, and DIRA looks for imagery only at the places it uses, with one small read of the labeled square. Many files read as one image through a GDAL VRT, or through a dataset that picks the files a read needs.
 
 ### Encoder: turn imagery into features
 
-An `Encoder` provides `encode_all()`, which returns a `float32` array with shape `(n_units, d)`.
-Each row describes one unit using `d` features.
+An `Encoder` sets the map's pixels and describes each one. It declares `layout`, a
+`dira.Layout` (CRS, transform, height and width; `Layout.over(crs, bounds, pixel_m)` makes
+square pixels over the region), and provides `encode(row0, col0, rows, cols)`, which returns a
+`float32` array with shape `(rows * cols, d)` for one window of map pixels. One map pixel is one
+row of features, so the map is as fine as the encoder: one input pixel, a model's patch, or a
+whole image. A pixel whose features are all NaN has no imagery and gets no class.
+
+Each iteration encodes and predicts the windows that `windows(iteration, rng)` returns, every
+256 x 256 window of the layout by default, and keeps each window's features in the run, so a
+window is encoded once. On a map of many pixels, return fewer windows, such as a fresh random
+set each iteration, to keep iterations fast: samplers pick from what an iteration mapped, and
+`dira export --full` maps every window with the last model.
 
 Any encoder that uses PyTorch must run in a separate process that writes a `.npy` file for
 DIRA to memory-map.
@@ -174,39 +183,34 @@ DIRA to memory-map.
 ### Samplers: choose where to label next
 
 A `Sampler` provides `pick(ctx, n)` and returns `dira.Pick`s, best first. Every pick is a label
-task: a unit to label (`location`) or a region to search (`path`), with an optional `hint` on
-what to look for. A labeled unit can be picked again: its labeler sees the earlier labels, and
-the newest label wins. DIRA keeps the first `n` picks it can use, and each task names the sampler
-that posted it. The `ctx` object holds the model's `predicted_probs`, the `features`, the
-`labels`, a seeded `rng`, and the whole `project`; `ctx.ask(prompt, schema, image)` runs one
+task: a WGS84 place to label (`lon`, `lat`) or a region to search (`path`), with an optional
+`hint` on what to look for. A labeled place can be picked again: its labeler sees the earlier
+labels, and the newest label wins. DIRA keeps the first `n` picks it can use, and each task names
+the sampler that posted it. The `ctx` object holds the iteration's map, row for row: `places`
+(lon and lat of each mapped pixel), the model's `predicted_probs` and the `features`; and the
+`labels` (with each label's `row`), the `dataset`, a seeded `rng`, and the whole `project`; `ctx.ask(prompt, schema, image)` runs one
 agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
 `Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls
-each sampler's `first(ctx, n)` instead: random units with imagery by default, or your own first
-batch.
+each sampler's `first(ctx, n)` instead: random places with imagery in the region by default, or
+your own first batch.
 
 ### Sites and runs that only label
 
 The `dira.samplers.Sites([(lon, lat), ...])` sampler labels given WGS84 points, one task at
-the unit that holds each point. A point off the imagery is skipped, points in one unit are
-labeled once, and a unit that already has a label, also one from `continue_from`, is not picked
+each. A point outside the region or without imagery is skipped, a repeated point is labeled
+once, and a place that already has a label, also one from `continue_from`, is not picked
 again. Like any sampler it fills at most a batch, `labelers` tasks, per iteration, so 40 sites
 with 4 labelers take 10 iterations, and sites count against the label budget like any other
 label. Put it first in `Pipeline.samplers` to label the sites before the other samplers pick.
-A site whose job failed stays an open task and is labeled again in the next iteration. A site
-on a tile that has not arrived waits for it: a run that stopped before then labels it when
-started again. On a tiled grid, a run that maps labels a site only once the iteration's tiles
-include it: with `max_tiles` that can take many iterations, and the first iteration maps only
-tiles the area does not clip. `dira check` warns when the caps leave sites unlabeled.
+A site whose job failed stays an open task and is labeled again in the next iteration.
+`dira check` warns when the caps leave sites unlabeled.
 
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
-makes no map and no `map.tif`, and its samplers get `first` every iteration. On a tiled grid it
-encodes nothing, so its samplers may pick on every arrived tile and `max_tiles` does not apply.
-DIRA checks each pick for imagery without listing every unit, but the default random `first`
-still lists them; `Sites` does not.
-Any run stops when its samplers return no pick and no task is open, so a run with only `Sites`
-stops once its sites are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks
-DIRA cannot use, such as a site off a mapping run's tiles, keep the run going.
+makes no map and no `map.tif`, and its samplers get `first` every iteration. Any run stops when
+its samplers return no pick and no task is open, so a run with only `Sites` stops once its sites
+are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks DIRA cannot use, such as
+places without imagery, keep the run going.
 
 ### Annotator: what a labeler answers
 
@@ -214,8 +218,8 @@ An `Annotator` decides what a labeler makes of its task and how DIRA saves the a
 `instructions` are the prompt's "What to answer" section, its `schema` shapes the job's answer,
 and its `ingest` turns one finished job into label rows and the note that closes the task. It
 returns at least one row, also for an answer such as "nothing here", because samplers pick a
-unit without rows again. `Pipeline.annotator` defaults to `dira.Classify`, which asks for one class for the unit at the
-task's site. To add to its instructions, subclass it:
+place without rows again. `Pipeline.annotator` defaults to `dira.Classify`, which asks for one
+class for the square at the task's site. To add to its instructions, subclass it:
 
 ```python
 import dira
@@ -246,9 +250,10 @@ class XGBoostTrainer(dira.Trainer):
         return clf
 ```
 
-The train step fits the `Trainer` on every label (the newest per unit) and predicts the map.
-A run stops when under 1% of the map's units change class three iterations in a row (`eps`),
-or at the label or iteration cap.
+The train step fits the `Trainer` on every label (the newest per place), with the features of
+the map pixel that holds it, and predicts the iteration's windows. A run stops when under 1% of
+the pixels mapped in two iterations change class three iterations in a row (`eps`), or at the
+label or iteration cap.
 
 Use the `[advanced]` section of `dira/config.toml` to override loop constants such as
 `timeout_s`, `effort`, `min_sep_m`, `eps`, and `early_stop` (`false` runs to the iteration cap

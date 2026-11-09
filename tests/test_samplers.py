@@ -9,26 +9,37 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dira import loop, sample
+from dira import Layout, loop, pipelinefile, sample
+from dira.core import place
 from dira.memory import Memory
 from dira.project import LABEL_COLUMNS
-from dira.samplers import Pick, SampleContext, Sampler, fill
+from dira.quadtree import inside
+from dira.samplers import Pick, SampleContext, Sampler, fill, label_keys
 from tests.fixtures.parts import Disputed
 from tests.fixtures.synthetic_project import fabricate
 
-NO_LABELS = pd.DataFrame(columns=LABEL_COLUMNS)
+NO_LABELS = pd.DataFrame(columns=[*LABEL_COLUMNS, "row"])
 
 
-def _ctx(n=20, k=2, features=None, seed=0, mapped=None, labels=NO_LABELS):
-    """Unit u is of class u % k; uncertainty grows with u. `mapped` limits the mapped units."""
+@pytest.fixture
+def ds(project_dir):
+    return pipelinefile.load_pipeline(project_dir).dataset
+
+
+def places_of(ds, pixels) -> np.ndarray:
+    """(n, 2) the place keys of map pixels (flat ids of a `unit_m` layout over the world)."""
+    lay = Layout.over(ds.crs, ds.bounds, ds.unit_m)
+    return np.array([place(*x) for x in lay.places(pixels)])
+
+
+def _ctx(ds, n=20, k=2, features=None, seed=0, labels=NO_LABELS):
+    """Row u is the u-th map pixel of the top row, of class u % k; uncertainty grows with u."""
     unc = np.linspace(0.0, 1.0, n) / 2.5  # under 1/2: the class keeps the top probability
     probs = np.repeat((unc / (k - 1))[:, None], k, axis=1)
     probs[np.arange(n), np.arange(n) % k] = 1 - unc
-    if mapped is not None:
-        off = np.ones(n, dtype=bool)
-        off[list(mapped)] = False
-        probs[off] = np.nan
     return SampleContext(
+        dataset=ds,
+        places=places_of(ds, np.arange(n)),
         predicted_probs=probs,
         features=np.zeros((n, 3), np.float32) if features is None else features,
         rng=np.random.default_rng(seed),
@@ -36,79 +47,75 @@ def _ctx(n=20, k=2, features=None, seed=0, mapped=None, labels=NO_LABELS):
     )
 
 
-def _units(picks):
-    return [p.location for p in picks]
+def _places(out):
+    return [(p.lon, p.lat) for _, p in out]
 
 
 class Ranked(Sampler):
     def pick(self, ctx, n):
-        return [Pick(int(u)) for u in range(len(ctx.features))]  # a full ranking
+        return [Pick(*x) for x in ctx.places]  # a full ranking
 
 
-def test_fill_keeps_the_first_usable_places():
-    labels = NO_LABELS.reindex(range(1)).assign(unit=[0])
-    ctx = _ctx(labels=labels)
-    out = fill([Ranked()], ctx, pool=np.arange(10), n=3, queued={1})
-    assert [p.location for _, p in out] == [0, 2, 3]  # labeled 0 is fine, queued 1 is not
+def test_fill_keeps_the_first_usable_places(ds):
+    P = [tuple(x) for x in places_of(ds, np.arange(20))]
+    labels = NO_LABELS.reindex(range(1)).assign(lon=[P[0][0]], lat=[P[0][1]], row=[0])
+    ctx = _ctx(ds, labels=labels)
+    out = fill([Ranked()], ctx, n=3, queued={P[1]})
+    assert _places(out) == [P[0], P[2], P[3]]  # labeled 0 is fine, queued 1 is not
 
-    class Twice(Sampler):  # a repeat and a unit outside the pool are skipped, not fatal
+    class Twice(Sampler):  # a repeat and a place outside the region are skipped, not fatal
         def pick(self, ctx, n):
-            return [Pick(2), Pick(2), Pick(50), Pick(3)]
+            return [Pick(*P[2]), Pick(*P[2]), Pick(0.0, 0.0), Pick(*P[3])]
 
-    assert [p.location for _, p in fill([Twice()], ctx, np.arange(10), 5)] == [2, 3]
+    assert _places(fill([Twice()], ctx, 5)) == [P[2], P[3]]
 
-    class Again(Sampler):  # a labeled unit is a unit like any other
+    class Again(Sampler):  # a labeled place is a place like any other
         def pick(self, ctx, n):
-            return [Pick(0, hint="look again"), Pick(path="2/4"), Pick(0)]
+            return [Pick(*P[0], hint="look again"), Pick(path="2/4"), Pick(*P[0])]
 
-    out = fill([Again()], ctx, np.arange(10), 5)
-    assert [(p.location, p.path, p.hint) for _, p in out] == [
-        (0, "", "look again"),
-        (None, "2/4", ""),
+    out = fill([Again()], ctx, 5)
+    assert [(p.lon, p.lat, p.path, p.hint) for _, p in out] == [
+        (*P[0], "", "look again"),
+        (None, None, "2/4", ""),
     ]
 
 
-def test_fill_checks_region_paths():
+def test_fill_checks_region_paths(ds):
     class Areas(Sampler):
         def pick(self, ctx, n):
             return [Pick(path="2/9")]
 
     with pytest.raises(ValueError):
-        fill([Areas()], _ctx(), np.arange(10), 5)
+        fill([Areas()], _ctx(ds), 5)
 
 
-def test_labels_only_picks_skip_candidate_enumeration(synthetic_project, monkeypatch):
+def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_project, monkeypatch):
     p = synthetic_project
     ds = p.pipeline.dataset
+    P = [tuple(x) for x in places_of(ds, np.arange(6))]
+    fabricate(p, n_mistakes=0, places=[P[0]])
     p.pipeline.encoder = p.pipeline.trainer = None
-    ds.valid = np.ones(ds.n_units, dtype=bool)
-    ds.valid[2] = False
-    fabricate(p, n_mistakes=0, units=[0])
     m = p.memory()
-    m.add("label", "", "Asker", 0, unit=1)
+    m.add("label", "", "Asker", 0, at=P[1])
     seen = []
-    valid_at = ds.valid_at
 
-    def checked(units):
-        seen.extend(units)
-        return valid_at(units)
-
-    def enumerate_candidates():
-        raise AssertionError("labels-only picks do not need a candidate array")
+    def has_data(d, lon, lat):  # P[2] lies on a hole in the imagery
+        seen.append((lon, lat))
+        return (lon, lat) != P[2]
 
     class Mixed(Sampler):
         def pick(self, ctx, n):
-            return [Pick(u) for u in [0, 1, 2, -1, ds.n_units, 3, 3, 4]] + [Pick(path="2")]
+            out = [Pick(*P[u]) for u in (0, 1, 2)] + [Pick(0.0, 0.0)]
+            return out + [Pick(*P[u]) for u in (3, 3, 4)] + [Pick(path="2")]
 
         first = pick
 
     p.pipeline.samplers = [Mixed()]
-    monkeypatch.setattr(p, "candidates", enumerate_candidates)
-    monkeypatch.setattr(ds, "valid_at", checked)
+    monkeypatch.setattr("dira.samplers.has_data", has_data)
     picks = sample.batch(p, sample.context(p, mapped=False))
-    want = [(0, ""), (3, ""), (4, ""), (None, "2")]  # labeled 0 may be relabeled; 1 is queued
-    assert [(pick.location, pick.path) for _, pick in picks] == want
-    assert seen == [0, 2, 3, 4]
+    want = [(*P[0], ""), (*P[3], ""), (*P[4], ""), (None, None, "2")]  # 0 relabeled; 1 queued
+    assert [(x.lon, x.lat, x.path) for _, x in picks] == want
+    assert seen == [P[0], P[2], P[3], P[4]]  # one read per new place, none up front
 
 
 def test_a_custom_sampler_fills_the_batch(synthetic_project):
@@ -116,8 +123,9 @@ def test_a_custom_sampler_fills_the_batch(synthetic_project):
     p.pipeline.samplers = [Ranked()]  # the cached pipeline object the loop reads
     fabricate(p, n_mistakes=0)
     res = sample.sample(p)
-    taken = set(p.labels()["unit"].tolist())
-    cand = [u for u in p.pipeline.dataset.valid_units.tolist() if u not in taken]
+    taken = {place(a, b) for a, b in zip(p.labels()["lon"], p.labels()["lat"])}
+    mapped = [place(*x) for x in p.current_map(0).places]  # every pixel, in row order
+    cand = [list(x) for x in mapped if x not in taken]
     assert res["new_sites"] == cand[: p.k["batch_size"]]
     assert list(res["tasks"]) == ["Ranked"]
 
@@ -140,7 +148,7 @@ def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project)
     assert len(tasks["Ranked"]) == batch - 2 - 5 == len(res["new_sites"])
     st = Memory(p.root).state()
     rec = st[tasks["Regions"][0]]
-    assert rec.kind == "label" and rec.creator == "Regions" and rec.unit is None
+    assert rec.kind == "label" and rec.creator == "Regions" and rec.at is None
     assert rec.path == "2" and rec.meta == {"hint": "find water"} and rec.iteration == 1
     again = [st[i] for i in tasks["Disputed"]]
     assert {r.creator for r in again} == {"Disputed"} and all(r.meta["hint"] for r in again)
@@ -150,12 +158,12 @@ def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project)
 class Listed(Sampler):
     """A fixed site list: the first batch and every later one, until each site has a label."""
 
-    def __init__(self, units):
-        self.units = units
+    def __init__(self, places):
+        self.places = places
 
     def pick(self, ctx, n):
-        done = set(ctx.labels["unit"].tolist()) if len(ctx.labels) else set()
-        return [Pick(u) for u in self.units if u not in done]
+        done = label_keys(ctx.labels)
+        return [Pick(*x) for x in self.places if x not in done]
 
     first = pick
 
@@ -164,29 +172,32 @@ def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_proj
     p = synthetic_project
     batch = int(p.k["batch_size"])
     out = sample.first(p)
-    valid = set(p.pipeline.dataset.valid_units.tolist())
-    assert len(out["sites"]) == batch == len(set(out["sites"])) and set(out["sites"]) <= valid
+    sites = {tuple(x) for x in out["sites"]}
+    ds = p.pipeline.dataset
+    assert len(out["sites"]) == batch == len(sites) and all(inside(ds, *x) for x in sites)
     assert list(out["tasks"]) == ["Asker"]  # the first sampler fills it alone
-    assert not set(sample.first(p)["sites"]) & set(out["sites"])  # queued units are not repicked
+    again = {tuple(x) for x in sample.first(p)["sites"]}
+    assert not again & sites  # queued places are not repicked
 
 
 def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_project):
     p = synthetic_project
     batch = int(p.k["batch_size"])
-    sites = [int(u) for u in p.pipeline.dataset.valid_units[::7][: batch + 3]]
+    sites = [tuple(x) for x in places_of(p.pipeline.dataset, np.arange(0, 7 * (batch + 3), 7))]
     p.pipeline.samplers = [Listed(sites)]
     out = sample.first(p)
     st = Memory(p.root).state()
     first = [st[i] for i in out["tasks"]["Listed"]]
-    assert out["sites"] == sites[:batch]
-    assert [x.unit for x in first] == sites[:batch] and {x.creator for x in first} == {"Listed"}
-    fabricate(p, n_mistakes=0, units=sites[:batch])
+    assert out["sites"] == [list(x) for x in sites[:batch]]
+    assert [x.at for x in first] == sites[:batch] and {x.creator for x in first} == {"Listed"}
+    fabricate(p, n_mistakes=0, places=sites[:batch])
     for x in first:  # labeled: no longer queued
         m = Memory(p.root)
         m.claim(x.id, "j0")
         m.done(x.id, "j0", "label: water (high).")
     res = sample.sample(p)
-    assert res["new_sites"] == sites[batch:] and list(res["tasks"]) == ["Listed"]
+    assert res["new_sites"] == [list(x) for x in sites[batch:]]
+    assert list(res["tasks"]) == ["Listed"]
 
 
 def test_a_stopping_iteration_asks_no_sampler(synthetic_project, monkeypatch):
@@ -215,12 +226,13 @@ def test_a_run_stops_only_once_its_samplers_return_no_pick(synthetic_project, mo
         first = pick  # the run makes no map
 
     p = synthetic_project
-    off = len(p.pipeline.dataset.valid_units) + 5  # off the grid: DIRA drops it
+    here = tuple(places_of(p.pipeline.dataset, [3])[0])
+    off = Pick(0.0, 0.0)  # outside the region: DIRA drops it
     p.pipeline.encoder = p.pipeline.trainer = None
-    p.pipeline.samplers = [Scripted([[Pick(3)], [], [Pick(off)], []])]
+    p.pipeline.samplers = [Scripted([[Pick(*here)], [], [off], []])]
     monkeypatch.setattr(loop, "label", lambda project: {})  # tasks stay open until done here
     first = loop.iterate(p)
-    assert not first["stop"]["stop"] and not first["sample"]["returned"]["Scripted"]  # 3 is open
+    assert not first["stop"]["stop"] and not first["sample"]["returned"]["Scripted"]  # it's open
     m = Memory(p.root)
     task = m.tasks("open")[0]
     m.claim(task.id, "j0")

@@ -16,40 +16,50 @@ import numpy as np
 
 from dira import domain, meta
 from dira.project import Project
-from dira.samplers import SampleContext, fill, labeled_units
+from dira.samplers import SampleContext, fill, label_keys
 
 
 def context(project: Project, mapped: bool = True) -> SampleContext:
-    """What every sampler of the current iteration sees: the model's probabilities, the
-    features, the labels, and the run; before any map (`mapped` False) no probabilities and no
-    features."""
+    """What every sampler of the current iteration sees: the iteration's map (its places, the
+    model's probabilities and the features), the labels with their map rows, and the run;
+    before any map (`mapped` False) no map."""
+    labels = project.labels()
+    m = project.current_map() if mapped else None
+    if m is not None and not len(m):  # every labeler abstained: pick as before any map
+        m = None
+    if m is not None:
+        labels["row"] = m.rows(labels["lon"].to_numpy(), labels["lat"].to_numpy())
+        feats = project.map_features(m)
+    else:
+        labels["row"] = -1
+        feats = None
     return SampleContext(
-        predicted_probs=domain.load_probs(project.it_dir()) if mapped else None,
-        features=project.features() if mapped else None,
+        dataset=project.pipeline.dataset,
+        places=None if m is None else m.places,
+        predicted_probs=None if m is None else m.probs,
+        features=feats,
         rng=project.rng(salt=4),
-        labels=project.labels(),
+        labels=labels,
         project=project,
     )
 
 
-def post(project: Project, picks: list, iteration: int) -> tuple[list[int], dict]:
-    """`picks` posted as `iteration`'s tasks: (unit sites, task ids by sampler)."""
+def post(project: Project, picks: list, iteration: int) -> tuple[list, dict]:
+    """`picks` posted as `iteration`'s tasks: (their places, task ids by sampler)."""
     ids = meta.post(project, project.memory(), picks, iteration)
     tasks: dict[str, list[str]] = {}
     for (name, _), i in zip(picks, ids):
         tasks.setdefault(name, []).append(i)
-    return [int(p.location) for _, p in picks if p.location is not None], tasks
+    return [[p.lon, p.lat] for _, p in picks if p.located], tasks
 
 
 def batch(project: Project, ctx: SampleContext, returned: dict | None = None) -> list:
-    mem = project.memory()
     n = int(project.k["batch_size"])
-    pool = project.candidates() if project.pipeline.makes_map else None
-    return fill(project.pipeline.samplers, ctx, pool, n, mem.live_units(), returned)
+    return fill(project.pipeline.samplers, ctx, n, project.memory().live_places(), returned)
 
 
 def first(project: Project) -> dict:
-    """The run's first batch, before any map: the samplers' `first` picks (random units with
+    """The run's first batch, before any map: the samplers' `first` picks (random places with
     imagery by default) become this iteration's tasks."""
     t = project.iteration
     sites, tasks = post(project, batch(project, context(project, mapped=False)), t)
@@ -68,20 +78,24 @@ def sample(project: Project) -> dict:
     returned: dict[str, int] = {}
     picks = batch(project, ctx, returned)
     sites, tasks = post(project, picks, t + 1)
-    fresh = [u for u in sites if u not in set(labeled_units(ctx).tolist())]
+    done = label_keys(ctx.labels)
+    fresh = [s for s in sites if (s[0], s[1]) not in done]
     out: dict = {
         "new_sites": fresh,
         "n_relabel": len(sites) - len(fresh),
-        "n_region": sum(1 for _, p in picks if p.location is None),
+        "n_region": sum(1 for _, p in picks if not p.located),
         "min_sep_m": float(k["min_sep_m"] or 0.0),
     }
-    if has_map:
-        got = np.asarray(domain.load_map(it)[np.array(fresh, dtype=int)])
+    m = project.current_map() if has_map and fresh else None
+    if m is not None and len(m):
+        f = np.array(fresh, dtype=np.float64)
+        rows = m.rows(f[:, 0], f[:, 1])
+        got = np.where(rows >= 0, m.map_class[np.maximum(rows, 0)], -1)
         out["new_by_class"] = {
             pipeline.classes[c]: int(n)
             for c, n in zip(*np.unique(got[got >= 0], return_counts=True))
         }
-    out |= {"next_sites": sorted(set(sites)), "tasks": tasks, "returned": returned}
+    out |= {"next_sites": sites, "tasks": tasks, "returned": returned}
     (it / "next.json").write_text(json.dumps(out, indent=1))
     project.meta["iteration"] = t + 1
     project.save()

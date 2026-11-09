@@ -61,7 +61,6 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
                     imagery=[str(world)],
                     classes=["water", "forest", "field", "built"],
                     unit_m=10.0,
-                    tile_m=160.0,
                     brief_text="# Area brief\nA synthetic world.\n# Labeling heuristics\nHue.",
                     labelers=4,
                     max_iters=1,
@@ -88,7 +87,8 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert "estimate_usd" not in out["setup"] and not out["setup"]["warnings"]
     assert (home / "BRIEF.md").read_text().startswith("# Area")
     c = out["check"]
-    assert c["ok"] and c["dataset"]["side"] == 64 and c["dataset"]["n_tiles"] == 16, c["errors"]
+    assert c["ok"] and c["dataset"]["unit_m"] == 10.0, c["errors"]
+    assert c["encoder"]["layout"] == [64, 64] and c["encoder"]["windows"] == 1
     assert c["failed"] is None and "labelers" in c["untested"]
     assert out["trial"]["pid"] and out["trial"]["run_root"].endswith("runs/demo-trial")
     st = out["trial_status"]

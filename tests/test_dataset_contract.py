@@ -13,9 +13,9 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from dira import check, chips, read
+from dira import Layout, check, chips, read
 from dira.core import Encoder, Pipeline
-from dira.dataset import Dataset
+from dira.dataset import Dataset, has_data
 from dira.mcp_server import CONTRACTS
 from tests.fixtures import at_site, is_red, png_array, rasters
 from tests.fixtures.parts import CLASSES, COLORS, Forest, LeastSure, UnitMeans, World
@@ -33,8 +33,25 @@ def pipeline(request, world, tmp_path_factory):
     return Pipeline("t", CLASSES, [ds], UnitMeans(ds), Forest(), [LeastSure()], COLORS)
 
 
-def _unit(ds: Dataset) -> int:
-    return int(ds.valid_units[0])
+def _site(ds: Dataset) -> tuple[float, float]:
+    """The centre of the region's bounds, which holds imagery in every test raster."""
+    from rasterio.warp import transform
+
+    assert ds.bounds is not None
+    west, south, east, north = ds.bounds
+    (lon,), (lat,) = transform(ds.crs, "EPSG:4326", [(west + east) / 2], [(south + north) / 2])
+    return float(lon), float(lat)
+
+
+def _other(ds: Dataset) -> tuple[float, float]:
+    """A place near the bottom-right corner of the region."""
+    from rasterio.warp import transform
+
+    assert ds.bounds is not None
+    _, south, east, _ = ds.bounds
+    u = 2 * ds.unit_m
+    (lon,), (lat,) = transform(ds.crs, "EPSG:4326", [east - u], [south + u])
+    return float(lon), float(lat)
 
 
 def _steps(ds: Dataset) -> int:
@@ -44,33 +61,28 @@ def _steps(ds: Dataset) -> int:
 def test_declaration(pipeline):
     ds = pipeline.dataset
     assert isinstance(ds, Dataset) and ds.description and ds.bands and ds.unit_m > 0
-    assert ds.n_units == pipeline.n_units == ds.side * ds.side
-    assert len(ds.tile_ids()) == ds.n_tiles == int(ds.tiles_side) ** 2
-    assert ds.tile_of([0, ds.n_units - 1]).tolist() == [ds.tile_ids()[0], ds.tile_ids()[-1]]
     assert ds.true_color is None or set(ds.true_color) <= set(ds.bands)
-    doc = read.tools(pipeline.datasets, _unit(ds))["read"].__doc__ or ""
+    ll = _site(ds)
+    doc = read.tools(pipeline.datasets, ll)["read"].__doc__ or ""
     assert "truth" not in doc.lower() and all(b in doc for b in ds.bands)
-    ll = ds.center(_unit(ds))
-    assert ds.read(*ll, ds.side * ds.unit_m, None, [0], 32).shape == (1, len(ds.bands), 32, 32)
+    wide = ds.bounds[2] - ds.bounds[0]
+    assert ds.read(*ll, wide, None, [0], 32).shape == (1, len(ds.bands), 32, 32)
     assert ds.read(*ll, 7 * ds.unit_m, [list(ds.bands)[-1]]).shape[:2] == (_steps(ds), 1)
-    h, w = ds.grid_shape()
-    assert h <= ds.side and w <= ds.side and ds.unit_transform is not None
+    assert has_data(ds, *ll) and not has_data(ds, ll[0], ll[1] + 1)
 
 
 def test_read_shapes(pipeline):
     ds = pipeline.dataset
-    u = _unit(ds)
     for w in (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m):
-        arr = ds.read(*ds.center(u), w, None)
+        arr = ds.read(*_site(ds), w, None)
         assert arr.dtype == np.float32 and arr.shape[:2] == (_steps(ds), len(ds.bands))
         assert arr.shape[2] == arr.shape[3] > 0
 
 
 def test_read_default_image_is_outlined_at_the_center(pipeline):
     ds = pipeline.dataset
-    u = _unit(ds)
-    tool = read.tools(pipeline.datasets, u)["read"]
-    read_ = at_site(tool, ds, u)
+    tool = read.tools(pipeline.datasets, _site(ds))["read"]
+    read_ = at_site(tool, *_site(ds))
     one = {"period": [ds.times[0]]} if ds.times else {}  # without period every date shows
     out = read_(buffer=4 * ds.unit_m, **one)
     assert len(out) == 2 and isinstance(out[0], str) and "outlined in red" in out[0]
@@ -82,7 +94,7 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
     assert abs((ys.min() + ys.max()) / 2 - mid) <= 1.5
     assert abs((xs.min() + xs.max()) / 2 - mid) <= 1.5
     assert ys.max() - ys.min() >= 8  # a hollow frame the fake labeler can sample inside
-    for b in (2 * ds.unit_m, 50 * ds.unit_m):
+    for b in (2 * ds.unit_m, 50 * ds.unit_m, 1000 * ds.unit_m):  # any width, no cap
         assert f"{2 * b:g} m across" in read_(buffer=b, **one)[0]
     params = {"bands", "buffer", "expression", "lon", "lat"}
     params |= {"period", "stat"} if ds.times else set()
@@ -91,8 +103,7 @@ def test_read_default_image_is_outlined_at_the_center(pipeline):
 
 def test_read_images_and_tables(pipeline):
     ds = pipeline.dataset
-    u = _unit(ds)
-    read_ = at_site(read.tools(pipeline.datasets, u)["read"], ds, u)
+    read_ = at_site(read.tools(pipeline.datasets, _site(ds))["read"], *_site(ds))
     names = list(ds.bands)
     b = 4 * ds.unit_m
     gray = read_(bands=[names[-1]], buffer=b)
@@ -111,7 +122,6 @@ def test_read_images_and_tables(pipeline):
         {"expression": "__import__('os')"},
         {"bands": [names[0], names[0]], "buffer": b},
         {"buffer": 0},
-        {"buffer": 101 * ds.unit_m},
         {"dataset": "csv"},
         {"stat": "argmax"},
     ):
@@ -121,10 +131,9 @@ def test_read_images_and_tables(pipeline):
 
 def test_at_reads_another_place_like_a_labeler_there(pipeline):
     ds = pipeline.dataset
-    u, v = int(ds.valid_units[0]), int(ds.valid_units[-1])
-    lon, lat = ds.lonlat(v)
-    read_ = read.tools(pipeline.datasets, u)["read"]
-    there = at_site(read.tools(pipeline.datasets, v)["read"], ds, v)
+    lon, lat = _other(ds)
+    read_ = read.tools(pipeline.datasets, _site(ds))["read"]
+    there = at_site(read.tools(pipeline.datasets, (lon, lat))["read"], lon, lat)
     assert read_(lon=lon, lat=lat) == there()
     cap = read_(lon=lon, lat=lat, buffer=4 * ds.unit_m)[0]
     assert f"at lon {lon:.5f}, lat {lat:.5f}" in cap and "to label" not in cap
@@ -155,7 +164,7 @@ def test_dataset_reads_never_overlap(pipeline, monkeypatch):
         return out
 
     monkeypatch.setattr(type(ds), "read", slow)
-    tool = at_site(read.tools(pipeline.datasets, _unit(ds))["read"], ds, _unit(ds))
+    tool = at_site(read.tools(pipeline.datasets, _site(ds))["read"], *_site(ds))
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda i: tool(buffer=8.0 + i), range(8)))
     assert state["peak"] == 1
@@ -196,8 +205,8 @@ Basemap = type("Basemap", (Noise,), {"name": "basemap", "stretch": None})
 
 
 @pytest.mark.parametrize("bounded", [False, True])
-@pytest.mark.parametrize("unit", [None, 0])
-def test_read_tool_does_not_scan_datasets(bounded, unit):
+@pytest.mark.parametrize("site", [False, True])
+def test_read_tool_does_not_scan_datasets(bounded, site):
     class ReadOnlyBasemap(Dataset):
         description = "A web basemap."
         bands = {"r": "red", "g": "green", "b": "blue"}
@@ -206,6 +215,7 @@ def test_read_tool_does_not_scan_datasets(bounded, unit):
 
         def read(self, lon, lat, width_m, bands=None, times=None, px=None):
             self.reads += 1
+            self.px = px
             n = px or 1
             return np.ones((1, len(bands or self.bands), n, n), dtype=np.float32)
 
@@ -214,34 +224,36 @@ def test_read_tool_does_not_scan_datasets(bounded, unit):
     ds.crs, ds.bounds, ds.unit_m = Noise.crs, Noise.bounds, Noise.unit_m
     if bounded:
         base.crs, base.bounds, base.unit_m = ds.crs, ds.bounds, ds.unit_m
-    tool = read.tools([ds, base], unit)["read"]
+    ll = _site(ds)
+    tool = read.tools([ds, base], ll if site else None)["read"]
     assert ds.reads == base.reads == 0
     assert "Missing pixels render black." in (tool.__doc__ or "")
-    ll = ds.lonlat(0)
-    assert ll is not None
     table = tool(dataset=base.name, lon=ll[0], lat=ll[1])
     assert "n_px" in table and base.reads == 1
     assert "n_px" in tool(lon=ll[0], lat=ll[1]) and ds.reads == 1
+    tool(dataset=base.name, lon=ll[0], lat=ll[1], buffer=50_000)  # 100 km: no cap, 448 px
+    assert base.reads == 2 and base.px == read.OUT_PX
 
 
 def test_minimal_custom_dataset_passes_check():
     ds, base = Noise(), Basemap()
     assert (ds.name, base.name) == ("noise", "basemap")
-    assert ds.n_units == 4096 and ds.n_tiles == 16 and ds.tile_units * ds.unit_m == 160.0
-    assert ds.grid_shape() == (64, 64) and ds.valid is None
-    xy, ll = ds.unit_xy, ds.lonlat(0)
-    assert ds.tile_of([0, 4095]).tolist() == ["r0c0", "r3c3"] and xy is not None and ll is not None
-    assert len(ds.units_of_tiles(["r1c2"])) == 256 and 16 * 64 + 32 in ds.units_of_tiles(["r1c2"])
-    assert xy.shape == (4096, 2) and xy[0].tolist() == [400005.0, 4299995.0]
-    assert -77 < ll[0] < -75 and 38 < ll[1] < 39
+    ll = _site(ds)
+    assert has_data(ds, *ll) and -77 < ll[0] < -75 and 38 < ll[1] < 39
     encoder = type(
-        "Means", (Encoder,), {"encode_all": lambda self: np.zeros((ds.n_units, 1), np.float32)}
+        "Means",
+        (Encoder,),
+        {
+            "layout": Layout.over(ds.crs, ds.bounds, ds.unit_m),
+            "encode": lambda self, r, c, h, w: np.zeros((h * w, 1), np.float32),
+        },
     )()
+    assert encoder.layout.height == encoder.layout.width == 64
     pipeline = Pipeline("t", CLASSES, [ds, base], encoder, Forest(), [LeastSure()], COLORS)
     out = {"timings": {}}
-    u = check._dataset(pipeline, out)
-    assert out["dataset"]["n_tiles"] == 16 and out["dataset"]["crs"] == "EPSG:32618"
-    read_ = at_site(read.tools(pipeline.datasets, u)["read"], ds, u)
+    site = check._dataset(pipeline, out)
+    assert out["dataset"]["crs"] == "EPSG:32618" and out["dataset"]["region_m"] == 640.0
+    read_ = at_site(read.tools(pipeline.datasets, site)["read"], *site)
     img = read_(dataset="basemap", buffer=4 * ds.unit_m)
     assert len(img) == 2 and "true color" in img[0]
     assert len(read_().splitlines()) == 2
@@ -252,18 +264,17 @@ def test_every_dataset_is_described_and_a_later_time_stack_reads_by_date(world, 
     kind = type("Stack", (World,), {"name": "stack", "site_only": True})
     stack = kind(rasters.stack(tmp_path / "st.tif"), 20.0)
     stack.bands = {k: f"band {k[1:]} reflectance" for k in stack.bands}
-    u = _unit(ds)
-    tool = read.tools([ds, stack], u)["read"]
+    tool = read.tools([ds, stack], _site(ds))["read"]
     doc = tool.__doc__ or ""
     first, second = (x for x in doc.splitlines() if x.startswith("- "))
     assert first.startswith(f'- "{ds.name}" (default): ') and "One image, no dates." in first
-    assert "square is 10 m across; buffer up to 1000 m." in first
+    assert "square is 10 m across." in first and "buffer up to" not in doc
     assert "Only at your site." in second and "b0 band 0 reflectance" in second
     assert "2024-06-01, 2024-06-15, 2024-07-01" in second
-    assert "square is 20 m across; buffer up to 2000 m." in second
+    assert "square is 20 m across." in second
     assert "period, for a dataset with dates:" in doc
     assert {"period", "stat"} <= set(inspect.signature(tool).parameters)
-    read_ = at_site(tool, ds, u)
+    read_ = at_site(tool, *_site(ds))
     assert len(read_(dataset="stack", period=["2024-06-15"]).splitlines()) == 2
     assert read_(dataset="stack", expression="b0", stat="peak").startswith("peak of b0")
     for bad in ({"period": ["2024-06-15"]}, {"stat": "mean"}):
@@ -283,4 +294,4 @@ def test_a_read_that_takes_the_io_lock_itself_does_not_deadlock():
 
     Locked = type("Locked", (Noise,), {"read": read})
     ds = Locked()
-    assert ds.valid is None and len(ds.units_of_tiles(["r0c0"])) == 256
+    assert has_data(ds, *_site(ds))

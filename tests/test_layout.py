@@ -2,15 +2,20 @@
 # Licensed under the MIT License.
 
 """Import rules: the package never imports the tests, torch or xgboost at module level; samplers
-and the memory/quadtree leaves stay small."""
+and the memory, quadtree, dataset and layout leaves stay small."""
 
 import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NEVER_AT_TOP = {"tests", "torch", "xgboost"}
-SAMPLER_IMPORTS = {"dira.project", "dira.quadtree", "dira.domain"}
-LEAVES = {"dira/memory.py": {"dira.quadtree"}, "dira/quadtree.py": {"dira.dataset"}}
+SAMPLER_IMPORTS = {"dira.project", "dira.quadtree", "dira.dataset"}
+LEAVES = {
+    "dira/memory.py": {"dira.quadtree", "dira.dataset"},
+    "dira/quadtree.py": {"dira.dataset"},
+    "dira/dataset.py": set(),
+    "dira/layout.py": set(),
+}
 
 
 def imports(path: Path) -> list[tuple[str, bool]]:

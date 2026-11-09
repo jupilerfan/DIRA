@@ -22,9 +22,8 @@ def is_red(arr: np.ndarray) -> np.ndarray:
     return (arr[..., 0] == 255) & (arr[..., 1] == 0) & (arr[..., 2] == 0)
 
 
-def at_site(tool, ds, unit: int):
+def at_site(tool, lon: float, lat: float):
     """`tool` (`read`) with the site's lon and lat filled in, as a labeler calls it."""
-    lon, lat = ds.center(int(unit))
     out = functools.partial(tool, lon=lon, lat=lat)
     out.__doc__ = tool.__doc__
     return out

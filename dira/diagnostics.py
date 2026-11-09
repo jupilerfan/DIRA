@@ -33,17 +33,11 @@ JOB_ITERS = 10  # the page holds the agent jobs of this many latest iterations: 
 
 
 def corners(ds) -> list[list[float]] | None:
-    """WGS84 [lon, lat] of the grid's corners (top-left, top-right, bottom-left,
-    bottom-right), or None when the data has no geography."""
-    from rasterio.warp import transform as warp
-
-    T = ds.unit_transform
-    if T is None or ds.crs is None:
+    """WGS84 [lon, lat] of the corners of the region's quadtree square (top-left, top-right,
+    bottom-left, bottom-right), or None when the data has no geography."""
+    if ds.bounds is None or ds.crs is None:
         return None
-    n = int(ds.side)
-    xs, ys = zip(*(T * p for p in ((0, 0), (n, 0), (0, n), (n, n))), strict=True)
-    lon, lat = warp(ds.crs, "EPSG:4326", list(xs), list(ys))
-    return [[float(x), float(y)] for x, y in zip(lon, lat, strict=True)]
+    return [list(quadtree.lonlat_of(ds, fx, fy)) for fx, fy in ((0, 0), (1, 0), (0, 1), (1, 1))]
 
 
 def run_dirs(project: Project) -> dict[str, tuple[int, str, Path]]:
@@ -58,7 +52,7 @@ def run_dirs(project: Project) -> dict[str, tuple[int, str, Path]]:
     return out
 
 
-def events(rec: Record, side: int, runs: dict) -> list[dict]:
+def events(rec: Record, ds, runs: dict) -> list[dict]:
     """The record's events as the page replays them."""
     out: list[dict] = []
     it, kind = 0, None
@@ -77,9 +71,9 @@ def events(rec: Record, side: int, runs: dict) -> list[dict]:
             ev["path"] = e["path"]
         if e["op"] in ("locate", "reopen") and meta:
             ev["meta"] = meta
-        if e.get("unit") is not None:
-            fx, fy = quadtree.unit_frac(side, e["unit"])
-            ev["fx"], ev["fy"] = round(fx, 5), round(fy, 5)
+        if e.get("lon") is not None and e.get("lat") is not None:
+            fx, fy = quadtree.fracs(ds, [e["lon"]], [e["lat"]])
+            ev["fx"], ev["fy"] = round(float(fx[0]), 5), round(float(fy[0]), 5)
         out.append(ev)
     return out
 
@@ -417,11 +411,11 @@ def data_url(img: Image.Image) -> str:
 
 def collect(project: Project, t: int) -> dict:
     pipeline = project.pipeline
-    side = int(pipeline.dataset.side)
+    ds = pipeline.dataset
     runs = run_dirs(project)
     mem = project.memory()
     recs = mem.records()
-    flat = sorted((e for r in recs for e in events(r, side, runs)), key=lambda e: e["n"])
+    flat = sorted((e for r in recs for e in events(r, ds, runs)), key=lambda e: e["n"])
     first = max(0, t - JOB_ITERS + 1)
     recent = {k: v for k, v in runs.items() if v[0] >= first}
     profile, jobs = collect_timing(project, recent)
@@ -434,7 +428,7 @@ def collect(project: Project, t: int) -> dict:
         "root": str(project.root),
         "iteration": t,
         "jobs_from": first,
-        "depth": quadtree.depth(side),
+        "depth": quadtree.depth(ds),
         "corners": corners(pipeline.dataset),
         "classes": list(pipeline.classes),
         "colors": render.colors_for(list(pipeline.classes), pipeline.colors),

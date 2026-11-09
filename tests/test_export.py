@@ -21,7 +21,7 @@ from tests.fixtures.synthetic_run import STAGES, fabricate, fabricate_run
 
 def test_export_writes_map_labels_and_report(synthetic_run):
     p = synthetic_run
-    fabricate(p, n_mistakes=3)
+    fabricate(p, n_disagreements=3)
     res = export.export(p, 0)
     ds = p.pipeline.dataset
     with rasterio.open(res["map"]) as src:
@@ -69,7 +69,7 @@ def test_the_map_covers_the_mapped_windows_and_full_covers_the_layout(tmp_path, 
 
 def test_diagnostics_page(synthetic_run):
     p = synthetic_run
-    fabricate(p, n_mistakes=3)
+    fabricate(p, n_disagreements=3)
     fabricate_run(p)
     res = export.export(p, 0)
     html = Path(res["html"]).read_text()
@@ -111,7 +111,7 @@ def test_diagnostics_holds_the_jobs_of_the_latest_iterations(synthetic_run, monk
     from dira import diagnostics
 
     p = synthetic_run
-    fabricate(p, n_mistakes=3)
+    fabricate(p, n_disagreements=3)
     fabricate_run(p)
     src = p.it_dir(0) / "runs" / "label" / "j0_00"
     for t in (1, 2):

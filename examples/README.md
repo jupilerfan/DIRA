@@ -14,7 +14,7 @@ keep your parts in it.
 | Encoder | `dira_examples/encoders/external.py` | Features that another process writes, for encoders that need PyTorch. |
 | Trainer | `dira_examples/trainers.py` | A scikit-learn random forest. |
 | Samplers | `dira_examples/samplers/judge.py` | Every few iterations a VLM (`ctx.ask`) reviews views of the map and posts regions to search, with hints. |
-| Samplers | `dira_examples/samplers/mistake.py` | Labeled places the map disagrees with, sent back once as plain label tasks. |
+| Samplers | `dira_examples/samplers/disagreement.py` | Labeled places the map disagrees with, sent back once as plain label tasks. |
 | Samplers | `dira_examples/samplers/uncertainty.py` | The least certain mapped places of each predicted class, spaced apart. |
 | Samplers | `dira_examples/samplers/diversity.py` | The place nearest each k-means cluster of the open mapped places. |
 | World | `dira_examples/demo.py` | A synthetic GeoTIFF of four land-cover regions and a project for it. |

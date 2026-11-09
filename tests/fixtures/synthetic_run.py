@@ -39,9 +39,9 @@ def make_run(
     return Run(cfg.run_root)
 
 
-def fabricate(p: Run, n_mistakes: int, places=None) -> pd.DataFrame:
+def fabricate(p: Run, n_disagreements: int, places=None) -> pd.DataFrame:
     """Iteration 0 as if labeled and trained over every window: 20 labels at random map pixels
-    (or one at each of `places`), a map that disagrees with the first `n_mistakes` labels, and
+    (or one at each of `places`), a map that disagrees with the first `n_disagreements` labels, and
     an uncertainty field."""
     rng = np.random.default_rng(0)
     pipeline = p.pipeline
@@ -71,7 +71,7 @@ def fabricate(p: Run, n_mistakes: int, places=None) -> pd.DataFrame:
     it = p.it_dir(0)
     df.to_parquet(it / "labels.parquet", index=False)
     predicted = labels.copy()
-    predicted[:n_mistakes] = (labels[:n_mistakes] + 1) % k
+    predicted[:n_disagreements] = (labels[:n_disagreements] + 1) % k
     probs = rng.dirichlet(np.ones(k), len(pixels))
     probs[rows] = np.eye(k)[predicted] * 0.7 + 0.3 / k
     domain.save(it, pixels, probs.argmax(1), 1 - probs.max(1), probs)

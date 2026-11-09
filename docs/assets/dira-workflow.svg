@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1220" height="596" viewBox="0 0 1220 596" role="img" aria-labelledby="title desc">
   <title id="title">DIRA's building blocks and feedback loop</title>
-  <desc id="desc">A Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery views to the VLM labelers and, through the Encoder, features to the Trainer. The blue arrows are the loop: labelers work the open Tasks in parallel, the Trainer learns a Map of classes and uncertainty, and the Samplers read the map and post the next Tasks: the judge sampler reviews the map and names what to find, the mistake sampler flags labels the model disputes, and the uncertainty sampler picks the least certain sites.</desc>
+  <desc id="desc">A Seed of random sites starts the loop as the first Tasks. The Dataset serves imagery views to the VLM labelers and, through the Encoder, features to the Trainer. The blue arrows are the loop: labelers work the open Tasks in parallel, the Trainer learns a Map of classes and uncertainty, and the Samplers read the map and post the next Tasks: the judge sampler reviews the map and names what to find, the disagreement sampler flags labels the model disputes, and the uncertainty sampler picks the least certain sites.</desc>
   <defs>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%">
       <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity=".05"/>
@@ -119,7 +119,7 @@
   <text x="688" y="430" class="name">Samplers</text>
   <text x="652" y="466" class="detail">Pick where to label next</text>
   <text x="900" y="418" class="detail">Judge: review the map, post search tasks</text>
-  <text x="900" y="443" class="detail">Mistakes: labels the model disputes</text>
+  <text x="900" y="443" class="detail">Disagreements: labels the model disputes</text>
   <text x="900" y="468" class="detail">Uncertainty: the least certain units</text>
 
   <!-- back to the task queue -->

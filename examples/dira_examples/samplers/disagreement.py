@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The mistake sampler: labeled places where the map disagrees with the label, the map's most
+"""The disagreement sampler: labeled places where the map disagrees with the label, the map's most
 confident first, as plain label tasks. The labeler sees the place's earlier labels and decides
 again from the imagery. A place is sent back once: places labeled twice are left alone."""
 
@@ -13,7 +13,7 @@ from dira import Sampler
 from dira.samplers import Pick, SampleContext, scores
 
 
-class MistakeSampler(Sampler):
+class DisagreementSampler(Sampler):
     def __init__(self, share: float = 0.5):
         self.share = float(share)  # at most this share of the batch
 
@@ -30,9 +30,9 @@ class MistakeSampler(Sampler):
         if not len(rows):
             return []
         unc, cls = scores(ctx, rows)
-        wrong = np.isfinite(unc) & (cls != newest["label"].to_numpy())
-        conf = np.where(wrong, 1.0 - unc, -1.0)
-        order = np.argsort(-conf)[: int(wrong.sum())]
+        disagrees = np.isfinite(unc) & (cls != newest["label"].to_numpy())
+        conf = np.where(disagrees, 1.0 - unc, -1.0)
+        order = np.argsort(-conf)[: int(disagrees.sum())]
         cap = int(round(self.share * n))
         hint = "The map disagrees with this place's label: look again and label what you see."
         lon, lat = newest["lon"].to_numpy(), newest["lat"].to_numpy()

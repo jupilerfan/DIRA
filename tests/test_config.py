@@ -84,7 +84,7 @@ def test_dumps_formats_every_value_type():
     text = config.dumps(
         {
             "a": {"s": 'q"uote', "b": True, "i": 3, "f": 2.5, "l": ["x", 1]},
-            "n": {"sub": {"settings": "v"}},
+            "n": {"sub": {"k": "v"}},
         }
     )
     assert text.splitlines()[0] == "[a]" and 's = "q\\"uote"' in text and "b = true" in text

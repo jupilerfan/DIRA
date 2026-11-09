@@ -142,7 +142,7 @@ def start(
         if drift := project.drift(cfg):
             raise RuntimeError(
                 f"run '{cfg.name}' was set up with different {', '.join(drift)}: it keeps its "
-                "own settings. Restore them, or setup(name=...) to start a new run"
+                "own config. Restore it, or setup(name=...) to start a new run"
             )
         n = int(iters or project.settings["max_iters"])
         cmd = [sys.executable, "-P", "-m", "dira.cli", "run", "--project", str(root)]

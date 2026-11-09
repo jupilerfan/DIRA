@@ -219,7 +219,7 @@ def setup(
     warnings = [f"{p} matches no file" for p in cfg.imagery if next(facts.files(p), None) is None]
     if (cfg.run_root / "project.json").exists():
         warnings.append(
-            f"run '{cfg.name}' exists and keeps the settings it was created with; run() "
+            f"run '{cfg.name}' exists and keeps the config it was created with; run() "
             "resumes it, setup(name=...) starts a new run"
         )
     if not cfg.pipeline_path.exists():

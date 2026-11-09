@@ -156,8 +156,6 @@ class Project:
     def settings(self) -> dict:
         """The loop settings this run was created with: the config's knobs and its
         `[advanced]` overrides."""
-        if "settings" not in self.meta and "constants" in self.meta:  # saved before the rename
-            self.meta["settings"] = self.meta.pop("constants")
         return self.meta["settings"]
 
     def capabilities(self, role: str) -> tuple[str, ...]:

@@ -172,7 +172,7 @@ class Asker(Sampler):
 
     def pick(self, ctx, n):
         answer = ctx.ask(f"Where should {CLASSES} be labeled next?", ASK_SCHEMA) or {}
-        return [Pick(path=t["path"], hint=t["hint"]) for t in answer.get("tasks", [])][:n]
+        return [Pick(view_path=t["path"], hint=t["hint"]) for t in answer.get("tasks", [])][:n]
 
 
 class Disputed(Sampler):

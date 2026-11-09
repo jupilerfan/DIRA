@@ -3,7 +3,7 @@
 
 """Where to label next. The loop asks the pipeline's `Sampler`s, in order, for the places that
 fill the batch: `first` before any map, `pick` after each training step. A sampler returns
-`Pick`s, best first: a WGS84 place to label (`lon`, `lat`) or a region to search (`path`), each
+`Pick`s, best first: a WGS84 place to label (`lon`, `lat`) or a region to search (`view_path`), each
 with an optional `hint`. DIRA keeps the first picks it can use until the batch is full: a place
 inside the region with imagery, not queued and not picked already. Every task names the sampler
 that posted it."""
@@ -31,12 +31,12 @@ FIRST_TRIES = 20  # random places drawn per slot before `first` gives up
 @dataclass
 class Pick:
     """One label task for the next iteration: a WGS84 place (`lon`, `lat`), or with no place a
-    region to search (`path`, quadrant digits such as "2/4"; "" is the whole region), where the
+    region to search (`view_path`, quadrant digits such as "2/4"; "" is the whole region), where the
     labeler pins a place. `hint` is an optional line on what to look for."""
 
     lon: float | None = None
     lat: float | None = None
-    path: str = ""
+    view_path: str = ""
     hint: str = ""
 
     @property
@@ -82,7 +82,7 @@ class Sampler(ABC):
     - `lon`, `lat`: a WGS84 place to label. `Pick(*ctx.places[i])` labels the map pixel of row
       `i`. A place that has labels can be picked again (the same `lon` and `lat`, as `ctx.labels`
       holds them); its labeler sees the earlier labels, and the newest label wins.
-    - `path`: with no place, a region to search, as quadrant digits from the whole region
+    - `view_path`: with no place, a region to search, as quadrant digits from the whole region
       (1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; `"2/4"`; `""` is the whole region).
       The labeler zooms in and pins one place with `pin`.
     - `hint`: optional, the line the labeler reads on what to look for.
@@ -268,12 +268,12 @@ def fill(
             if not isinstance(p, Pick):
                 raise TypeError(f"{name}.pick returned {type(p).__name__}; return Pick items")
             if not p.located:
-                parse(p.path)
+                parse(p.view_path)
                 out.append((name, p))
                 continue
             key = place(p.lon, p.lat)
             if key in taken or not inside(ds, *key) or not has_data(ds, *key):
                 continue
             taken.add(key)
-            out.append((name, Pick(key[0], key[1], p.path, p.hint)))
+            out.append((name, Pick(key[0], key[1], p.view_path, p.hint)))
     return out

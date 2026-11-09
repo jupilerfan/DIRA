@@ -183,7 +183,7 @@ DIRA to memory-map.
 ### Samplers: choose where to label next
 
 A `Sampler` provides `pick(ctx, n)` and returns `dira.Pick`s, best first. Every pick is a label
-task: a WGS84 place to label (`lon`, `lat`) or a region to search (`path`), with an optional
+task: a WGS84 place to label (`lon`, `lat`) or a region to search (`view_path`), with an optional
 `hint` on what to look for. A labeled place can be picked again: its labeler sees the earlier
 labels, and the newest label wins. DIRA keeps the first `n` picks it can use, and each task names
 the sampler that posted it. The `ctx` object holds the iteration's map, row for row: `places`

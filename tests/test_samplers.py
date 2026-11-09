@@ -71,10 +71,10 @@ def test_fill_keeps_the_first_usable_places(ds):
 
     class Again(Sampler):  # a labeled place is a place like any other
         def pick(self, ctx, n):
-            return [Pick(*P[0], hint="look again"), Pick(path="2/4"), Pick(*P[0])]
+            return [Pick(*P[0], hint="look again"), Pick(view_path="2/4"), Pick(*P[0])]
 
     out = fill([Again()], ctx, 5)
-    assert [(p.lon, p.lat, p.path, p.hint) for _, p in out] == [
+    assert [(p.lon, p.lat, p.view_path, p.hint) for _, p in out] == [
         (*P[0], "", "look again"),
         (None, None, "2/4", ""),
     ]
@@ -83,7 +83,7 @@ def test_fill_keeps_the_first_usable_places(ds):
 def test_fill_checks_region_paths(ds):
     class Areas(Sampler):
         def pick(self, ctx, n):
-            return [Pick(path="2/9")]
+            return [Pick(view_path="2/9")]
 
     with pytest.raises(ValueError):
         fill([Areas()], _ctx(ds), 5)
@@ -106,7 +106,7 @@ def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_proj
     class Mixed(Sampler):
         def pick(self, ctx, n):
             out = [Pick(*P[u]) for u in (0, 1, 2)] + [Pick(0.0, 0.0)]
-            return out + [Pick(*P[u]) for u in (3, 3, 4)] + [Pick(path="2")]
+            return out + [Pick(*P[u]) for u in (3, 3, 4)] + [Pick(view_path="2")]
 
         first = pick
 
@@ -114,7 +114,7 @@ def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_proj
     monkeypatch.setattr("dira.samplers.has_data", has_data)
     picks = sample.batch(p, sample.context(p, mapped=False))
     want = [(*P[0], ""), (*P[3], ""), (*P[4], ""), (None, None, "2")]  # 0 relabeled; 1 queued
-    assert [(x.lon, x.lat, x.path) for _, x in picks] == want
+    assert [(x.lon, x.lat, x.view_path) for _, x in picks] == want
     assert seen == [P[0], P[2], P[3], P[4]]  # one read per new place, none up front
 
 
@@ -132,7 +132,7 @@ def test_a_custom_sampler_fills_the_batch(synthetic_project):
 
 class Regions(Sampler):
     def pick(self, ctx, n):
-        return [Pick(path="2", hint="find water") for _ in range(2)]
+        return [Pick(view_path="2", hint="find water") for _ in range(2)]
 
 
 def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project):

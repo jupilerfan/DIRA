@@ -28,10 +28,10 @@ def test_posted_tasks_carry_the_site_and_the_pick(synthetic_project):
     again = meta.post(p, m, [("UncertaintySampler", Pick(*places[0]))], 1)
     assert again == ids[:1] and "hint" not in m.state()[ids[0]].meta  # the same place reopens
     assert len(m.state()[ids[0]].history) == 2
-    gids = meta.post(p, m, [("JudgeSampler", Pick(path="2/4", hint="find water"))], 1)
+    gids = meta.post(p, m, [("JudgeSampler", Pick(view_path="2/4", hint="find water"))], 1)
     (g,) = (m.state()[i] for i in gids)
     assert g.kind == "label" and g.creator == "JudgeSampler" and g.path == "2/4" and g.at is None
     assert g.iteration == 1 and g.meta == {"hint": "find water"}
     assert m.line(g) == f"{g.id} · label · path: 2/4 · hint: find water"
-    deep = meta.post(p, m, [("JudgeSampler", Pick(path="2/4/4/4/4/1/3"))], 1)
+    deep = meta.post(p, m, [("JudgeSampler", Pick(view_path="2/4/4/4/4/1/3"))], 1)
     assert m.state()[deep[0]].path == "2/4/4"  # past the last zoom (3): the leaf that holds it

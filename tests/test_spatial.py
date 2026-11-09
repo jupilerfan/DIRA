@@ -42,8 +42,8 @@ def test_depth_and_path_math():
             parse(bad)
 
 
-def test_census_and_path_at(synthetic_project):
-    ds = synthetic_project.pipeline.dataset
+def test_census_and_path_at(synthetic_run):
+    ds = synthetic_run.pipeline.dataset
     assert quadtree.path_at(ds, *center(ds, 260), 3) == "1/1/1"
     assert quadtree.path_at(ds, *center(ds, 60 * 64 + 60), 2) == "4/4"
     places = np.array([center(ds, u) for u in (260, 261, 60 * 64 + 60)])
@@ -52,8 +52,8 @@ def test_census_and_path_at(synthetic_project):
     assert lines[2] == "14 of the 16 views hold no label yet"
 
 
-def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_project):
-    p = synthetic_project
+def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_run):
+    p = synthetic_run
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
     stack = copy.copy(p.pipeline.dataset)
     stack.name, stack.times = "stack", ("2024-06-01",)
@@ -61,8 +61,8 @@ def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_project
     assert "bands, expression and period apply" in doc
 
 
-def test_read_tool_with_views_does_not_read_imagery(synthetic_project, monkeypatch):
-    p = synthetic_project
+def test_read_tool_with_views_does_not_read_imagery(synthetic_run, monkeypatch):
+    p = synthetic_run
     ds = p.pipeline.dataset
     calls = []
     original = ds.read
@@ -84,8 +84,8 @@ def _explorer(p, job="j0_00", text="find water"):
     return gid, m, spatial.Explorer(p, p.pipeline, m, job)
 
 
-def test_view_renders_grid_mark_and_caption(synthetic_project):
-    p = synthetic_project
+def test_view_renders_grid_mark_and_caption(synthetic_run):
+    p = synthetic_run
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
     with pytest.raises(ToolError, match="you hold no task"):
         ex.view()
@@ -123,8 +123,8 @@ def test_view_renders_grid_mark_and_caption(synthetic_project):
     assert cap.startswith('zoom 3 of 3, path "1/1/1", lastyear, 80 m across')
 
 
-def test_captions_count_notes_only_for_a_run_with_memory(synthetic_project):
-    p = synthetic_project
+def test_captions_count_notes_only_for_a_run_with_memory(synthetic_run):
+    p = synthetic_run
     _, m, ex = _explorer(p)
     m.add("note", "", "j0_09", 0, "water is dark")
     assert "1 notes at this path or above" in ex.view()[0] and "notes" in ex.doc(False)
@@ -133,8 +133,8 @@ def test_captions_count_notes_only_for_a_run_with_memory(synthetic_project):
     assert "notes" not in ex.view()[0] and "notes" not in ex.doc(False)
 
 
-def test_view_with_a_map_and_the_pin(synthetic_project):
-    p = synthetic_project
+def test_view_with_a_map_and_the_pin(synthetic_run):
+    p = synthetic_run
     ds = p.pipeline.dataset
     p.meta["iteration"] = 1
     gid, m, ex = _explorer(p, "j1_00", "water")
@@ -173,8 +173,8 @@ def test_view_with_a_map_and_the_pin(synthetic_project):
         ex3.locate(m3.state()[gid3], 75.0, 25.0)
 
 
-def test_pin_without_a_view_uses_the_tasks_view(synthetic_project):
-    p = synthetic_project
+def test_pin_without_a_view_uses_the_tasks_view(synthetic_run):
+    p = synthetic_run
     gid, m, ex = _explorer(p)
     ds = p.pipeline.dataset
     rec = ex.locate(m.state()[gid], 1.0, 1.0)
@@ -194,8 +194,8 @@ def test_pin_without_a_view_uses_the_tasks_view(synthetic_project):
     assert ex3.locate(m2.state()[g3], 0.0, 0.0).at == top_left
 
 
-def test_spot_lonlat_and_fracs_agree(synthetic_project):
-    ds = synthetic_project.pipeline.dataset
+def test_spot_lonlat_and_fracs_agree(synthetic_run):
+    ds = synthetic_run.pipeline.dataset
     assert quadtree.spot("2/4", 0, 100) == (0.75, 0.5)
     lon, lat = quadtree.lonlat_at(ds, "1/1/1", 56.25, 56.25)  # the centre of square 260
     assert np.allclose((lon, lat), center(ds, 260))
@@ -207,12 +207,12 @@ def test_spot_lonlat_and_fracs_agree(synthetic_project):
         quadtree.spot("", 101, 5)
 
 
-def test_read_has_no_path_without_a_view(synthetic_project):
+def test_read_has_no_path_without_a_view(synthetic_run):
     import inspect
 
     from dira import read
 
-    p = synthetic_project
+    p = synthetic_run
     ds = p.pipeline.dataset
     lon, lat = center(ds, 2000)
     plain = read.tools(p.pipeline.datasets, (lon, lat))["read"]

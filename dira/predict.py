@@ -100,20 +100,20 @@ def by_window(layout, pixels: np.ndarray) -> dict[tuple, np.ndarray]:
     return out
 
 
-def full_map(project, t: int, out: Path) -> Path:
+def full_map(run, t: int, out: Path) -> Path:
     """Every window of the layout mapped with iteration `t`'s model, into `out`."""
     from dira import domain
     from dira.train import MODEL
 
-    pipeline, lay = project.pipeline, project.layout
-    model = pickle.loads((project.it_dir(t) / MODEL).read_bytes())  # nosec B301
+    pipeline, lay = run.pipeline, run.layout
+    model = pickle.loads((run.it_dir(t) / MODEL).read_bytes())  # nosec B301
     windows = lay.windows()
-    tags = {"iteration": t, "dira": project.meta["name"], "full": True}
+    tags = {"iteration": t, "dira": run.meta["name"], "full": True}
     with map_file(out, lay, pipeline.classes, pipeline.colors, tags) as dst:
         for i, w in enumerate(windows):
-            project.progress(stage="full map", mapped=[i, len(windows)])
-            if domain.feature_path(project.root, w).exists():
-                pixels, F = domain.window_features(project.root, pipeline.encoder, w)
+            run.progress(stage="full map", mapped=[i, len(windows)])
+            if domain.feature_path(run.root, w).exists():
+                pixels, F = domain.window_features(run.root, pipeline.encoder, w)
             else:  # not kept: a full map of a large layout must not fill the disk with features
                 F = np.asarray(pipeline.encoder.encode(*w), dtype=np.float32)
                 ok = ~np.isnan(F).all(1)

@@ -12,15 +12,15 @@ import pandas as pd
 import rasterio
 
 from dira import export, loop
-from dira.project import Project
+from dira.run import Run
 from dira.train import train
 from tests.conftest import make_project_dir
 from tests.fixtures.parts import make_world
-from tests.fixtures.synthetic_project import STAGES, fabricate, fabricate_run
+from tests.fixtures.synthetic_run import STAGES, fabricate, fabricate_run
 
 
-def test_export_writes_map_labels_and_report(synthetic_project):
-    p = synthetic_project
+def test_export_writes_map_labels_and_report(synthetic_run):
+    p = synthetic_run
     fabricate(p, n_mistakes=3)
     res = export.export(p, 0)
     ds = p.pipeline.dataset
@@ -50,7 +50,7 @@ def test_the_map_covers_the_mapped_windows_and_full_covers_the_layout(tmp_path, 
     big = make_world(tmp_path / "big" / "world.tif", size=640)  # 640 x 640 map pixels: 9 windows
     cfg = make_project_dir(tmp_path / "dira", big, unit_m=2.5)
     loop.create(cfg.run_root, cfg)
-    p = Project(cfg.run_root)
+    p = Run(cfg.run_root)
     lay = p.layout
     monkeypatch.setattr(p.pipeline.encoder, "windows", lambda t, rng: lay.windows()[:1])
     places = lay.places([0, 300, 600 * lay.width])
@@ -67,8 +67,8 @@ def test_the_map_covers_the_mapped_windows_and_full_covers_the_layout(tmp_path, 
         assert (src.read(1) < 4).all() and src.tags()["full"] == "True"
 
 
-def test_diagnostics_page(synthetic_project):
-    p = synthetic_project
+def test_diagnostics_page(synthetic_run):
+    p = synthetic_run
     fabricate(p, n_mistakes=3)
     fabricate_run(p)
     res = export.export(p, 0)
@@ -105,12 +105,12 @@ def test_diagnostics_page(synthetic_project):
     assert d["jobs"]["j0_00"]["calls"] == 3 and d["jobs"]["a0_00"]["stage"] == "ask"
 
 
-def test_diagnostics_holds_the_jobs_of_the_latest_iterations(synthetic_project, monkeypatch):
+def test_diagnostics_holds_the_jobs_of_the_latest_iterations(synthetic_run, monkeypatch):
     import shutil
 
     from dira import diagnostics
 
-    p = synthetic_project
+    p = synthetic_run
     fabricate(p, n_mistakes=3)
     fabricate_run(p)
     src = p.it_dir(0) / "runs" / "label" / "j0_00"

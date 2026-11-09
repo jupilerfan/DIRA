@@ -13,7 +13,7 @@ from pathlib import Path
 
 from dira import diagnostics, domain, predict
 from dira.core import read_json
-from dira.project import Project
+from dira.run import Run
 from dira.stop import history
 from dira.train import SUMMARY
 
@@ -29,21 +29,21 @@ CHANGE_NOTE = (
 )
 
 
-def write_map(project: Project, t: int, out: Path) -> Path:
+def write_map(run: Run, t: int, out: Path) -> Path:
     """Iteration `t`'s map in the encoder's layout; the windows it did not map stay empty."""
-    pipeline, lay = project.pipeline, project.layout
-    m = project.current_map(t)
-    tags = {"iteration": t, "dira": project.meta["name"]}
+    pipeline, lay = run.pipeline, run.layout
+    m = run.current_map(t)
+    tags = {"iteration": t, "dira": run.meta["name"]}
     with predict.map_file(out, lay, pipeline.classes, pipeline.colors, tags) as dst:
         for w, at in predict.by_window(lay, m.pixels).items():
             predict.write_window(dst, lay, w, m.pixels[at], m.map_class[at], m.uncertainty[at])
     return out
 
 
-def write_labels(project: Project, out: Path) -> Path:
-    pipeline = project.pipeline
+def write_labels(run: Run, out: Path) -> Path:
+    pipeline = run.pipeline
     feats = []
-    for r in project.labels().to_dict("records"):
+    for r in run.labels().to_dict("records"):
         code = int(r["label"])
         answer = r.get("answer")
         lon, lat = round(float(r["lon"]), 7), round(float(r["lat"]), 7)
@@ -80,28 +80,28 @@ def _table(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def write_report(project: Project, t: int, out: Path) -> Path:
-    pipeline, settings = project.pipeline, project.settings
+def write_report(run: Run, t: int, out: Path) -> Path:
+    pipeline, settings = run.pipeline, run.settings
     rows = []
-    for r in history(project):
-        d = project.it_dir(r["iteration"])
+    for r in history(run):
+        d = run.it_dir(r["iteration"])
         s = read_json(d / "label_summary.json", {})
         r |= {x: s.get(x) for x in ("n", "labeled", "abstained", "relabeled", "usd")}
         rows.append(r)
-    it = project.it_dir(t)
+    it = run.it_dir(t)
     summary = read_json(it / SUMMARY, {})
     has_map = (it / domain.MAP).exists()
-    spent = project.spent_usd()
-    tokens = project.tokens()
+    spent = run.spent_usd()
+    tokens = run.tokens()
     used = f"{tokens['input'] + tokens['cache_read']:,} in, {tokens['output']:,} out"
     lines = [
-        f"# {project.meta['name']}",
+        f"# {run.meta['name']}",
         "",
-        f"- Image: `{project.meta['image']}`",
+        f"- Image: `{run.meta['image']}`",
         f"- Classes: {', '.join(pipeline.classes)}",
         f"- Labeled square: {pipeline.unit_m:g} m"
         + (
-            f"; map {project.layout.height} x {project.layout.width} pixels, the last iteration "
+            f"; map {run.layout.height} x {run.layout.width} pixels, the last iteration "
             f"mapped {summary.get('pixels', 0):,} in {summary.get('windows', 0)} windows"
             if pipeline.makes_map
             else ""
@@ -110,7 +110,7 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         if pipeline.makes_map
         else "- No encoder or trainer: the run only labels, it makes no map",
         f"- Runner: {settings.get('runner')} ({settings.get('model')})",
-        f"- Iterations done: {len(rows)}; labels: {int(len(project.active_labels()))}; "
+        f"- Iterations done: {len(rows)}; labels: {int(len(run.active_labels()))}; "
         f"tokens: {used}; cost the CLI reported: {'n/a' if spent == 0 else f'${spent:.2f}'}",
         "",
         "## Iterations",
@@ -138,33 +138,31 @@ def write_report(project: Project, t: int, out: Path) -> Path:
         "confidence, reason, iteration, job, dropped",
         f"- `{out.parent / 'diagnostics.html'}`: the agents' shared memory replayed by "
         "iteration on a satellite map, and where the run's wall clock went",
-        f"- run state: `{project.root}` (resume with `run`, halt with `stop`)",
+        f"- run state: `{run.root}` (resume with `run`, halt with `stop`)",
         "",
     ]
     out.write_text("\n".join(lines))
     return out
 
 
-def export(
-    project: Project, t: int | None = None, out: Path | None = None, full: bool = False
-) -> dict:
+def export(run: Run, t: int | None = None, out: Path | None = None, full: bool = False) -> dict:
     """An iteration's outputs (the newest map by default); `full` maps every window of the
     layout with that iteration's model, not only the windows it mapped."""
-    t = project.iteration if t is None else int(t)
-    done = project.mapped()
-    if done and not (project.it_dir(t) / domain.MAP).exists():  # not made yet: the newest map
+    t = run.iteration if t is None else int(t)
+    done = run.mapped()
+    if done and not (run.it_dir(t) / domain.MAP).exists():  # not made yet: the newest map
         t = done[-1][0]
     has_map = bool(done)
-    out = Path(out) if out is not None else Path(project.meta["out_dir"])
+    out = Path(out) if out is not None else Path(run.meta["out_dir"])
     out.mkdir(parents=True, exist_ok=True)
     f = {k: out / v for k, v in FILES.items()}
     paths = {}
     if has_map:
-        made = predict.full_map(project, t, f["map"]) if full else write_map(project, t, f["map"])
+        made = predict.full_map(run, t, f["map"]) if full else write_map(run, t, f["map"])
         paths["map"] = str(made)
     paths |= {
-        "labels": str(write_labels(project, f["labels"])),
-        "report": str(write_report(project, t, f["report"])),
-        "html": str(diagnostics.write(project, t, f["html"])),
+        "labels": str(write_labels(run, f["labels"])),
+        "report": str(write_report(run, t, f["report"])),
+        "html": str(diagnostics.write(run, t, f["html"])),
     }
     return {"iteration": t, "out_dir": str(out)} | paths

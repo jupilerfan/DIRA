@@ -137,24 +137,24 @@ def run(
     from dira import loop
     from dira.agents import runner
     from dira.core import write_atomic
-    from dira.project import Project
+    from dira.run import Run
 
-    project = Project(Path(root))
+    run = Run(Path(root))
     if not holds_lock:
-        if not runctl.hold(project.root):
-            raise click.ClickException(f"already running (pid {runctl.read_pid(project.root)})")
-        write_atomic(project.root.parent / runctl.LAST, project.root.name)  # status follows it
+        if not runctl.hold(run.root):
+            raise click.ClickException(f"already running (pid {runctl.read_pid(run.root)})")
+        write_atomic(run.root.parent / runctl.LAST, run.root.name)  # status follows it
 
     def on_term(signum, frame) -> None:
         runner.kill_live()
-        project.progress(stopped=True, stage="stopped")
+        run.progress(stopped=True, stage="stopped")
         os._exit(143)  # do not wait for the worker threads: their jobs are dead
 
     signal.signal(signal.SIGTERM, on_term)
     try:
-        log = loop.run(project, int(iters or project.settings["max_iters"]))
+        log = loop.run(run, int(iters or run.settings["max_iters"]))
     except Exception as exc:
-        project.progress(error=f"{type(exc).__name__}: {exc}", stage="error")
+        run.progress(error=f"{type(exc).__name__}: {exc}", stage="error")
         raise
     _echo([{k: r[k] for k in ("iteration",)} | {"stop": r["stop"]["stop"]} for r in log])
 
@@ -189,9 +189,9 @@ def export(root: str, t: int | None, out: str | None, full: bool) -> None:
     by default). With --full, map.tif covers every window of the encoder's layout, not only the
     windows the iteration mapped."""
     from dira import export as _export
-    from dira.project import Project
+    from dira.run import Run
 
-    _echo(_export.export(Project(Path(root)), t, Path(out) if out else None, full))
+    _echo(_export.export(Run(Path(root)), t, Path(out) if out else None, full))
 
 
 if __name__ == "__main__":

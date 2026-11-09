@@ -7,7 +7,7 @@ starts with a few one-pixel reads, and a labeler sees a 5 km view at 448 px."""
 import textwrap
 
 from dira import check, config, loop, read, sample
-from dira.project import Project
+from dira.run import Run
 
 PIPELINE = textwrap.dedent(
     """
@@ -63,7 +63,7 @@ def test_a_large_region_starts_without_a_scan_and_shows_wide_views(tmp_path, mon
     assert check.check(cfg)["ok"]
     log.unlink()
     loop.create(cfg.run_root, cfg)
-    p = Project(cfg.run_root)
+    p = Run(cfg.run_root)
     first = sample.first(p)  # the default first batch: random places with imagery
     assert len(first["sites"]) == 4
     # one read of the 1 m square per place when drawn, one when the batch is filled

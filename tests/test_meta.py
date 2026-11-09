@@ -7,11 +7,11 @@ from dira import meta
 from dira.core import place
 from dira.memory import Memory
 from dira.samplers import Pick
-from tests.fixtures.synthetic_project import fabricate as _fabricate
+from tests.fixtures.synthetic_run import fabricate as _fabricate
 
 
-def test_posted_tasks_carry_the_site_and_the_pick(synthetic_project):
-    p = synthetic_project
+def test_posted_tasks_carry_the_site_and_the_pick(synthetic_run):
+    p = synthetic_run
     ds = p.pipeline.dataset
     places = [place(*x) for x in p.layout.places([0, 1, 2])]
     _fabricate(p, n_mistakes=2)

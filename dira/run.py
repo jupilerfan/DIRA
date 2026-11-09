@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
     from dira.memory import Memory
 
-# every tool a labeler's tool server can serve (`agents.unit_server`); `Project.labeler_tools`
+# every tool a labeler's tool server can serve (`agents.unit_server`); `Run.labeler_tools`
 # keeps those of the run's capabilities
 LABELER_TOOLS = (*read.TOOL_NAMES, *memory.TOOLS)
 LABEL_COLUMNS = [
@@ -60,34 +60,34 @@ RESUMABLE = (
 )
 
 
-def load_pipeline(project: Project) -> Pipeline:
+def load_pipeline(run: Run) -> Pipeline:
     """The run's pipeline from the snapshot of pipeline.py and config.toml taken when the run was
     created, so later edits to the project's files never change what saved labels and
     features mean."""
-    path = project.root / "pipeline.py"
+    path = run.root / "pipeline.py"
     pipelinefile.require(path)
-    key = (str(project.root), path.stat().st_mtime_ns)
+    key = (str(run.root), path.stat().st_mtime_ns)
     if key not in _PIPELINES:
         _PIPELINES.clear()
-        _PIPELINES[key] = pipelinefile.load_pipeline(project.snapshot, path)
+        _PIPELINES[key] = pipelinefile.load_pipeline(run.snapshot, path)
     return _PIPELINES[key]
 
 
-def timed(fn: Callable[[Project], dict], name: str) -> Callable[[Project], dict]:
-    """A stage that records its wall-clock span in the project's timing.jsonl."""
+def timed(fn: Callable[[Run], dict], name: str) -> Callable[[Run], dict]:
+    """A stage that records its wall-clock span in the run's timing.jsonl."""
 
     @wraps(fn)
-    def wrapper(project: Project) -> dict:
-        t, t0 = project.iteration, time.time()
+    def wrapper(run: Run) -> dict:
+        t, t0 = run.iteration, time.time()
         try:
-            return fn(project)
+            return fn(run)
         finally:
-            project.timing(name, t, t0)
+            run.timing(name, t, t0)
 
     return wrapper
 
 
-class Project:
+class Run:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.meta = json.loads((self.root / "project.json").read_text())
@@ -98,10 +98,10 @@ class Project:
         self._asks: dict[int, int] = {}  # the asks made so far in each iteration
 
     @classmethod
-    def create(cls, root: Path, cfg: config.Config) -> Project:
+    def create(cls, root: Path, cfg: config.Config) -> Run:
         root = Path(root)
         if (root / "project.json").exists():
-            raise FileExistsError(f"project exists: {root}")
+            raise FileExistsError(f"run exists: {root}")
         c = pipelinefile.load_pipeline(cfg)
         settings = config.settings_for(cfg, c.unit_m)
         root.mkdir(parents=True, exist_ok=True)
@@ -336,7 +336,7 @@ class Project:
 
         unit_http.server_for(self)
 
-    def run(self, job: runner.Job, model: str | None = None) -> runner.Result:
+    def run_job(self, job: runner.Job, model: str | None = None) -> runner.Result:
         from contextlib import nullcontext
 
         from dira.agents import runners, unit_http
@@ -390,7 +390,7 @@ class Project:
             n = self._asks[t] = self._asks.get(t, -1) + 1
         run_dir = self.it_dir() / "runs" / "ask" / f"a{t}_{n:02d}"
         web = "web" in self.capabilities("sampler")
-        res = self.run(self.unit_job(prompt, run_dir, schema, image=image, web=web))
+        res = self.run_job(self.unit_job(prompt, run_dir, schema, image=image, web=web))
         if run_dir.name not in self.accounted_jobs():
             self.ledger_jobs("ask", {run_dir.name: res})
         return res.data if res.ok else None

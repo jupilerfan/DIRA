@@ -23,20 +23,20 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 
 from dira.agents.unit_server import job_tools, make_server
-from dira.project import Project
+from dira.run import Run
 
 HEADER = "X-Dira-Session"
 _SERVERS: dict[str, UnitHttpServer] = {}
 _LOCK = threading.Lock()
 
 
-def server_for(project: Project) -> UnitHttpServer:
+def server_for(run: Run) -> UnitHttpServer:
     """The run's HTTP tool server, started on first use and shared by every job of the run."""
-    key = str(project.root.resolve())
+    key = str(run.root.resolve())
     with _LOCK:
         srv = _SERVERS.get(key)
         if srv is None or not srv.alive():
-            srv = _SERVERS[key] = UnitHttpServer(project).start()
+            srv = _SERVERS[key] = UnitHttpServer(run).start()
         return srv
 
 
@@ -46,8 +46,8 @@ def stop_all() -> None:
 
 
 class UnitHttpServer:
-    def __init__(self, project: Project):
-        self.project = project
+    def __init__(self, run: Run):
+        self.run = run
         self.jobs: dict[str, dict] = {}
         self.port: int | None = None
         self._lock = threading.Lock()
@@ -60,7 +60,7 @@ class UnitHttpServer:
 
     def bind(self, token: str, run_dir: Path) -> dict:
         Path(run_dir).mkdir(parents=True, exist_ok=True)  # the tool log lives there
-        fns = job_tools(self.project, Path(run_dir))
+        fns = job_tools(self.run, Path(run_dir))
         with self._lock:
             self.jobs[token] = fns
         return fns
@@ -114,9 +114,9 @@ class UnitHttpServer:
     def start(self) -> UnitHttpServer:
         import uvicorn
 
-        template = job_tools(self.project, None)
+        template = job_tools(self.run, None)
         fns = {name: self._dispatcher(name, template[name]) for name in template}
-        server = make_server(self.project.pipeline.name, fns)
+        server = make_server(self.run.pipeline.name, fns)
         server.middleware.append(self._list_job_tools)
         app = server.streamable_http_app(stateless_http=True, json_response=True)
         config = uvicorn.Config(  # port 0: the OS picks a free one, no probe-then-bind race
@@ -142,4 +142,4 @@ class UnitHttpServer:
         if self._thread is not None:
             self._thread.join(timeout=5)
         with _LOCK:
-            _SERVERS.pop(str(self.project.root.resolve()), None)
+            _SERVERS.pop(str(self.run.root.resolve()), None)

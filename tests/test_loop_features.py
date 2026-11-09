@@ -10,7 +10,7 @@ from dira import loop
 from dira.agents.runner import read_jsonl
 from dira.memory import Memory
 from tests.fixtures.fake_cli import install
-from tests.fixtures.synthetic_project import project
+from tests.fixtures.synthetic_run import make_run
 
 MEMORY = {"unit-read", "unit-read_memory", "unit-write_memory"}
 ASK = {"tasks": [{"path": "", "hint": "find water the map misses"}]}
@@ -24,7 +24,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
         FAKE_NOTE="1",
         FAKE_ASK=json.dumps(ASK),
     )
-    p = project(tmp_path, world, labelers=8)
+    p = make_run(tmp_path, world, labelers=8)
     settings = p.settings
     log = loop.run(p, 2)
     it, it1 = p.root / "iterations" / "000", p.root / "iterations" / "001"
@@ -101,7 +101,7 @@ def test_all_features_two_iterations(tmp_path, world, monkeypatch):
 
 def test_a_run_without_capabilities_only_reads_and_labels(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv, FAKE_NOTE="1")
-    p = project(tmp_path, world, labeler={"capabilities": []}, sampler={"capabilities": []})
+    p = make_run(tmp_path, world, labeler={"capabilities": []}, sampler={"capabilities": []})
     log = loop.run(p, 1)
     assert log[0]["label"]["failed"] == 0 and log[0]["label"]["notes"] == 0
     for d in sorted((p.root / "iterations" / "000" / "runs" / "label").glob("*")):

@@ -13,8 +13,8 @@ from dira.core import place
 from dira.memory import Memory
 
 
-def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_project):
-    p = synthetic_project
+def test_an_iteration_without_labels_keeps_the_loop_going(synthetic_run):
+    p = synthetic_run
     m = Memory(p.root)
     here = place(*p.layout.places([650])[0])
     tid = m.add("label", "1/1/1", "system", 0, at=here)

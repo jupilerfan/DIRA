@@ -82,7 +82,7 @@ def _place(ds: Dataset) -> tuple[float, float]:
 def _ctx(ds: Dataset, **kw):
     import pandas as pd
 
-    from dira.project import LABEL_COLUMNS
+    from dira.run import LABEL_COLUMNS
     from dira.samplers import SampleContext
 
     fields = dict(places=None, predicted_probs=None, features=None)

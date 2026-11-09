@@ -12,11 +12,11 @@ import pytest
 from dira import Layout, loop, pipelinefile, sample
 from dira.core import place
 from dira.memory import Memory
-from dira.project import LABEL_COLUMNS
 from dira.quadtree import inside
+from dira.run import LABEL_COLUMNS
 from dira.samplers import Pick, SampleContext, Sampler, fill, label_keys
 from tests.fixtures.parts import Disputed
-from tests.fixtures.synthetic_project import fabricate
+from tests.fixtures.synthetic_run import fabricate
 
 NO_LABELS = pd.DataFrame(columns=[*LABEL_COLUMNS, "row"])
 
@@ -89,8 +89,8 @@ def test_fill_checks_region_paths(ds):
         fill([Areas()], _ctx(ds), 5)
 
 
-def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_project, monkeypatch):
-    p = synthetic_project
+def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_run, monkeypatch):
+    p = synthetic_run
     ds = p.pipeline.dataset
     P = [tuple(x) for x in places_of(ds, np.arange(6))]
     fabricate(p, n_mistakes=0, places=[P[0]])
@@ -118,8 +118,8 @@ def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_proj
     assert seen == [P[0], P[2], P[3], P[4]]  # one read per new place, none up front
 
 
-def test_a_custom_sampler_fills_the_batch(synthetic_project):
-    p = synthetic_project
+def test_a_custom_sampler_fills_the_batch(synthetic_run):
+    p = synthetic_run
     p.pipeline.samplers = [Ranked()]  # the cached pipeline object the loop reads
     fabricate(p, n_mistakes=0)
     res = sample.sample(p)
@@ -135,8 +135,8 @@ class Regions(Sampler):
         return [Pick(view_path="2", hint="find water") for _ in range(2)]
 
 
-def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_project):
-    p = synthetic_project
+def test_samplers_run_in_order_and_their_picks_fill_one_batch(synthetic_run):
+    p = synthetic_run
     p.pipeline.samplers = [Regions(), Disputed(), Ranked()]
     fabricate(p, n_mistakes=5)
     batch = p.settings["batch_size"]
@@ -168,8 +168,8 @@ class Listed(Sampler):
     first = pick
 
 
-def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_project):
-    p = synthetic_project
+def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_run):
+    p = synthetic_run
     batch = int(p.settings["batch_size"])
     out = sample.first(p)
     sites = {tuple(x) for x in out["sites"]}
@@ -180,8 +180,8 @@ def test_the_first_batch_is_random_by_default_or_the_samplers_own(synthetic_proj
     assert not again & sites  # queued places are not repicked
 
 
-def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_project):
-    p = synthetic_project
+def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_run):
+    p = synthetic_run
     batch = int(p.settings["batch_size"])
     sites = [tuple(x) for x in places_of(p.pipeline.dataset, np.arange(0, 7 * (batch + 3), 7))]
     p.pipeline.samplers = [Listed(sites)]
@@ -200,22 +200,22 @@ def test_a_sampler_with_its_own_first_batch_fills_it_then_the_rest(synthetic_pro
     assert list(res["tasks"]) == ["Listed"]
 
 
-def test_a_stopping_iteration_asks_no_sampler(synthetic_project, monkeypatch):
+def test_a_stopping_iteration_asks_no_sampler(synthetic_run, monkeypatch):
     class Costly(Sampler):
         def pick(self, ctx, n):
             raise AssertionError("asked on a stopping iteration")
 
-    p = synthetic_project
+    p = synthetic_run
     p.pipeline.samplers = [Costly()]
     fabricate(p, n_mistakes=0)
     p.settings["n_max"] = 1  # the label cap is reached
-    monkeypatch.setattr(loop, "label", lambda project: {})
+    monkeypatch.setattr(loop, "label", lambda run: {})
     out = loop.iterate(p)
     assert out["stop"]["stop"] and "label budget" in out["stop"]["reason"]
     assert "sample" not in out and (p.it_dir(0) / "stop.json").exists()
 
 
-def test_a_run_stops_only_once_its_samplers_return_no_pick(synthetic_project, monkeypatch):
+def test_a_run_stops_only_once_its_samplers_return_no_pick(synthetic_run, monkeypatch):
     class Scripted(Sampler):
         def __init__(self, rounds):
             self.rounds = rounds
@@ -225,12 +225,12 @@ def test_a_run_stops_only_once_its_samplers_return_no_pick(synthetic_project, mo
 
         first = pick  # the run makes no map
 
-    p = synthetic_project
+    p = synthetic_run
     here = tuple(places_of(p.pipeline.dataset, [3])[0])
     off = Pick(0.0, 0.0)  # outside the region: DIRA drops it
     p.pipeline.encoder = p.pipeline.trainer = None
     p.pipeline.samplers = [Scripted([[Pick(*here)], [], [off], []])]
-    monkeypatch.setattr(loop, "label", lambda project: {})  # tasks stay open until done here
+    monkeypatch.setattr(loop, "label", lambda run: {})  # tasks stay open until done here
     first = loop.iterate(p)
     assert not first["stop"]["stop"] and not first["sample"]["returned"]["Scripted"]  # it's open
     m = Memory(p.root)

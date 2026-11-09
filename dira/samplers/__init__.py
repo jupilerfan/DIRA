@@ -22,7 +22,7 @@ from dira.quadtree import inside, parse
 if TYPE_CHECKING:
     import pandas as pd
 
-    from dira.project import Project
+    from dira.run import Run
 
 M_PER_DEG = 111_320.0
 FIRST_TRIES = 20  # random places drawn per slot before `first` gives up
@@ -55,20 +55,20 @@ class SampleContext:
     features: Any  # (n, d) the encoder's features
     rng: np.random.Generator  # seeded per iteration: a deterministic sampler stays reproducible
     labels: pd.DataFrame  # every label so far; `row` is its row in `places`, -1 off them
-    project: Project | None = None  # the whole run: config, memory, agents; None in check
+    run: Run | None = None  # the whole run: config, memory, agents; None in check
 
     def ask(self, prompt: str, schema: dict, image=None) -> dict | None:
         """One agent job on the run's coding CLI: `prompt` (with an optional `image` path), an
         answer shaped by the JSON `schema`. The parsed answer, or None when the job failed or
         there is no run (inside `check`)."""
-        p = self.project
+        p = self.run
         if p is None:
             return None
         return p.ask(prompt, schema, image)
 
     @property
     def capabilities(self) -> tuple[str, ...]:
-        return () if self.project is None else self.project.capabilities("sampler")
+        return () if self.run is None else self.run.capabilities("sampler")
 
 
 class Sampler(ABC):
@@ -94,11 +94,11 @@ class Sampler(ABC):
     uncertainty) and `features` (`(n, d)`), row for row; `dataset` (the pipeline's imagery);
     `rng` (seeded for each iteration); `labels` (every label so far, one row each: `lon`, `lat`,
     `label`, `confidence`, `reason`, `iteration`, `dropped` for a place's older labels, ..., and
-    `row`, its row in `places` or -1); and `project`: the whole run, for anything else (config
-    `project.settings`, the trainer `project.pipeline.trainer`, memory, files).
+    `row`, its row in `places` or -1); and `run`: the whole run, for anything else (config
+    `run.settings`, the trainer `run.pipeline.trainer`, memory, files).
     `ctx.ask(prompt, schema, image)` runs one agent job on the run's CLI, for a sampler that
     needs a VLM; `ctx.capabilities` lists what that job may do (`"web"`, from `[sampler]
-    capabilities`), for its prompt. `project` is `None` inside `check`, where a sampler that needs
+    capabilities`), for its prompt. `run` is `None` inside `check`, where a sampler that needs
     it returns nothing. Put a sampler's own settings, such as a minimum distance, in its
     constructor. `dira.samplers.open_rows(ctx)` lists the unlabeled rows a new task can go to.
 
@@ -169,7 +169,7 @@ def open_rows(ctx: SampleContext) -> np.ndarray:
     """The mapped rows a new task can go to: unlabeled, and with the run at hand not queued."""
     rows = mapped_rows(ctx)
     drop = labeled_rows(ctx)
-    p = ctx.project
+    p = ctx.run
     if p is not None and len(rows):
         live = np.array(sorted(p.memory().live_places()), dtype=np.float64).reshape(-1, 2)
         if len(live):
@@ -223,7 +223,7 @@ def meters(places: np.ndarray) -> np.ndarray:
 def spacing(ctx: SampleContext, min_sep_m: float | None) -> tuple[Any, float]:
     """(row positions in meters, least distance) for spacing a batch: `min_sep_m`, else the
     run's `[advanced] min_sep_m`; no spacing without the run or before a map."""
-    p = ctx.project
+    p = ctx.run
     if p is None or ctx.places is None:
         return None, 0.0
     sep = p.settings.get("min_sep_m") if min_sep_m is None else min_sep_m

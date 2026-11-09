@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from dira import runctl
-from dira.project import Project
+from dira.run import Run
 from tests.fixtures.fake_cli import install
 
 
@@ -56,7 +56,7 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
     out = runctl.stop(cfg)
     assert out["stopped"] and time.time() - t0 < 12 and not runctl.locked(cfg.run_root)
     assert out["state"] == "stopped" and out["next"] == "run() to resume"
-    assert Project(cfg.run_root).read_progress()["stopped"] is True
+    assert Run(cfg.run_root).read_progress()["stopped"] is True
     (cfg.run_root / runctl.PID).write_text("999999")  # a stale pid is not a live run
     assert runctl.status(cfg)["state"] == "stopped"
     assert not runctl.stop(cfg)["stopped"]
@@ -74,11 +74,11 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
 
 
 def test_a_run_without_an_end_mark_crashed_and_status_follows_the_last_start(
-    synthetic_project, project_dir
+    synthetic_run, project_dir
 ):
     from dira import config
 
-    p = synthetic_project
+    p = synthetic_run
     p.progress(stage="train", started=time.time())  # the worker died here: no end mark
     st = runctl.status(project_dir)
     assert st["state"] == "crashed" and st["stage"] == "train" and "log" in st
@@ -102,13 +102,13 @@ def test_an_end_mark_wins_over_a_lock_still_held():
 
 
 def test_a_start_waits_for_the_live_run_and_a_trial_keeps_its_last_run_on_a_bad_pipeline(
-    synthetic_project, project_dir
+    synthetic_run, project_dir
 ):
     from dira import config
 
     trial = config.trial(project_dir)
     (project_dir.project_dir / "runs" / runctl.LAST).write_text(project_dir.name)
-    held = runctl.lock(synthetic_project.root)  # the big run is live
+    held = runctl.lock(synthetic_run.root)  # the big run is live
     try:
         with pytest.raises(RuntimeError, match=f"run '{project_dir.name}' is live"):
             runctl.start(trial, fresh=True)

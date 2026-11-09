@@ -22,7 +22,7 @@ from dira.agents import runners
 from dira.agents.runner import _FENCE, read_jsonl
 from dira.core import read_json
 from dira.memory import OPENINGS, Memory, Record
-from dira.project import Project
+from dira.run import Run
 
 PAGE = Path(__file__).with_name("diagnostics.html")
 CHIP_PX = 256
@@ -40,11 +40,11 @@ def corners(ds) -> list[list[float]] | None:
     return [list(quadtree.lonlat_of(ds, fx, fy)) for fx, fy in ((0, 0), (1, 0), (0, 1), (1, 1))]
 
 
-def run_dirs(project: Project) -> dict[str, tuple[int, str, Path]]:
+def run_dirs(run: Run) -> dict[str, tuple[int, str, Path]]:
     """Every job by its run dir's name, the name the memory knows a labeler under: the labelers
     and the jobs samplers ran with `ctx.ask`."""
     out: dict[str, tuple[int, str, Path]] = {}
-    for t, d in project.iterations():
+    for t, d in run.iterations():
         for stage in ("label", "ask"):
             for rd in sorted((d / "runs" / stage).glob("*")):
                 if rd.is_dir():
@@ -380,12 +380,12 @@ def _apply_row(s: dict, r: dict) -> None:
         s["args"] = {k: v for k, v in r["args"].items() if v is not None}
 
 
-def collect_timing(project: Project, runs: dict) -> tuple[dict, dict]:
+def collect_timing(run: Run, runs: dict) -> tuple[dict, dict]:
     """Head spans and every job's segments (epoch seconds), plus a summary per job key."""
     spans: list[dict] = [
         {"lane": "head", "cat": r["name"], "name": r["name"], "iteration": r.get("iteration")}
         | {"t0": float(r["t0"]), "t1": float(r["t1"])}
-        for r in read_jsonl(project.root / "timing.jsonl")
+        for r in read_jsonl(run.root / "timing.jsonl")
     ]
     summaries = {}
     for key, (t, stage, rd) in runs.items():
@@ -409,30 +409,30 @@ def data_url(img: Image.Image) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def collect(project: Project, t: int) -> dict:
-    pipeline = project.pipeline
+def collect(run: Run, t: int) -> dict:
+    pipeline = run.pipeline
     ds = pipeline.dataset
-    runs = run_dirs(project)
-    mem = project.memory()
+    runs = run_dirs(run)
+    mem = run.memory()
     recs = mem.records()
     flat = sorted((e for r in recs for e in events(r, ds, runs)), key=lambda e: e["n"])
     first = max(0, t - JOB_ITERS + 1)
     recent = {k: v for k, v in runs.items() if v[0] >= first}
-    profile, jobs = collect_timing(project, recent)
+    profile, jobs = collect_timing(run, recent)
     for e in flat:  # the tool call that wrote the event, for the page to highlight
         if e["job"] in jobs:
             e["step"] = step_of(jobs[e["job"]]["steps"], e["t"])
     return {
-        "name": project.meta["name"],
-        "image": project.meta["image"],
-        "root": str(project.root),
+        "name": run.meta["name"],
+        "image": run.meta["image"],
+        "root": str(run.root),
         "iteration": t,
         "jobs_from": first,
         "depth": quadtree.depth(ds),
         "corners": corners(pipeline.dataset),
         "classes": list(pipeline.classes),
         "colors": render.colors_for(list(pipeline.classes), pipeline.colors),
-        "settings": project.settings,
+        "settings": run.settings,
         "records": [record(mem, r) for r in recs],
         "events": flat,
         "jobs": jobs,
@@ -440,7 +440,7 @@ def collect(project: Project, t: int) -> dict:
     }
 
 
-def write(project: Project, t: int, out: Path) -> Path:
-    data = json.dumps(collect(project, t), default=str).replace("</", "<\\/")
+def write(run: Run, t: int, out: Path) -> Path:
+    data = json.dumps(collect(run, t), default=str).replace("</", "<\\/")
     out.write_text(PAGE.read_text().replace("__DATA__", data))
     return out

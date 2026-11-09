@@ -188,7 +188,7 @@ task: a WGS84 place to label (`lon`, `lat`) or a region to search (`view_path`),
 labels, and the newest label wins. DIRA keeps the first `n` picks it can use, and each task names
 the sampler that posted it. The `ctx` object holds the iteration's map, row for row: `places`
 (lon and lat of each mapped pixel), the model's `predicted_probs` and the `features`; and the
-`labels` (with each label's `row`), the `dataset`, a seeded `rng`, and the whole `project`; `ctx.ask(prompt, schema, image)` runs one
+`labels` (with each label's `row`), the `dataset`, a seeded `rng`, and the whole `run`; `ctx.ask(prompt, schema, image)` runs one
 agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
 `Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls

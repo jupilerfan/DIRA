@@ -7,12 +7,12 @@ import numpy as np
 import pandas as pd
 
 from dira import domain, loop
-from dira.project import Project
+from dira.run import Run
 from dira.stop import stop_check
 from dira.train import train
 from tests.conftest import make_project_dir
 from tests.fixtures.parts import Forest, UnitMeans, make_world
-from tests.fixtures.synthetic_project import write_history
+from tests.fixtures.synthetic_run import write_history
 
 
 def test_map_change_counts_pixels_mapped_in_both_maps(tmp_path):
@@ -33,7 +33,7 @@ def test_an_iteration_maps_the_encoders_windows_and_encodes_each_once(tmp_path, 
     big = make_world(tmp_path / "big" / "world.tif", size=640)  # 640 x 640 map pixels: 9 windows
     cfg = make_project_dir(tmp_path / "dira", big, unit_m=2.5)
     loop.create(cfg.run_root, cfg)
-    p = Project(cfg.run_root)
+    p = Run(cfg.run_root)
     enc = p.pipeline.encoder
     assert isinstance(enc, UnitMeans)
     lay = p.layout
@@ -71,7 +71,7 @@ def test_training_holds_one_windows_features_at_a_time(tmp_path, monkeypatch):
     big = make_world(tmp_path / "big" / "world.tif", size=640)  # 9 windows
     cfg = make_project_dir(tmp_path / "dira", big, unit_m=2.5)
     loop.create(cfg.run_root, cfg)
-    p = Project(cfg.run_root)
+    p = Run(cfg.run_root)
     lay = p.layout
     a, b = lay.places([0])[0], lay.places([lay.width * 600 + 600])[0]
     p.write_labels(_labels([a, b], [0, 1]))
@@ -92,8 +92,8 @@ def test_training_holds_one_windows_features_at_a_time(tmp_path, monkeypatch):
     assert most[0] <= 2  # the window being read, and at most the one before it
 
 
-def test_labels_without_features_give_an_empty_map(synthetic_project):
-    p = synthetic_project
+def test_labels_without_features_give_an_empty_map(synthetic_run):
+    p = synthetic_run
     p.write_labels(_labels([(0.0, 0.0), (1.0, 1.0)], [0, 1]))  # far off the region
     out = train(p)
     assert out["n_labels"] == 0 and len(p.current_map(0)) == 0
@@ -114,8 +114,8 @@ def _labels(places, labels) -> pd.DataFrame:
     )
 
 
-def test_stop_rule(synthetic_project):
-    p = synthetic_project
+def test_stop_rule(synthetic_run):
+    p = synthetic_run
     p.settings["max_iters"] = 10  # the fixture's 3 would fire first
     p.write_labels(
         pd.DataFrame(

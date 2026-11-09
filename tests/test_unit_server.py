@@ -15,15 +15,15 @@ from dira.agents import unit_http
 from dira.agents.runner import read_jsonl
 from dira.core import place
 from dira.memory import Memory
-from dira.project import LABELER_TOOLS
 from dira.quadtree import lonlat_of
+from dira.run import LABELER_TOOLS
 from tests.fixtures import is_red, png_array
-from tests.fixtures.synthetic_project import project
+from tests.fixtures.synthetic_run import make_run
 
 
-def _job(project, run_dir) -> tuple[str, str]:
+def _job(run, run_dir) -> tuple[str, str]:
     """(url, token) of a job bound on the run's server, its log in `run_dir`."""
-    srv = unit_http.server_for(project)
+    srv = unit_http.server_for(run)
     token = uuid.uuid4().hex
     srv.bind(token, run_dir)
     return srv.url, token
@@ -56,13 +56,13 @@ def _center(ds, u: int) -> tuple[float, float]:
     return place(*lonlat_of(ds, (col + 0.5) / 64, (row + 0.5) / 64))
 
 
-def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
+def test_read_returns_caption_and_outlined_chip(synthetic_run, tmp_path):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    lon, lat = _center(synthetic_project.pipeline.dataset, 2000)
-    tid = Memory(synthetic_project.root).add("label", "", "system", 0, at=(lon, lat))
-    Memory(synthetic_project.root).claim(tid, run_dir.name)  # the job holds that place
-    env = _job(synthetic_project, run_dir)
+    lon, lat = _center(synthetic_run.pipeline.dataset, 2000)
+    tid = Memory(synthetic_run.root).add("label", "", "system", 0, at=(lon, lat))
+    Memory(synthetic_run.root).claim(tid, run_dir.name)  # the job holds that place
+    env = _job(synthetic_run, run_dir)
 
     async def fn(s):
         tools = await s.list_tools()
@@ -85,8 +85,8 @@ def test_read_returns_caption_and_outlined_chip(synthetic_project, tmp_path):
     assert log[-1]["tool"] == "read" and log[-1]["ok"] and log[-1]["n_images"] == 1
 
 
-def test_memory_tools_over_http(synthetic_project, tmp_path):
-    p = synthetic_project
+def test_memory_tools_over_http(synthetic_run, tmp_path):
+    p = synthetic_run
     m = Memory(p.root)
     ds = p.pipeline.dataset
     t1, t2 = (m.add("label", "1/1/1", "system", 0, at=_center(ds, u)) for u in (7, 9))
@@ -126,13 +126,13 @@ def test_memory_tools_over_http(synthetic_project, tmp_path):
     assert not read_jsonl(ra / "tools.jsonl")[0]["ok"]
 
 
-def test_a_job_without_tools_has_no_server(synthetic_project, tmp_path):
-    job = synthetic_project.unit_job("which region?", tmp_path / "a0", {}, image=tmp_path / "v.png")
+def test_a_job_without_tools_has_no_server(synthetic_run, tmp_path):
+    job = synthetic_run.unit_job("which region?", tmp_path / "a0", {}, image=tmp_path / "v.png")
     assert job.tools == () and job.mcp is None
 
 
-def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_path):
-    p = synthetic_project
+def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_run, tmp_path):
+    p = synthetic_run
     m = Memory(p.root)
     g1, g2 = (
         m.add("label", "", "Asker", 0, meta={"hint": x}) for x in ("find water", "find roofs")
@@ -213,7 +213,7 @@ def test_a_labeler_reads_views_and_pins_a_region_task(synthetic_project, tmp_pat
 
 
 def test_the_server_serves_only_the_runs_capabilities(tmp_path, world):
-    p = project(tmp_path, world, labeler={"capabilities": ["web", "notes"]})
+    p = make_run(tmp_path, world, labeler={"capabilities": ["web", "notes"]})
     run_dir = tmp_path / "run"
     run_dir.mkdir()
 

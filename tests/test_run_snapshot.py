@@ -10,11 +10,11 @@ import pandas as pd
 import pytest
 
 from dira import config, export, mcp_server, runctl
-from dira.project import Project
+from dira.run import Run
 
 
-def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monkeypatch):
-    p, cfg = synthetic_project, project_dir
+def test_a_run_keeps_its_pipeline(synthetic_run, project_dir, tmp_path, monkeypatch):
+    p, cfg = synthetic_run, project_dir
     first, *rest = p.meta["classes"]
     lay = p.layout
     lon, lat = lay.places([0])[0]
@@ -24,7 +24,7 @@ def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monk
 
     # reordered classes: saved code 0 still exports as the class it was
     config.save(cfg.project_dir, project={"classes": [*rest, first]})
-    reopened = Project(p.root)
+    reopened = Run(p.root)
     assert reopened.pipeline.classes[0] == first
     out = export.write_labels(reopened, tmp_path / "labels.geojson")
     assert json.loads(out.read_text())["features"][0]["properties"]["class"] == first
@@ -34,8 +34,8 @@ def test_a_run_keeps_its_pipeline(synthetic_project, project_dir, tmp_path, monk
 
     # an edited pipeline.py never reaches the existing run, and resuming under it is refused too
     cfg.pipeline_path.write_text("def build(cfg):\n    raise RuntimeError('edited')\n")
-    assert Project(p.root).layout == lay
-    assert Project(p.root).drift(config.load(cfg.project_dir)) == ["classes", "pipeline.py"]
+    assert Run(p.root).layout == lay
+    assert Run(p.root).drift(config.load(cfg.project_dir)) == ["classes", "pipeline.py"]
 
     # setup refuses a live run, and notes an idle one
     monkeypatch.setenv("DIRA_HOME", str(cfg.project_dir))

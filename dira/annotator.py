@@ -25,7 +25,7 @@ class Annotator(ABC):
     - `instructions(pipeline) -> str`: the prompt's "What to answer" section, everything the
       labeler needs to know about the answer (the classes, how to decide).
     - `ingest(pipeline, res, lon, lat, iteration, run_dir) -> (rows, note)`: the label rows
-    (`dira.project.LABEL_COLUMNS`) that one finished job `res` gives its task at the WGS84 place
+    (`dira.run.LABEL_COLUMNS`) that one finished job `res` gives its task at the WGS84 place
     `lon`, `lat`, and the
     note that closes the task in the memory. Return at least one row, also for an answer such as
     "nothing here": a place without a row is picked again. `res.data` is the answer, checked

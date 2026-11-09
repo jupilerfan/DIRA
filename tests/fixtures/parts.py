@@ -45,7 +45,7 @@ def make_world(path: Path, size: int = 512, seed: int = 0, noise: float = 25.0) 
 
 
 def layout(descriptions) -> tuple[list[str] | None, list[str]]:
-    """(times, bands) of a time-major stack named "{time}_{band}", else (None, the names)."""
+    """(time_labels, bands) of a time-major stack named "{time}_{band}", else (None, the names)."""
     from dira.dataset import span
 
     names = [d or f"b{i + 1}" for i, d in enumerate(descriptions)]
@@ -81,8 +81,10 @@ class World(Dataset):
             self.crs, self.res = src.crs, float(abs(src.res[0]))
             west, south, east, north = (float(v) for v in src.bounds)
             self.bounds = (west, south, east, north)
-            self.times, names = layout(src.descriptions)
-        self.arr = arr.reshape(len(self.times or [0]), len(names), *arr.shape[1:])  # T, B, H, W
+            self.time_labels, names = layout(src.descriptions)
+        self.arr = arr.reshape(
+            len(self.time_labels or [0]), len(names), *arr.shape[1:]
+        )  # T, B, H, W
         self.bands = {n: n for n in names}
         self.unit_m = float(unit_m or self.res)
         self.description = description or DESCRIPTION
@@ -90,7 +92,7 @@ class World(Dataset):
         if not {"r", "g", "b"} <= set(names):
             self.true_color = None  # ty: ignore[invalid-assignment]
 
-    def read(self, lon, lat, width_m, bands=None, times=None, px=None):
+    def read(self, lon, lat, width_m, bands=None, time_indices=None, px=None):
         from rasterio.warp import transform
 
         (x,), (y,) = transform("EPSG:4326", self.crs, [lon], [lat])
@@ -98,7 +100,7 @@ class World(Dataset):
         west, _, _, north = self.bounds or (0.0, 0.0, 0.0, 0.0)
         col0 = math.floor((x - west) / self.res - n / 2 + 0.5)
         row0 = math.floor((north - y) / self.res - n / 2 + 0.5)
-        steps = range(self.arr.shape[0]) if times is None else list(times)
+        steps = range(self.arr.shape[0]) if time_indices is None else list(time_indices)
         picks = [list(self.bands).index(b) for b in bands or self.bands]
         out = np.full((len(steps), len(picks), n, n), np.nan, np.float32)
         h, w = self.arr.shape[2:]

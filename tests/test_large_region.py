@@ -26,7 +26,7 @@ PIPELINE = textwrap.dedent(
         crs = "EPSG:32618"
         bounds = (400000.0, 4270000.0, 430000.0, 4300000.0)
 
-        def read(self, lon, lat, width_m, bands=None, times=None, px=None):
+        def read(self, lon, lat, width_m, bands=None, time_indices=None, px=None):
             n = px or max(1, round(width_m / self.unit_m))
             if n > 2048:
                 raise ValueError(f"a native read {n} px wide")

@@ -5,8 +5,8 @@
 copy.
 
 The GeoTIFF is static (one plane per band) or a time-major stack: T time steps x B bands, plane
-`t * B + b + 1`, named "{time}_{band}" in the band descriptions or listed in the tags `times`
-(or `biweeks`, or `windows`) and `bands`. A stack gives the dataset a `times` axis, so the
+`t * B + b + 1`, named "{time}_{band}" in the band descriptions or listed in the tags `time_labels`
+(or `biweeks`, or `windows`) and `bands`. A stack gives the dataset a `time_labels` axis, so the
 `read` tool serves per-step tables, statistics over time, and images at chosen steps."""
 
 from __future__ import annotations
@@ -258,20 +258,20 @@ def user_tags(src) -> dict[str, str]:
 def stack_layout(
     descriptions: Sequence[str | None], tags: dict | None = None
 ) -> tuple[list[str], list[str]] | None:
-    """`(times, bands)` of a time-major stack, or None for a static image. Tags `times` (or
-    `biweeks`, or `windows`) and `bands`, JSON or comma-separated, decide when they
-    multiply to the plane count; else the descriptions must read "{time}_{band}": for some B
+    """`(time_labels, bands)` of a time-major stack, or None for a static image. Tags
+    `time_labels` (or `biweeks`, or `windows`) and `bands`, JSON or comma-separated, decide when
+    they multiply to the plane count; else the descriptions must read "{time}_{band}": for some B
     dividing the count into T >= 2 blocks, each block of B shares a time prefix and the band
     parts left over repeat block after block."""
     n = len(descriptions)
-    for key in ("times", "biweeks", "windows"):
+    for key in ("time_labels", "biweeks", "windows"):
         try:
-            times, bands = names_tag((tags or {})[key]), names_tag((tags or {})["bands"])
+            time_labels, bands = names_tag((tags or {})[key]), names_tag((tags or {})["bands"])
         except (KeyError, TypeError):
             continue
-        ok = isinstance(times, list) and isinstance(bands, list) and len(times) >= 2
-        if ok and len(times) * len(bands) == n and len(set(map(str, bands))) == len(bands):
-            return [str(t) for t in times], [str(b) for b in bands]
+        ok = isinstance(time_labels, list) and isinstance(bands, list) and len(time_labels) >= 2
+        if ok and len(time_labels) * len(bands) == n and len(set(map(str, bands))) == len(bands):
+            return [str(t) for t in time_labels], [str(b) for b in bands]
     parts = [str(d or "").split("_") for d in descriptions]
     if n < 2 or any(not all(p) for p in parts):
         return None
@@ -330,19 +330,19 @@ def _split_layout(parts: list[list[str]], b: int) -> tuple[list[str], list[str]]
     if b == 1:
         k = _common_prefix([p[::-1] for p in parts])
         return (["_".join(p[:-k]) for p in parts], ["_".join(parts[0][-k:])]) if k else None
-    times, bands = [], None
+    time_labels, bands = [], None
     for row in range(len(parts) // b):
         block = parts[row * b : (row + 1) * b]
         k = _common_prefix(block)
         if k == 0:
             return None
-        times.append("_".join(block[0][:k]))
+        time_labels.append("_".join(block[0][:k]))
         cols = ["_".join(p[k:]) for p in block]
         if bands is None:
             bands = cols
         elif cols != bands:
             return None
-    return (times, bands) if bands and len(set(bands)) == b else None
+    return (time_labels, bands) if bands and len(set(bands)) == b else None
 
 
 def valid_shares(src, indexes: Sequence[int]) -> np.ndarray:
@@ -359,7 +359,7 @@ def describe(
     names: list[str],
     true_color,
     user: str,
-    times: Sequence[str] | None = None,
+    time_labels: Sequence[str] | None = None,
 ) -> str:
     res = res_m(src)
     w, h = src.width, src.height
@@ -367,8 +367,8 @@ def describe(
     parts = [user.strip()] if user and user.strip() else []
     nb = len(names)
     what = f"{nb} band{'s' if nb != 1 else ''} ({', '.join(names)})"
-    if times:
-        what += f" x {len(times)} time steps ({times[0]} to {times[-1]})"
+    if time_labels:
+        what += f" x {len(time_labels)} time steps ({time_labels[0]} to {time_labels[-1]})"
     parts.append(
         f"{what}, {res:g} m pixels, "
         f"{w} x {h} px ({w * res / 1000:.1f} x {h * res / 1000:.1f} km), {where}."
@@ -387,31 +387,33 @@ def _nan_where_masked(arr) -> np.ndarray:
 
 
 def resolve_layout(
-    src, times: Sequence[str] | None, bands: Sequence[str] | None
+    src, time_labels: Sequence[str] | None, bands: Sequence[str] | None
 ) -> tuple[list[str] | None, list[str], list[str]]:
-    """`(times, names, descriptions)` of the planes: `times` given (B = count / T) or detected,
-    else static; band names given (B of them) or slugs of the first step's descriptions."""
+    """`(time_labels, names, descriptions)` of the planes: `time_labels` given (B = count / T)
+    or detected, else static; band names given (B of them) or slugs of the first step's
+    descriptions."""
     n = src.count
     found = stack_layout(src.descriptions, src.tags())
-    if times:
-        times = [str(t) for t in times]
-        if n % len(times):
-            raise ValueError(f"{n} planes do not split into {len(times)} time steps")
-        b = n // len(times)
-        descs = found[1] if found and len(found[0]) == len(times) else list(src.descriptions[:b])
-        if len(times) == 1:
-            times = None
+    if time_labels:
+        time_labels = [str(t) for t in time_labels]
+        if n % len(time_labels):
+            raise ValueError(f"{n} planes do not split into {len(time_labels)} time steps")
+        b = n // len(time_labels)
+        same = found and len(found[0]) == len(time_labels)
+        descs = found[1] if same else list(src.descriptions[:b])
+        if len(time_labels) == 1:
+            time_labels = None
     elif found:
-        times, descs = found
+        time_labels, descs = found
     else:
-        times, descs = None, list(src.descriptions)
+        time_labels, descs = None, list(src.descriptions)
     if bands:
         names = [str(x) for x in bands]
         if len(names) != len(descs):
             raise ValueError(f"{len(names)} band names for {len(descs)} bands")
     else:
         names = slugs(descs)
-    dates = [iso_time(t) for t in times] if times else None
+    dates = [iso_time(t) for t in time_labels] if time_labels else None
     return dates, names, [str(d or "") for d in descs]
 
 
@@ -437,7 +439,7 @@ class RasterDataset(Dataset):
         unit_m: float | None = None,
         *,
         bands: Sequence[str] | None = None,
-        times: Sequence[str] | None = None,
+        time_labels: Sequence[str] | None = None,
         true_color: Sequence[str] | None = None,
         description: str = "",
         stretch=None,
@@ -455,7 +457,7 @@ class RasterDataset(Dataset):
         res = res_m(src)
         self.unit_px = unit_px_for(res, unit_m)
         self.unit_m = float(self.unit_px * res)
-        names = self._layout(src, bands, times, true_color, nodata)
+        names = self._layout(src, bands, time_labels, true_color, nodata)
         self._view_t = int(self.choose_view())
         self._set_stretch(stretch)
         self.description = describe(
@@ -465,16 +467,16 @@ class RasterDataset(Dataset):
             names,
             self.true_color,
             description or self.blurb,
-            self.times,
+            self.time_labels,
         )
 
-    def _layout(self, src, bands, times, true_color, nodata) -> list[str]:
+    def _layout(self, src, bands, time_labels, true_color, nodata) -> list[str]:
         """Nodata, the time axis, band names and meanings, scaling and true color of `src`;
         returns the band names."""
         nodata = type(self).nodata if nodata is None else nodata
         self.nodata = src.nodata if nodata is None else nodata
         self.fill = 0 if self.nodata is None or not np.isfinite(self.nodata) else int(self.nodata)
-        self.times, names, descs = resolve_layout(src, times, bands)
+        self.time_labels, names, descs = resolve_layout(src, time_labels, bands)
         names = canonical(names, descs, type(self), bands is not None)
         self.n_bands = len(names)
         known = self.all_bands or {}
@@ -517,7 +519,7 @@ class RasterDataset(Dataset):
         return qc_windows(user_tags(self.src).get("qc", "{}"))
 
     def _qc(self, key: str) -> list | None:
-        vals = [self.qc.get(t, {}).get(key) for t in self.times or []]
+        vals = [self.qc.get(t, {}).get(key) for t in self.time_labels or []]
         return None if not vals or any(v is None for v in vals) else vals
 
     def step_shares(self) -> Sequence[float]:
@@ -526,7 +528,7 @@ class RasterDataset(Dataset):
         tagged = self._qc("valid_frac")
         if tagged is not None:
             return [float(v) for v in tagged]
-        planes = [self.plane_index(t, 0) for t in self._rows(None)]
+        planes = [self.plane_index(t, 0) for t in self._steps(None)]
         return valid_shares(self.src, planes).tolist()
 
     def stretch_for(self) -> tuple[np.ndarray, np.ndarray]:
@@ -545,15 +547,15 @@ class RasterDataset(Dataset):
         """The step images default to: the step a `view` dataset tag names, else the one with
         the highest share, the latest among ties."""
         view = dated(user_tags(self.src).get("view"))
-        if view and self.times and view in self.times:
-            return self.times.index(view)
+        if view and self.time_labels and view in self.time_labels:
+            return self.time_labels.index(view)
         shares = np.asarray(self.step_shares(), dtype=np.float32)
         return int(np.flatnonzero(shares == shares.max())[-1])
 
-    def _rows(self, times: Sequence[int] | None) -> list[int]:
-        if times is not None:
-            return [int(t) for t in times]
-        return list(range(len(self.times))) if self.times else [0]
+    def _steps(self, time_indices: Sequence[int] | None) -> list[int]:
+        if time_indices is not None:
+            return [int(t) for t in time_indices]
+        return list(range(len(self.time_labels))) if self.time_labels else [0]
 
     @property
     def src(self):
@@ -594,11 +596,11 @@ class RasterDataset(Dataset):
         lat: float,
         width_m: float,
         bands: Sequence[str] | None = None,
-        times: Sequence[int] | None = None,
+        time_indices: Sequence[int] | None = None,
         px: int | None = None,
     ) -> np.ndarray:
         pos = self._band_positions(bands)
-        steps = self._rows(times)
+        steps = self._steps(time_indices)
         xs, ys = reproject_points("EPSG:4326", self.crs, [float(lon)], [float(lat)])
         cx, cy = ~self.transform * (xs[0], ys[0])
         size = width_m * self.unit_px / self.unit_m
@@ -636,7 +638,7 @@ class RasterDataset(Dataset):
         """(planes, rows * unit_px, cols * unit_px) float32 of every plane over a box of units
         in physical units, NaN where there is no imagery."""
         px = self.unit_px
-        n = len(self.times or [0]) * self.n_bands
+        n = len(self.time_labels or [0]) * self.n_bands
         raw, covered = self.read_px(
             row0 * px, col0 * px, rows * px, cols * px, list(range(1, n + 1))
         )
@@ -646,9 +648,9 @@ class RasterDataset(Dataset):
         return out
 
     def window_planes(
-        self, row0: int, col0: int, size: int, times: Sequence[int] | None
+        self, row0: int, col0: int, size: int, time_indices: Sequence[int] | None
     ) -> np.ndarray:
-        steps = self._rows(times)
+        steps = self._steps(time_indices)
         idx = [i for t in steps for i in self._indexes(t)]
         raw, covered = self.read_px(row0, col0, size, size, idx)
         out = self.planes(raw).reshape(len(steps), self.n_bands, size, size)
@@ -657,11 +659,11 @@ class RasterDataset(Dataset):
         return out
 
     def resampled(
-        self, r0: int, c0: int, r1: int, c1: int, out_px: int, times: Sequence[int] | None
+        self, r0: int, c0: int, r1: int, c1: int, out_px: int, time_indices: Sequence[int] | None
     ) -> np.ndarray:
         """(T, B, out_px, out_px) float32 of a pixel box, through the overviews."""
         src = self.src
-        idx = [i for t in self._rows(times) for i in self._indexes(t)]
+        idx = [i for t in self._steps(time_indices) for i in self._indexes(t)]
         canvas = np.full((len(idx), out_px, out_px), np.nan, dtype=np.float32)
         rr0, rr1, cc0, cc1 = max(r0, 0), min(r1, self.height), max(c0, 0), min(c1, self.width)
         if rr1 > rr0 and cc1 > cc0 and r1 > r0 and c1 > c0:

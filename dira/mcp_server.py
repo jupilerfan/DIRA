@@ -74,7 +74,7 @@ import dira
 
 class MyDataset(dira.Dataset):
     \"\"\"How the imagery is read.\"\"\"
-    def read(self, lon, lat, width_m, bands=None, times=None, px=None): ...
+    def read(self, lon, lat, width_m, bands=None, time_indices=None, px=None): ...
 
 
 class MyEncoder(dira.Encoder):

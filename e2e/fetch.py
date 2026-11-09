@@ -143,8 +143,8 @@ def crop(case: Case, out: Path) -> dict:
         spans = {
             w["key"]: f"{w['dt_start']}/{w['dt_end']}" for w in read_json(f"{source}/biweeks.json")
         }
-        times = [spans[k] for k in json.loads(t["biweeks"])]  # ISO intervals, as DIRA wants
-        tags = {"times": json.dumps(times), "bands": json.dumps(bands)}
+        time_labels = [spans[k] for k in json.loads(t["biweeks"])]  # ISO intervals, as DIRA wants
+        tags = {"time_labels": json.dumps(time_labels), "bands": json.dumps(bands)}
     _write(out / "data" / "imagery.tif", img, prof, tags)
     truth, tprof = read_window(f"{source}/truth/truth.tif", box)
     t = to_classes(truth[0], case)[None]

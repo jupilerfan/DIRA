@@ -597,13 +597,18 @@ class RasterDataset(Dataset):
         cx, cy = ~self.transform * (xs[0], ys[0])
         size = width_m / self.res
         if px is None:
-            n = int(round(size))
+            n = max(1, int(round(size)))  # a square smaller than a pixel reads that pixel
             # at a pixel center the square's rows and columns line up with the image's pixels
             row0, col0 = (math.floor(c - n / 2 + 0.5 + 1e-6) for c in (cy, cx))
             out = self.window_planes(row0, col0, n, steps)
         else:
-            r0, r1 = int(round(cy - size / 2)), int(round(cy + size / 2))
-            c0, c1 = int(round(cx - size / 2)), int(round(cx + size / 2))
+            r0, r1, c0, c1 = (int(round(c + d * size / 2)) for c in (cy, cx) for d in (-1, 1))
+            if r1 <= r0:
+                r0 = math.floor(cy)
+                r1 = r0 + 1
+            if c1 <= c0:
+                c0 = math.floor(cx)
+                c1 = c0 + 1
             out = self.resampled(r0, c0, r1, c1, int(px), steps)
         return out if pos is None else out[:, pos]
 

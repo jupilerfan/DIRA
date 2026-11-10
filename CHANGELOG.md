@@ -16,6 +16,8 @@ All notable changes to DIRA are listed here. The format follows
   (#64), so datasets of different resolutions share one square. Without it, the square is the
   encoder's map pixel (`Layout.pixel_m`); a pipeline without an encoder must give it. The `read`
   description states the square once, and `check` reports it under `pipeline`.
+  The example `RasterDataset` reads at least one pixel, so a dataset coarser than the square
+  still reads.
 - The `read` tool has no width cap: every image asks the dataset for 448 px a side, so wide
   views come from overviews. `min_zoom` is gone.
 - DIRA looks for imagery only at the places it uses, with one small read (`has_data`); the

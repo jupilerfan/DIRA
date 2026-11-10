@@ -47,7 +47,7 @@ def import_run(run: Run, donor: Path) -> dict:
         at = place(r["lon"], r["lat"])
         answer = r["answer"] if isinstance(r["answer"], str) else classes[int(r["label"])]
         text = Classify.note(r | {"answer": answer})
-        tasks.append((meta.leaf(pipeline.dataset, *at), at, {}, text))
+        tasks.append((meta.leaf(pipeline.dataset, pipeline.unit_m, *at), at, {}, text))
     mem.add_answered(tasks, by, 0)
     carried = d.memory().notes() if same_region else []
     for x in carried:  # "<donor>/<creator>": never read as one of this run's jobs

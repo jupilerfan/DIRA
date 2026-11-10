@@ -67,7 +67,7 @@ def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -
         )
 
 
-def _place(ds: Dataset) -> tuple[float, float]:
+def _place(ds: Dataset, unit_m: float) -> tuple[float, float]:
     """A WGS84 place with imagery: the centre of the region, else a random place in it."""
     from dira.dataset import has_data
     from dira.quadtree import lonlat_of
@@ -76,16 +76,16 @@ def _place(ds: Dataset) -> tuple[float, float]:
     if ds.bounds is None or ds.crs is None:
         raise ValueError("datasets[0] must declare its region: set crs and bounds")
     centre = lonlat_of(ds, 0.5, 0.5)
-    if has_data(ds, *centre):
+    if has_data(ds, *centre, unit_m):
         return centre
-    ctx = _ctx(ds)
+    ctx = _ctx(ds, unit_m)
     got = random_places(ctx, 1) if ctx is not None else []
     if not got:
         raise ValueError("no imagery at the region's centre or at random places in it")
     return got[0]
 
 
-def _ctx(ds: Dataset, **kw):
+def _ctx(ds: Dataset, unit_m: float, **kw):
     import pandas as pd
 
     from dira.run import LABEL_COLUMNS
@@ -93,32 +93,32 @@ def _ctx(ds: Dataset, **kw):
 
     fields = dict(places=None, predicted_probs=None, features=None)
     labels = pd.DataFrame(columns=[*LABEL_COLUMNS, "row"])
-    return SampleContext(dataset=ds, rng=np.random.default_rng(0), labels=labels, **fields | kw)
+    rng = np.random.default_rng(0)
+    return SampleContext(dataset=ds, unit_m=unit_m, rng=rng, labels=labels, **fields | kw)
 
 
 def _dataset(pipeline: Pipeline, out: dict) -> tuple[float, float]:
     from dira.spatial import square_of
 
-    ds = pipeline.dataset
+    ds, u = pipeline.dataset, pipeline.unit_m
     if not isinstance(ds, Dataset):
         raise TypeError(f"datasets[0] is {type(ds).__name__}, not a dira.Dataset")
-    ll = _place(ds)
+    ll = _place(ds, u)
     b = len(ds.bands)
-    _declared(ds, ll, (ds.unit_m, 7 * ds.unit_m, 40 * ds.unit_m))
+    _declared(ds, ll, (u, 7 * u, 40 * u))
     for d in pipeline.datasets[1:]:
-        _declared(d, ll, (7 * d.unit_m,))
+        _declared(d, ll, (7 * u,))
     lon, lat, view_m = square_of(ds, "")  # the widest view a labeler can ask for
     reg = ds.read(lon, lat, view_m, None, [0], 64)
     if reg.shape != (1, b, 64, 64):
         raise ValueError(
             f"read(width_m={view_m:g}, px=64) -> {reg.shape}, expected (1, {b}, 64, 64)"
         )
-    tools = read.tools(pipeline.datasets, ll)
-    img = tools["read"](lon=ll[0], lat=ll[1], buffer=4 * ds.unit_m)
+    tools = read.tools(pipeline.datasets, u, ll)
+    img = tools["read"](lon=ll[0], lat=ll[1], buffer=4 * u)
     if not (isinstance(img, list) and len(img) == 2 and isinstance(img[0], str)):
         raise ValueError("read(buffer=...) did not return [caption, image]")
     out["dataset"] = {
-        "unit_m": float(ds.unit_m),
         "bands": list(ds.bands),
         "n_time_labels": len(ds.time_labels) if ds.time_labels else 0,
         "crs": str(getattr(ds, "crs", "")),
@@ -126,7 +126,7 @@ def _dataset(pipeline: Pipeline, out: dict) -> tuple[float, float]:
         "region_m": round(view_m, 1),
         "place": [round(ll[0], 6), round(ll[1], 6)],
     }
-    out["timings"]["read_s"] = round(_median(lambda: ds.read(*ll, 7 * ds.unit_m, None)), 4)
+    out["timings"]["read_s"] = round(_median(lambda: ds.read(*ll, 7 * u, None)), 4)
     out["timings"]["view_s"] = round(_median(lambda: ds.read(lon, lat, view_m, None, [0], 448)), 4)
     return ll
 
@@ -217,9 +217,11 @@ def _sampler(pipeline: Pipeline, out: dict, mapped: tuple | None) -> None:
     if mapped is not None:  # one window as the map, with random probabilities
         pixels, X, lay = mapped
         probs = rng.dirichlet(np.ones(k), size=len(pixels)).astype(np.float32)
-        ctx = _ctx(ds, places=lay.places(pixels), predicted_probs=probs, features=X)
+        ctx = _ctx(
+            ds, pipeline.unit_m, places=lay.places(pixels), predicted_probs=probs, features=X
+        )
     else:
-        ctx = _ctx(ds)
+        ctx = _ctx(ds, pipeline.unit_m)
     n = 10
     t0 = time.perf_counter()
     returned: dict[str, int] = {}
@@ -233,7 +235,7 @@ def _sampler(pipeline: Pipeline, out: dict, mapped: tuple | None) -> None:
     names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
     if mapped is not None:  # the first batch, before a map
-        out["sampler"]["first"] = len(fill(pipeline.samplers, _ctx(ds), n))
+        out["sampler"]["first"] = len(fill(pipeline.samplers, _ctx(ds, pipeline.unit_m), n))
     # a sampler that needs the run (an agent, its files) picks nothing here
     out["untested"] += [
         name
@@ -243,7 +245,7 @@ def _sampler(pipeline: Pipeline, out: dict, mapped: tuple | None) -> None:
 
 
 def _sites(sites: Sites, pipeline: Pipeline, out: dict, settings: dict) -> None:
-    places = sites.places(pipeline.dataset)
+    places = sites.places(pipeline.dataset, pipeline.unit_m)
     n = len(sites.points)
     out["sites"] = {"given": n, "places": len(places)}
     if not places:
@@ -287,6 +289,7 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             "encoder": type(pipeline.encoder).__name__ if pipeline.makes_map else None,
             "trainer": type(pipeline.trainer).__name__ if pipeline.makes_map else None,
             "annotator": type(pipeline.annotator).__name__,
+            "unit_m": pipeline.unit_m,
             "path": str(cfg.pipeline_path),
         }
         step = "dataset"
@@ -300,7 +303,7 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
         sites = [s for s in pipeline.samplers if isinstance(s, Sites)]
         if sites:
             step = "sites"
-            settings = settings_for(cfg)
+            settings = settings_for(cfg, pipeline.unit_m)
             for s in sites:
                 _sites(s, pipeline, out, settings)
         step = "samplers"

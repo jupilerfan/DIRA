@@ -21,13 +21,12 @@ PIPELINE = textwrap.dedent(
     class Big(Dataset):
         description = "A 30 km region at 1 m, served from overviews."
         bands = {"r": "red", "g": "green", "b": "blue"}
-        unit_m = 1.0
         true_color = ("r", "g", "b")
         crs = "EPSG:32618"
         bounds = (400000.0, 4270000.0, 430000.0, 4300000.0)
 
         def read(self, lon, lat, width_m, bands=None, time_indices=None, px=None):
-            n = px or max(1, round(width_m / self.unit_m))
+            n = px or max(1, round(width_m))  # 1 m pixels
             if n > 2048:
                 raise ValueError(f"a native read {n} px wide")
             with open(LOG, "a") as f:
@@ -41,7 +40,9 @@ PIPELINE = textwrap.dedent(
 
 
     def build(cfg):
-        return Pipeline(name=cfg.name, classes=["a", "b"], datasets=[Big()], samplers=[Anywhere()])
+        return Pipeline(
+            name=cfg.name, classes=["a", "b"], datasets=[Big()], samplers=[Anywhere()], unit_m=1.0
+        )
     """
 )
 
@@ -70,7 +71,7 @@ def test_a_large_region_starts_without_a_scan_and_shows_wide_views(tmp_path, mon
     assert len(reads(log)) <= 8 and all(r["width_m"] == 1.0 for r in reads(log))
     log.unlink()
     lon, lat = first["sites"][0]
-    tool = read.tools(p.pipeline.datasets, (lon, lat))["read"]
+    tool = read.tools(p.pipeline.datasets, p.pipeline.unit_m, (lon, lat))["read"]
     out = tool(lon=lon, lat=lat, buffer=2500)  # 5 km across, 5000 native pixels
     assert isinstance(out, list) and "5000 m across" in out[0]
     assert [r["px"] for r in reads(log)] == [read.OUT_PX]

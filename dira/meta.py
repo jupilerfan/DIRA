@@ -15,15 +15,15 @@ from dira.run import Run
 from dira.samplers import Pick
 
 
-def leaf(ds, lon: float, lat: float) -> str:
-    return quadtree.path_at(ds, lon, lat, quadtree.depth(ds))
+def leaf(ds, unit_m: float, lon: float, lat: float) -> str:
+    return quadtree.path_at(ds, lon, lat, quadtree.depth(ds, unit_m))
 
 
 def post(run: Run, mem: Memory, picks: list[tuple[str, Pick]], iteration: int) -> list[str]:
     """One task record per `(sampler name, pick)` for `iteration`; a place that comes back
     reopens its record."""
-    ds = run.pipeline.dataset
-    depth = quadtree.depth(ds)
+    ds, unit_m = run.pipeline.dataset, run.pipeline.unit_m
+    depth = quadtree.depth(ds, unit_m)
     have = mem.by_place()
     ids = []
     for name, p in picks:
@@ -37,5 +37,5 @@ def post(run: Run, mem: Memory, picks: list[tuple[str, Pick]], iteration: int) -
             mem.reopen(have[key].id, iteration, hint)
             ids.append(have[key].id)
         else:
-            ids.append(mem.add(TASK, leaf(ds, *key), name, iteration, at=key, meta=hint))
+            ids.append(mem.add(TASK, leaf(ds, unit_m, *key), name, iteration, at=key, meta=hint))
     return ids

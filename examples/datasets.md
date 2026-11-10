@@ -68,8 +68,9 @@ class S2Stack(Sentinel2):  # from dira_examples.datasets.sentinel
 
 Sentinel-1 shows the false-colour option: set `true_color = ("vv", "vh", "vv")`.
 
-For data that is not one GeoTIFF, subclass `dira.Dataset` directly: declare `description`,
-`bands` and `unit_m`, and implement `read(lon, lat, width_m, bands=None, time_indices=None, px=None)`.
+For data that is not one GeoTIFF, subclass `dira.Dataset` directly: declare `description` and
+`bands`, and implement `read(lon, lat, width_m, bands=None, time_indices=None, px=None)`. The
+side of the labeled square is not a dataset's: the pipeline sets it (`Pipeline.unit_m`).
 A secondary dataset (a basemap, another period or region) needs nothing more; the pipeline's own
 imagery also declares `crs` and `bounds` (west, south, east, north), the region the labelers'
 views split; DIRA lays no grid over it. The `dira://contracts` resource has a complete example.

@@ -33,7 +33,9 @@ TOOLS = [
     },
     {
         "name": "read",
-        "description": "Imagery at the task's site. Its square is 10 m across; outlined in red.",
+        "description": (
+            "Imagery at the task's site. The square to label is 10 m across; outlined in red."
+        ),
         "params": {"path": "string", "buffer": "number"},
     },
     {

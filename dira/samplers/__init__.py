@@ -50,6 +50,7 @@ class SampleContext:
     `places[i]`. Before the first map, and in a run that makes no map, the three are None."""
 
     dataset: Dataset  # the pipeline's own imagery: its region, its `read`
+    unit_m: float  # the side of the labeled square, in meters (`Pipeline.unit_m`)
     places: Any  # (n, 2) WGS84 lon and lat of each mapped pixel
     predicted_probs: Any  # (n, n_classes) the model's probabilities
     features: Any  # (n, d) the encoder's features
@@ -92,10 +93,11 @@ class Sampler(ABC):
     The `ctx` argument is a `dira.SampleContext` with `places` (`(n, 2)` lon and lat of the
     mapped pixels), `predicted_probs` (`(n, n_classes)`: argmax is the class, 1 minus the max the
     uncertainty) and `features` (`(n, d)`), row for row; `dataset` (the pipeline's imagery);
-    `rng` (seeded for each iteration); `labels` (every label so far, one row each: `lon`, `lat`,
-    `label`, `confidence`, `reason`, `iteration`, `dropped` for a place's older labels, ..., and
-    `row`, its row in `places` or -1); and `run`: the whole run, for anything else (config
-    `run.settings`, the trainer `run.pipeline.trainer`, memory, files).
+    `unit_m` (the side of the labeled square); `rng` (seeded for each iteration); `labels` (every
+    label so far, one row each: `lon`, `lat`, `label`, `confidence`, `reason`, `iteration`,
+    `dropped` for a place's older labels, ..., and `row`, its row in `places` or -1); and `run`:
+    the whole run, for anything else (config `run.settings`, the trainer
+    `run.pipeline.trainer`, memory, files).
     `ctx.ask(prompt, schema, image)` runs one agent job on the run's CLI, for a sampler that
     needs a VLM; `ctx.capabilities` lists what that job may do (`"web"`, from `[sampler]
     capabilities`), for its prompt. `run` is `None` inside `check`, where a sampler that needs
@@ -144,7 +146,7 @@ def random_places(ctx: SampleContext, n: int) -> list[tuple[float, float]]:
             break
         x, y = ctx.rng.uniform(west, east), ctx.rng.uniform(south, north)
         (lon,), (lat,) = transform(ds.crs, "EPSG:4326", [x], [y])
-        if has_data(ds, lon, lat):
+        if has_data(ds, lon, lat, ctx.unit_m):
             out.append((float(lon), float(lat)))
     return out
 
@@ -193,14 +195,14 @@ class Sites(Sampler):
     def __init__(self, points):
         self.points = [(float(lon), float(lat)) for lon, lat in points]
 
-    def places(self, dataset) -> list[tuple[float, float]]:
-        """The points inside the region with imagery, each once."""
+    def places(self, dataset, unit_m: float) -> list[tuple[float, float]]:
+        """The points inside the region with imagery in their `unit_m` square, each once."""
         keys = list(dict.fromkeys(place(lon, lat) for lon, lat in self.points))
-        return [p for p in keys if inside(dataset, *p) and has_data(dataset, *p)]
+        return [p for p in keys if inside(dataset, *p) and has_data(dataset, *p, unit_m)]
 
     def first(self, ctx: SampleContext, n: int) -> list[Pick]:
         done = label_keys(ctx.labels)
-        return [Pick(*p) for p in self.places(ctx.dataset) if p not in done]
+        return [Pick(*p) for p in self.places(ctx.dataset, ctx.unit_m) if p not in done]
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         return self.first(ctx, n)
@@ -272,7 +274,7 @@ def fill(
                 out.append((name, p))
                 continue
             key = place(p.lon, p.lat)
-            if key in taken or not inside(ds, *key) or not has_data(ds, *key):
+            if key in taken or not inside(ds, *key) or not has_data(ds, *key, ctx.unit_m):
                 continue
             taken.add(key)
             out.append((name, Pick(key[0], key[1], p.view_path, p.hint)))

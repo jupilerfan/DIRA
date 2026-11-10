@@ -87,7 +87,7 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert "estimate_usd" not in out["setup"] and not out["setup"]["warnings"]
     assert (home / "BRIEF.md").read_text().startswith("# Area")
     c = out["check"]
-    assert c["ok"] and c["dataset"]["unit_m"] == 10.0, c["errors"]
+    assert c["ok"] and c["pipeline"]["unit_m"] == 10.0, c["errors"]
     assert c["encoder"]["layout"] == [64, 64] and c["encoder"]["windows"] == 1
     assert c["failed"] is None and "labelers" in c["untested"]
     assert out["trial"]["pid"] and out["trial"]["run_root"].endswith("runs/demo-trial")

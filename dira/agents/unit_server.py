@@ -61,7 +61,7 @@ def job_tools(run, run_dir: Path | None) -> dict:
     job = run_dir.name if run_dir else "tool"
     mem = run.memory()
     ex = spatial.Explorer(run, pipeline, mem, job)
-    fns: dict = read.tools(pipeline.datasets, None, ex)
+    fns: dict = read.tools(pipeline.datasets, pipeline.unit_m, None, ex)
     places = fns["read"].places
     bind = places.site
     fns |= memory.tools(
@@ -69,6 +69,7 @@ def job_tools(run, run_dir: Path | None) -> dict:
         job,
         bind,
         ds=pipeline.dataset,
+        unit_m=pipeline.unit_m,
         classes=pipeline.classes,
         labels=lambda: spatial.label_arrays(run),
         earlier=lambda lon, lat: spatial.earlier_labels(run, lon, lat),

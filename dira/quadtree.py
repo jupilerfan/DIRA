@@ -4,7 +4,8 @@
 """The quadtree over the region: zoom 0 is the square around the dataset's bounds, from their
 top-left corner; every view splits into quadrants 1 top-left, 2 top-right, 3 bottom-left,
 4 bottom-right, and a path such as "2/4/1" names a view. Pure geometry between paths, fractions
-of the square and WGS84 places; a leaf is about LEAF_UNITS labeled squares wide."""
+of the square and WGS84 places; a leaf is about LEAF_UNITS labeled squares (`Pipeline.unit_m`)
+wide."""
 
 from __future__ import annotations
 
@@ -31,8 +32,9 @@ def square(ds: Dataset) -> tuple[float, float, float]:
     return west, north, max(east - west, north - south)
 
 
-def depth(ds: Dataset) -> int:
-    return max(1, round(math.log2(max(square(ds)[2] / float(ds.unit_m), 1) / LEAF_UNITS)))
+def depth(ds: Dataset, unit_m: float) -> int:
+    """The leaf zoom: about LEAF_UNITS labeled squares, `unit_m` wide, across a leaf."""
+    return max(1, round(math.log2(max(square(ds)[2] / float(unit_m), 1) / LEAF_UNITS)))
 
 
 def parse(path) -> tuple[int, ...]:
@@ -134,12 +136,12 @@ def path_at(ds: Dataset, lon: float, lat: float, zoom: int) -> str:
     return path_of_frac(float(fx[0]), float(fy[0]), zoom)
 
 
-def mark_box(ds: Dataset, lon: float, lat: float, path, out_px: int) -> tuple:
-    """(x0, y0, x1, y1) in the pixels of an `out_px` image of the view at `path`: the `unit_m`
-    square around the place."""
+def mark_box(ds: Dataset, unit_m: float, lon: float, lat: float, path, out_px: int) -> tuple:
+    """(x0, y0, x1, y1) in the pixels of an `out_px` image of the view at `path`: the labeled
+    square, `unit_m` wide, around the place."""
     fx0, fy0, fx1, fy1 = box(path)
     fx, fy = fracs(ds, [lon], [lat])
-    half = float(ds.unit_m) / square(ds)[2] / 2
+    half = float(unit_m) / square(ds)[2] / 2
     sx, sy = out_px / (fx1 - fx0), out_px / (fy1 - fy0)
     cx, cy = (float(fx[0]) - fx0) * sx, (float(fy[0]) - fy0) * sy
     return cx - half * sx, cy - half * sy, cx + half * sx, cy + half * sy

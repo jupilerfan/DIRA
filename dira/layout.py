@@ -38,6 +38,17 @@ class Layout:
     def n(self) -> int:
         return self.height * self.width
 
+    @property
+    def pixel_m(self) -> float:
+        """The side of a pixel in meters; in a geographic CRS, at the map's middle latitude."""
+        from rasterio import CRS
+
+        a, e = abs(float(self.transform.a)), abs(float(self.transform.e))
+        if self.crs is None or not CRS.from_user_input(self.crs).is_geographic:
+            return a
+        lat = float(self.transform.f) - e * self.height / 2
+        return (a * math.cos(math.radians(lat)) + e) / 2 * 111_320
+
     def pixels(self, lon, lat) -> np.ndarray:
         """(n,) flat index `row * width + col` of the pixel holding each WGS84 place; -1 off
         the map."""

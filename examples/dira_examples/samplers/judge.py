@@ -64,7 +64,7 @@ class JudgeSampler(Sampler):
     def paths(self, ctx: SampleContext) -> list[str]:
         """Views at distinct zooms, from zoom 2 to the leaf, each around a random mapped place."""
         ds = ctx.dataset
-        depth = quadtree.depth(ds)
+        depth = quadtree.depth(ds, ctx.unit_m)
         zooms = list(range(min(2, depth), depth + 1)) or [depth]
         if ctx.places is None or not len(ctx.places):
             return []

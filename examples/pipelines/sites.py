@@ -4,14 +4,13 @@ once the sites are labeled."""
 
 from dira import Pipeline
 from dira.samplers import Sites
-from dira_examples.raster import RasterDataset
+from dira_examples.raster import RasterDataset, map_px_for
 
 
 def build(cfg) -> Pipeline:
     p = cfg["project"]
     data = RasterDataset(
         cfg.image,
-        unit_m=p.get("unit_m"),
         time_labels=p.get("time_labels"),
         bands=p.get("bands"),
         description=p.get("description", ""),
@@ -24,4 +23,6 @@ def build(cfg) -> Pipeline:
         colors=list(p.get("colors", [])),
         datasets=[data],
         samplers=[Sites([(lon, lat) for lon, lat in p["sites"]])],
+        # the labeled square, in whole input pixels near unit_m (None: one)
+        unit_m=map_px_for(data.res, p.get("unit_m")) * data.res,
     )

@@ -21,7 +21,7 @@ from dira.quadtree import lonlat_of
 
 # a 640 m square region of 10 m labeled squares: depth 3
 DS: Any = SimpleNamespace(
-    name="world", crs="EPSG:32618", bounds=(400000.0, 4299360.0, 400640.0, 4300000.0), unit_m=10.0
+    name="world", crs="EPSG:32618", bounds=(400000.0, 4299360.0, 400640.0, 4300000.0)
 )
 CLASSES = ["water", "forest", "field", "built"]
 
@@ -43,6 +43,7 @@ def _tools(m: Memory, job="j0_00", bound=None, earlier=None):
         job,
         lambda lon, lat: bound.append((lon, lat)),
         ds=DS,
+        unit_m=10.0,
         classes=CLASSES,
         labels=labels,
         earlier=earlier or (lambda lon, lat: []),
@@ -221,6 +222,7 @@ def test_pin_places_the_jobs_region_task_and_binds_read(tmp_path):
         "j0_00",
         lambda lon, lat: bound.append((lon, lat)),
         ds=DS,
+        unit_m=10.0,
         classes=CLASSES,
         labels=lambda: (np.zeros((0, 2)), np.array([], int)),
         earlier=lambda lon, lat: [],

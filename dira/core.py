@@ -87,12 +87,22 @@ class Pipeline:
     samplers: list[Sampler] = field(default_factory=list)  # asked in order; picks fill the batch
     colors: list[str] = field(default_factory=list)
     annotator: Annotator = field(default_factory=Classify)  # what a labeler makes of its task
+    # the side of the square a labeler labels, in meters, the same for every dataset; None (set
+    # to the encoder's map pixel width on init) needs an encoder
+    unit_m: float = None  # ty: ignore[invalid-assignment]
 
     def __post_init__(self):
         if (self.encoder is None) != (self.trainer is None):
             raise ValueError("set both an encoder and a trainer, or neither to only label")
         if not self.samplers:
             raise ValueError("nothing to label: give samplers, e.g. dira.samplers.Sites(points)")
+        if self.unit_m is None:
+            if self.encoder is None:
+                raise ValueError("give unit_m, the side of the labeled square: there is no encoder")
+            self.unit_m = self.encoder.layout.pixel_m
+        self.unit_m = float(self.unit_m)
+        if not self.unit_m > 0:
+            raise ValueError(f"unit_m must be more than 0: {self.unit_m}")
 
     @property
     def makes_map(self) -> bool:
@@ -106,10 +116,6 @@ class Pipeline:
     def dataset(self) -> Dataset:
         """The pipeline's own imagery: the region and views come from it."""
         return self.datasets[0]
-
-    @property
-    def unit_m(self) -> float:
-        return self.dataset.unit_m
 
 
 def read_json(path: Path, default=None):

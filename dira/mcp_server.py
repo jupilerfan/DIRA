@@ -98,8 +98,11 @@ def build(cfg) -> dira.Pipeline:
     data = MyDataset(...)
     # to only label given places and make no map, leave out encoder and trainer and pass
     # samplers=[dira.samplers.Sites([(lon, lat), ...])]
+    # unit_m: the side of the square a labeler labels, in every dataset; None: the encoder's
+    # map pixel (required without an encoder)
     return dira.Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data],
-                         encoder=MyEncoder(), trainer=MyTrainer(), samplers=[MySampler()])
+                         encoder=MyEncoder(), trainer=MyTrainer(), samplers=[MySampler()],
+                         unit_m=p.get("unit_m"))
 ```
 
 """
@@ -176,11 +179,12 @@ def setup(
     """Save the run settings to dira/config.toml. Values not given keep their saved value.
 
     `imagery` lists the files, folders or patterns that the Datasets in dira/pipeline.py read.
-    `unit_m` (the side of the square a labeler labels) is in meters; pipeline.py reads it from
-    cfg. `labelers` is the number of Labelers for each
-    iteration. `labeler_capabilities` lists what labelers may do beyond reading and labeling: "web"
-    (search and fetch), "memory" (read the shared notes and tasks), "notes" (write notes); all
-    three by default, none with []. `sampler_capabilities` lists what a sampler's agent job may
+    `unit_m` (the side of the square a labeler labels, the same in every dataset) is in meters;
+    pipeline.py passes it as `Pipeline(unit_m=...)`, and without it the square is the encoder's
+    map pixel. `labelers` is the number of Labelers for each iteration. `labeler_capabilities`
+    lists what labelers may do beyond reading and labeling: "web" (search and fetch), "memory"
+    (read the shared notes and tasks), "notes" (write notes); all three by default, none with
+    []. `sampler_capabilities` lists what a sampler's agent job may
     do: "web" by default, none with []. `brief_text` saves dira/BRIEF.md, the labelers' brief.
     Other keys of dira/config.toml (colors, a description of the imagery) can be edited in the
     file.

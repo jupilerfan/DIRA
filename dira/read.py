@@ -47,10 +47,10 @@ def near(a: tuple[float, float], b: tuple[float, float], m: float) -> bool:
 class Places:
     """Where one job's `read` may go, its allow list. The site (the held task's place, set at
     the job's start or by a pin) takes every dataset; any other point takes every dataset that is
-    not `site_only`. A point within one `unit_m` of the site reads the site."""
+    not `site_only`. A point within one `unit_m` (the labeled square) of the site reads the site."""
 
-    def __init__(self, ds: Dataset):
-        self.ds = ds
+    def __init__(self, unit_m: float):
+        self.unit_m = float(unit_m)
         self.center: tuple[float, float] | None = None  # the site's WGS84 point
 
     def site(self, lon: float, lat: float) -> None:
@@ -59,7 +59,7 @@ class Places:
     def resolve(self, d: Dataset, ll: tuple[float, float]) -> tuple[tuple[float, float], str]:
         """The point to read and what it is: "site" or "away"; a ValueError naming the places
         this job may read when the list refuses it."""
-        if self.center is not None and near(ll, self.center, float(self.ds.unit_m)):
+        if self.center is not None and near(ll, self.center, self.unit_m):
             return self.center, "site"
         if not d.site_only:
             return ll, "away"
@@ -74,13 +74,14 @@ class Places:
 
 def describe(
     datasets: Sequence[Dataset],
+    unit_m: float,
     series: bool,
     site: tuple[float, float] | None = None,
     view_doc: str = "",
 ) -> str:
-    """The tool description the agent reads, generated from the datasets' declarations;
-    `series` when any dataset has dates, `view_doc` describes the `path` mode when the tool has
-    one."""
+    """The tool description the agent reads, generated from the datasets' declarations and the
+    run's labeled square, `unit_m` wide; `series` when any dataset has dates, `view_doc`
+    describes the `path` mode when the tool has one."""
     ds = datasets[0]
     names = list(ds.bands)
     rgb_names = list(ds.true_color or names[:3])
@@ -91,6 +92,7 @@ def describe(
     else:
         lines = ["The dataset:"]
     lines += [f"- {entry(d, d is ds and len(datasets) > 1, series)}" for d in datasets]
+    lines.append(f"The square to label is {unit_m:g} m across, in every dataset.")
     where = (
         f"your site, lon {site[0]:.5f}, lat {site[1]:.5f}"
         if site is not None
@@ -102,7 +104,7 @@ def describe(
         "read the same way, e.g. to compare with a place whose class you are sure of."
     )
     lines.append(
-        f"With only lon and lat: a table of every band, the mean over the dataset's square{per} "
+        f"With only lon and lat: a table of every band, the mean over that square{per} "
         'with n_px, the count of valid pixels ("-" is cloud or no data). '
         "Missing pixels render black."
     )
@@ -113,7 +115,7 @@ def describe(
     )
     lines.append(
         "buffer: meters from the location to the image edge, any width; returns an image "
-        f"({OUT_PX} px a side) instead of the table, the dataset's square to label outlined in "
+        f"({OUT_PX} px a side) instead of the table, the square to label outlined in "
         "red at the center."
     )
     some = "" if all(d.time_labels for d in datasets) else ", for a dataset with dates"
@@ -150,19 +152,20 @@ def entry(d: Dataset, default: bool, series: bool) -> str:
         parts.append(f"Dates, one image each: {', '.join(d.time_labels)}.")
     elif series:
         parts.append("One image, no dates.")
-    parts.append(f"Its square is {d.unit_m:g} m across.")
     return " ".join(parts)
 
 
 def reader(
     ds: Dataset,
     ll: tuple[float, float],
+    unit_m: float,
     *,
     site: bool = True,
 ) -> Callable:
-    """The read of one dataset at one WGS84 point `ll` (lon, lat): the labeler's site, or with
-    `site` off any other point, which must have data."""
-    box_m = float(ds.unit_m)
+    """The read of one dataset at one WGS84 point `ll` (lon, lat), around the labeled square
+    `unit_m` wide: the labeler's site, or with `site` off any other point, which must have
+    data."""
+    box_m = float(unit_m)
 
     @functools.lru_cache(maxsize=4)
     def pixels(
@@ -356,10 +359,12 @@ def tiles_of(
 
 def tools(
     datasets: Sequence[Dataset],
+    unit_m: float,
     site: tuple[float, float] | None = None,
     explorer=None,
 ) -> dict[str, Callable]:
-    """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first). Every
+    """The `read` tool over a pipeline's datasets (`Pipeline.datasets`, imagery first) and its
+    labeled square (`Pipeline.unit_m`). Every
     call names its place, with `lon` and `lat`, and the job's `Places` (`site` its site) decides
     whether it may read there; `read.places` is that list, for the claim and
     the pin to change. An `explorer` (`dira.spatial.Explorer`) adds views: `path`
@@ -370,21 +375,21 @@ def tools(
     by_name = {d.name: d for d in datasets}
     if len(by_name) < len(datasets):
         raise ValueError(f"two datasets share a name: {[d.name for d in datasets]}")
-    places = Places(ds)
+    places = Places(unit_m)
     if site is not None:
         places.site(*site)
     at: dict = {}  # the site's readers, kept apart so other places never evict them
 
     @functools.lru_cache(maxsize=4)  # each reader keeps up to four arrays
     def elsewhere(name: str, ll: tuple[float, float]) -> Callable:
-        return reader(by_name[name], ll, site=False)
+        return reader(by_name[name], ll, unit_m, site=False)
 
     def at_site(d: Dataset, ll: tuple[float, float]) -> Callable:
         if at.get("center") != places.center:
             at.clear()
             at["center"] = places.center
         if d.name not in at:
-            at[d.name] = reader(d, ll)
+            at[d.name] = reader(d, ll, unit_m)
         return at[d.name]
 
     def read(
@@ -429,7 +434,7 @@ def tools(
 
     series = any(d.time_labels for d in datasets)
     view_doc = explorer.doc(series) if explorer is not None else ""
-    read.__doc__ = describe(datasets, series, site, view_doc)
+    read.__doc__ = describe(datasets, unit_m, series, site, view_doc)
     read.places = places  # type: ignore
     drop: set[str] = set()
     if len(datasets) == 1:

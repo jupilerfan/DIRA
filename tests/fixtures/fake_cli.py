@@ -289,7 +289,7 @@ def read_site(s, listed, where):
     for t in listed:  # the reader: the table, then one image, at the site's lon and lat
         if t["name"] != "read":
             continue
-        m = re.search(r"square is ([\d.]+) m", t.get("description") or "")
+        m = re.search(r"square to label is ([\d.]+) m", t.get("description") or "")
         for args in [{}] + ([{"buffer": 8 * float(m.group(1))}] if m else []):
             text, im, _ = call(s, t["name"], where | args)
             imgs += im

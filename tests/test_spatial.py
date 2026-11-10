@@ -27,13 +27,11 @@ def center(ds, u: int) -> tuple[float, float]:
 
 
 def region(side: int):
-    return SimpleNamespace(
-        name="r", crs="EPSG:32618", bounds=(0.0, 0.0, side * 10.0, side * 5.0), unit_m=10.0
-    )
+    return SimpleNamespace(name="r", crs="EPSG:32618", bounds=(0.0, 0.0, side * 10.0, side * 5.0))
 
 
 def test_depth_and_path_math():
-    assert [depth(region(s)) for s in (64, 40, 704, 1000, 8)] == [3, 2, 6, 7, 1]
+    assert [depth(region(s), 10.0) for s in (64, 40, 704, 1000, 8)] == [3, 2, 6, 7, 1]
     assert box("") == (0, 0, 1, 1) and box("2") == (0.5, 0, 1, 0.5) and box("3") == (0, 0.5, 0.5, 1)
     assert box("2/4/1") == (0.75, 0.25, 0.875, 0.375)
     assert parse(" 2 / 4 ") == (2, 4) and join((2, 4, 1)) == "2/4/1" and parse("") == ()
@@ -57,7 +55,7 @@ def test_view_doc_offers_period_when_a_later_dataset_has_dates(synthetic_run):
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
     stack = copy.copy(p.pipeline.dataset)
     stack.name, stack.time_labels = "stack", ("2024-06-01",)
-    doc = read.tools([p.pipeline.dataset, stack], None, ex)["read"].__doc__ or ""
+    doc = read.tools([p.pipeline.dataset, stack], p.pipeline.unit_m, None, ex)["read"].__doc__ or ""
     assert "bands, expression and period apply" in doc
 
 
@@ -73,7 +71,7 @@ def test_read_tool_with_views_does_not_read_imagery(synthetic_run, monkeypatch):
 
     monkeypatch.setattr(ds, "read", counted)
     ex = spatial.Explorer(p, p.pipeline, Memory(p.root), "j0_00")
-    read.tools(p.pipeline.datasets, None, ex)
+    read.tools(p.pipeline.datasets, p.pipeline.unit_m, None, ex)
     assert not calls
 
 
@@ -215,7 +213,7 @@ def test_read_has_no_path_without_a_view(synthetic_run):
     p = synthetic_run
     ds = p.pipeline.dataset
     lon, lat = center(ds, 2000)
-    plain = read.tools(p.pipeline.datasets, (lon, lat))["read"]
+    plain = read.tools(p.pipeline.datasets, p.pipeline.unit_m, (lon, lat))["read"]
     assert not {"path", "x", "y"} & set(inspect.signature(plain).parameters)
     assert "path:" not in str(plain.__doc__)
     seen = []
@@ -224,7 +222,7 @@ def test_read_has_no_path_without_a_view(synthetic_run):
         doc=lambda *_: "path: x",
         lonlat=lambda path, x, y: quadtree.lonlat_at(ds, path, x, y),
     )
-    with_view = read.tools(p.pipeline.datasets, (lon, lat), ex)["read"]
+    with_view = read.tools(p.pipeline.datasets, p.pipeline.unit_m, (lon, lat), ex)["read"]
     params = inspect.signature(with_view).parameters
     assert {"path", "x", "y"} <= set(params) and "path: x" in str(with_view.__doc__)
     assert with_view(path="2", bands=["r"]) == ["cap"] and seen == [("2", ds, ["r"], None, None)]

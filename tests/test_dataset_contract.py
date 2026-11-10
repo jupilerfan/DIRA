@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
+from rasterio import Affine
 
 from dira import Layout, check, chips, read
 from dira.core import Encoder, Pipeline
@@ -311,3 +312,6 @@ def test_the_labeled_square_is_a_run_setting():
     # a map in degrees: the default square is its pixel in meters at the map's latitude
     deg = Layout.over("EPSG:4326", (-76.001, 59.999, -76.0, 60.0), 0.0001)
     assert 8.3 < deg.pixel_m < 8.4  # 11.1 m north-south, 5.6 m east-west at 60°N
+    turned = Affine.translation(400000, 4300000) * Affine.rotation(45) * Affine.scale(10, -10)
+    assert Layout("EPSG:32618", turned, 4, 4).pixel_m == pytest.approx(10.0)
+    assert Layout("EPSG:32618", Affine(0, 10, 4e5, 10, 0, 43e5), 4, 4).pixel_m == 10.0  # 90°

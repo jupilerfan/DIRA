@@ -428,7 +428,7 @@ def collect(run: Run, t: int) -> dict:
         "root": str(run.root),
         "iteration": t,
         "jobs_from": first,
-        "depth": quadtree.depth(ds),
+        "depth": quadtree.depth(ds, pipeline.unit_m),
         "corners": corners(pipeline.dataset),
         "classes": list(pipeline.classes),
         "colors": render.colors_for(list(pipeline.classes), pipeline.colors),

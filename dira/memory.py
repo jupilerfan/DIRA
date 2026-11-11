@@ -438,6 +438,7 @@ def tools(
     bind: Callable[[float, float], None],
     *,
     ds,
+    unit_m: float,
     classes: list[str],
     labels: Callable[[], tuple],
     earlier: Callable[[float, float], list[str]],
@@ -446,8 +447,8 @@ def tools(
 ) -> dict[str, Callable]:
     """The memory tools of one job. `locate(record, x, y)` pins a held region task at a spot of
     the latest view the job read (`dira.spatial.Explorer.locate`); `earlier(lon, lat)` gives the
-    place's earlier labels, one line each."""
-    n = depth(ds)
+    place's earlier labels, one line each. `unit_m` is the labeled square's side."""
+    n = depth(ds, unit_m)
 
     def digest(st: dict[str, Record]) -> str:
         """The plain `read_memory()` reply: the prompt's briefing refreshed, plus the label

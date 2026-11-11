@@ -22,7 +22,7 @@ def test_posted_tasks_carry_the_site_and_the_pick(synthetic_run):
     assert set(rec.meta) == {"hint"} and rec.at == places[0]  # no map guess, map or not
     assert rec.kind == "label" and rec.creator == "DisagreementSampler" and rec.status == "open"
     assert rec.meta["hint"] == "look again" and rec.iteration == 1  # the iteration that labels it
-    assert rec.path == meta.leaf(ds, *places[0]) and rec.path.count("/") == 2
+    assert rec.path == meta.leaf(ds, p.pipeline.unit_m, *places[0]) and rec.path.count("/") == 2
     lon, lat = places[0]
     assert m.line(rec).startswith(f"{ids[0]} · label · lon: {lon:.5f} · lat: {lat:.5f} · path: ")
     again = meta.post(p, m, [("UncertaintySampler", Pick(*places[0]))], 1)

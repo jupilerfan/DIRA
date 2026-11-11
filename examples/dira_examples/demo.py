@@ -33,7 +33,6 @@ def build(cfg) -> Pipeline:
     p = cfg["project"]
     data = RasterDataset(
         cfg.image,
-        unit_m=p.get("unit_m"),
         description=p.get("description", ""),
         stretch=p.get("stretch"),
         cache_dir=cfg.cache_dir,
@@ -43,7 +42,7 @@ def build(cfg) -> Pipeline:
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
         datasets=[data],
-        encoder=PixelStatsEncoder(data),
+        encoder=PixelStatsEncoder(data, pixel_m=p.get("unit_m")),  # also the labeled square
         trainer=RandomForestTrainer(n_estimators=300),
         samplers=[JudgeSampler(), DisagreementSampler(), UncertaintySampler()],
     )

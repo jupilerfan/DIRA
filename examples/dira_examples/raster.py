@@ -41,7 +41,7 @@ COG = {
     "OVERVIEW_RESAMPLING": "AVERAGE",
 }
 CODECS = ({"COMPRESS": "ZSTD", "LEVEL": 9, "PREDICTOR": 2}, {"COMPRESS": "DEFLATE", "PREDICTOR": 2})
-UNIT_PX_MIN, UNIT_PX_MAX = 1, 64
+MAP_PX_MIN, MAP_PX_MAX = 1, 64
 STRETCH_PX = 512
 ROWS_PER_WRITE = 1024
 PIXEL_STATS = 3  # features per plane from the pixel encoder: mean, std, neighbour mean
@@ -149,11 +149,12 @@ def prepare(image: Path, cache_dir: Path | None = None) -> Path:
     return out
 
 
-def unit_px_for(res: float, unit_m: float | None) -> int:
-    """Pixels per unit; `None` means one pixel, the input's own resolution."""
-    if unit_m is None:
+def map_px_for(res: float, pixel_m: float | None) -> int:
+    """Input pixels per side of a map pixel about `pixel_m` wide; `None` means one, the input's
+    own resolution."""
+    if pixel_m is None:
         return 1
-    return int(min(UNIT_PX_MAX, max(UNIT_PX_MIN, round(float(unit_m) / res))))
+    return int(min(MAP_PX_MAX, max(MAP_PX_MIN, round(float(pixel_m) / res))))
 
 
 def read_box(
@@ -354,8 +355,6 @@ def valid_shares(src, indexes: Sequence[int]) -> np.ndarray:
 
 def describe(
     src,
-    unit_m: float,
-    unit_px: int,
     names: list[str],
     true_color,
     user: str,
@@ -377,8 +376,6 @@ def describe(
         parts.append(f"The default image is true color ({', '.join(true_color)}).")
     else:
         parts.append(f"The default image is grayscale ({names[0]}).")
-    one = " (one pixel)" if unit_px == 1 else ""
-    parts.append(f"The unit to label is a {unit_m:.4g} x {unit_m:.4g} m square{one}.")
     return " ".join(parts)
 
 
@@ -430,13 +427,12 @@ class RasterDataset(Dataset):
     offset: float | dict[str, float] = 0.0
     nodata: float | None = None  # None: the file's own
     blurb: str = ""  # the first sentence of the description when the user gives none
-    unit_px: int  # pixels per unit side
+    res: float  # meters per input pixel
     fill: int  # raw value read outside the raster
 
     def __init__(
         self,
         image: Path | str,
-        unit_m: float | None = None,
         *,
         bands: Sequence[str] | None = None,
         time_labels: Sequence[str] | None = None,
@@ -454,16 +450,12 @@ class RasterDataset(Dataset):
         b = src.bounds
         self.bounds = (float(b.left), float(b.bottom), float(b.right), float(b.top))
         self.width, self.height = int(src.width), int(src.height)
-        res = res_m(src)
-        self.unit_px = unit_px_for(res, unit_m)
-        self.unit_m = float(self.unit_px * res)
+        self.res = res_m(src)
         names = self._layout(src, bands, time_labels, true_color, nodata)
         self._view_t = int(self.choose_view())
         self._set_stretch(stretch)
         self.description = describe(
             src,
-            self.unit_m,
-            self.unit_px,
             names,
             self.true_color,
             description or self.blurb,
@@ -603,15 +595,20 @@ class RasterDataset(Dataset):
         steps = self._steps(time_indices)
         xs, ys = reproject_points("EPSG:4326", self.crs, [float(lon)], [float(lat)])
         cx, cy = ~self.transform * (xs[0], ys[0])
-        size = width_m * self.unit_px / self.unit_m
+        size = width_m / self.res
         if px is None:
-            n = int(round(size))
-            # at a unit center the square's rows and columns line up with the unit's pixels
+            n = max(1, int(round(size)))  # a square smaller than a pixel reads that pixel
+            # at a pixel center the square's rows and columns line up with the image's pixels
             row0, col0 = (math.floor(c - n / 2 + 0.5 + 1e-6) for c in (cy, cx))
             out = self.window_planes(row0, col0, n, steps)
         else:
-            r0, r1 = int(round(cy - size / 2)), int(round(cy + size / 2))
-            c0, c1 = int(round(cx - size / 2)), int(round(cx + size / 2))
+            r0, r1, c0, c1 = (int(round(c + d * size / 2)) for c in (cy, cx) for d in (-1, 1))
+            if r1 <= r0:
+                r0 = math.floor(cy)
+                r1 = r0 + 1
+            if c1 <= c0:
+                c0 = math.floor(cx)
+                c1 = c0 + 1
             out = self.resampled(r0, c0, r1, c1, int(px), steps)
         return out if pos is None else out[:, pos]
 
@@ -634,10 +631,9 @@ class RasterDataset(Dataset):
         covered = ((r >= 0) & (r < self.height))[:, None] & ((c >= 0) & (c < self.width))[None, :]
         return raw, covered
 
-    def box(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:
-        """(planes, rows * unit_px, cols * unit_px) float32 of every plane over a box of units
-        in physical units, NaN where there is no imagery."""
-        px = self.unit_px
+    def box(self, row0: int, col0: int, rows: int, cols: int, px: int = 1) -> np.ndarray:
+        """(planes, rows * px, cols * px) float32 of every plane over a box of map pixels, each
+        `px` input pixels a side, in physical units, NaN where there is no imagery."""
         n = len(self.time_labels or [0]) * self.n_bands
         raw, covered = self.read_px(
             row0 * px, col0 * px, rows * px, cols * px, list(range(1, n + 1))
@@ -681,8 +677,7 @@ class RasterDataset(Dataset):
             canvas[:, oy0 : oy0 + h, ox0 : ox0 + w] = self.planes_masked(arr)
         return canvas.reshape(-1, self.n_bands, out_px, out_px)
 
-    def layout(self) -> Layout:
-        """Map pixels of `unit_px` input pixels a side over the image, from its top-left."""
-        px = self.unit_px
+    def layout(self, px: int = 1) -> Layout:
+        """Map pixels of `px` input pixels a side over the image, from its top-left."""
         h, w = math.ceil(self.height / px), math.ceil(self.width / px)
         return Layout(self.crs, self.transform * Affine.scale(px), h, w)

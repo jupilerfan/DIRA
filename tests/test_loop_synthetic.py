@@ -20,9 +20,9 @@ from tests.fixtures.fake_cli import calls, install
 ASK = {"tasks": [{"path": "2", "hint": "find water"}]}
 
 
-def places_of(ds, pixels) -> list[list[float]]:
+def places_of(ds, pixels, unit_m=10.0) -> list[list[float]]:
     """The places of map pixels (flat ids on a `unit_m` layout), as the loop keys them."""
-    lay = Layout.over(ds.crs, ds.bounds, ds.unit_m)
+    lay = Layout.over(ds.crs, ds.bounds, unit_m)
     return [list(place(*x)) for x in lay.places(pixels)]
 
 

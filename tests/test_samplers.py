@@ -26,9 +26,9 @@ def ds(project_dir):
     return pipelinefile.load_pipeline(project_dir).dataset
 
 
-def places_of(ds, pixels) -> np.ndarray:
+def places_of(ds, pixels, unit_m=10.0) -> np.ndarray:
     """(n, 2) the place keys of map pixels (flat ids of a `unit_m` layout over the world)."""
-    lay = Layout.over(ds.crs, ds.bounds, ds.unit_m)
+    lay = Layout.over(ds.crs, ds.bounds, unit_m)
     return np.array([place(*x) for x in lay.places(pixels)])
 
 
@@ -39,6 +39,7 @@ def _ctx(ds, n=20, k=2, features=None, seed=0, labels=NO_LABELS):
     probs[np.arange(n), np.arange(n) % k] = 1 - unc
     return SampleContext(
         dataset=ds,
+        unit_m=10.0,
         places=places_of(ds, np.arange(n)),
         predicted_probs=probs,
         features=np.zeros((n, 3), np.float32) if features is None else features,
@@ -99,7 +100,7 @@ def test_labels_only_picks_read_imagery_only_at_the_picked_places(synthetic_run,
     m.add("label", "", "Asker", 0, at=P[1])
     seen = []
 
-    def has_data(d, lon, lat):  # P[2] lies on a hole in the imagery
+    def has_data(d, lon, lat, unit_m):  # P[2] lies on a hole in the imagery
         seen.append((lon, lat))
         return (lon, lat) != P[2]
 

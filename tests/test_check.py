@@ -21,12 +21,12 @@ from tests.fixtures.parts import Asker, Disputed, Forest, LeastSure, UnitMeans, 
 
 def build(cfg):
     p = cfg["project"]
-    data = World(cfg.image, unit_m=p.get("unit_m"))
+    data = World(cfg.image)
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
         datasets=[data],
-        encoder=UnitMeans(data),
+        encoder=UnitMeans(data, p.get("unit_m")),
         trainer=Forest(),
         samplers=[Asker(), Disputed(), LeastSure()],
     )
@@ -37,7 +37,7 @@ def build(cfg):
 def test_the_test_pipeline_passes(project_dir):
     out = check.check(project_dir)
     assert out["ok"] and out["failed"] is None, out["errors"]
-    assert out["dataset"]["unit_m"] == 10.0 and out["dataset"]["region_m"] == 640.0
+    assert out["pipeline"]["unit_m"] == 10.0 and out["dataset"]["region_m"] == 640.0
     assert out["encoder"]["shape"] == [64 * 64, 3] and out["encoder"]["nan_share"] == 0.0
     assert out["encoder"]["layout"] == [64, 64] and out["encoder"]["windows"] == 1
     assert out["trainer"]["proba_shape"] == [40, 4]
@@ -50,7 +50,7 @@ def test_the_test_pipeline_passes(project_dir):
 
 def test_a_broken_part_is_named(project_dir):
     cfg = project_dir
-    src = PARTS.replace("encoder=UnitMeans(data)", "encoder=Bad()")
+    src = PARTS.replace('encoder=UnitMeans(data, p.get("unit_m"))', "encoder=Bad()")
     src += (
         "\n\nclass Bad:\n    def encode(self, row0, col0, rows, cols):\n"
         "        import numpy as np\n\n"
@@ -58,14 +58,14 @@ def test_a_broken_part_is_named(project_dir):
     )
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))
-    assert not out["ok"] and out["failed"] == "encoder" and "layout" in out["errors"][0]
+    assert not out["ok"] and out["failed"] == "pipeline" and "layout" in out["errors"][0]
 
 
 def test_parts_written_from_scratch_pass(project_dir):
     cfg = project_dir
     src = PARTS.replace("trainer=Forest()", "trainer=Nearest()")
     src = src.replace("LeastSure()]", "Random()]").replace(
-        "encoder=UnitMeans(data)", "encoder=Ones(data)"
+        'encoder=UnitMeans(data, p.get("unit_m"))', "encoder=Ones(data)"
     )
     src += '''
 
@@ -79,7 +79,7 @@ class Ones(dira.Encoder):
     """Three features of one."""
 
     def __init__(self, data):
-        self.layout = dira.Layout.over(data.crs, data.bounds, data.unit_m)
+        self.layout = dira.Layout.over(data.crs, data.bounds, 10.0)
 
     def encode(self, row0, col0, rows, cols):
         return np.ones((rows * cols, 3), np.float32)
@@ -114,7 +114,7 @@ import dira.samplers  # noqa: E402
 class Listed(dira.Sampler):
     def first(self, ctx, n):
         ds = ctx.dataset
-        lay = dira.Layout.over(ds.crs, ds.bounds, ds.unit_m)
+        lay = dira.Layout.over(ds.crs, ds.bounds, ctx.unit_m)
         return [dira.samplers.Pick(*x) for x in lay.places([64 * 64 - 1, 64 * 64 - 70])]
 
     pick = first

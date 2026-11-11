@@ -152,7 +152,7 @@ def view_image(
     with IO_LOCK:
         arr = data.read(lon, lat, width_m, list(names), list(time_indices), OUT_PX)
     arr = np.asarray(arr, dtype=np.float32)
-    ub = mark_box(ds, *mark, path, OUT_PX) if mark is not None else None
+    ub = mark_box(ds, pipeline.unit_m, *mark, path, OUT_PX) if mark is not None else None
     tiles = []
     for lab, rgb in read.tiles_of(data, arr, time_indices, exprs, names):
         img = PILImage.fromarray(rgb)
@@ -168,8 +168,8 @@ class Explorer:
 
     def __init__(self, run: Run, pipeline: Pipeline, mem: Memory, job: str):
         self.run, self.pipeline, self.mem, self.job = run, pipeline, mem, job
-        self.ds = pipeline.dataset
-        self.n = depth(self.ds)
+        self.ds, self.unit_m = pipeline.dataset, pipeline.unit_m
+        self.n = depth(self.ds, self.unit_m)
         self.path: str | None = None  # the latest view read; None before the first
         self.views = 0
         self.notes = "memory" in run.capabilities("labeler")  # captions count notes it can read
@@ -271,9 +271,9 @@ class Explorer:
         if not inside(ds, lon, lat):
             raise ToolError("that spot is outside the mapped area; pin inside it")
         labeled, _ = label_arrays(self.run)
-        if any(near((lon, lat), (a, b), float(ds.unit_m)) for a, b in labeled):
+        if any(near((lon, lat), (a, b), self.unit_m) for a, b in labeled):
             raise ToolError("the place at that spot is labeled; pick another spot")
-        if not has_data(ds, lon, lat):
+        if not has_data(ds, lon, lat, self.unit_m):
             raise ToolError("that spot has no imagery (black); pick another spot")
         meta = {"found_by": self.job, "x": x, "y": y}
         return self.mem.locate(rec.id, self.job, lon, lat, leaf, meta)

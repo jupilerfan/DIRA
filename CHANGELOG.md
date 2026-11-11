@@ -10,8 +10,14 @@ All notable changes to DIRA are listed here. The format follows
 
 - DIRA lays no grid over the imagery (#47). Labels, picks, tasks and memory records name WGS84
   places (`lon`, `lat`) instead of unit ids, and `Pick(lon, lat)` replaces `Pick(location)`.
-  A `Dataset` needs only its bands, `unit_m` (the side of the labeled square), a region (`crs`,
-  `bounds`) and `read`; it may be of any size.
+  A `Dataset` needs only its bands, a region (`crs`, `bounds`) and `read`; it may be of any
+  size.
+- The side of the labeled square is a run setting, `Pipeline.unit_m`, not a `Dataset` attribute
+  (#64), so datasets of different resolutions share one square. Without it, the square is the
+  encoder's map pixel (`Layout.pixel_m`); a pipeline without an encoder must give it. The `read`
+  description states the square once, and `check` reports it under `pipeline`.
+  The example `RasterDataset` reads at least one pixel, so a dataset coarser than the square
+  still reads.
 - The `read` tool has no width cap: every image asks the dataset for 448 px a side, so wide
   views come from overviews. `min_zoom` is gone.
 - DIRA looks for imagery only at the places it uses, with one small read (`has_data`); the

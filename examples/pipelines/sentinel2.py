@@ -10,12 +10,12 @@ from dira_examples.trainers import RandomForestTrainer
 
 def build(cfg) -> Pipeline:
     p = cfg["project"]
-    data = Sentinel2(cfg.image, unit_m=p.get("unit_m"), cache_dir=cfg.cache_dir)
+    data = Sentinel2(cfg.image, cache_dir=cfg.cache_dir)
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
         datasets=[data],
-        encoder=PixelStatsEncoder(data),
+        encoder=PixelStatsEncoder(data, pixel_m=p.get("unit_m")),  # also the labeled square
         trainer=RandomForestTrainer(),
         samplers=[JudgeSampler(), UncertaintySampler()],
     )

@@ -193,7 +193,8 @@ def trial(
 
 def settings_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
     """The loop settings from the few saved knobs; `[advanced]` overrides any of them.
-    `unit_m` is the dataset's resolved unit; without it the saved one, if any."""
+    `unit_m` is the pipeline's labeled square (`Pipeline.unit_m`); without it the saved one,
+    if any."""
     from dira.agents import runners
     from dira.agents.prompts import ROLES
     from dira.agents.runners.base import EFFORTS

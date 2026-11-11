@@ -2,9 +2,9 @@
 # Licensed under the MIT License.
 
 """Toy parts for the tests, written to the contracts in dira://contracts and kept plain: the
-synthetic world GeoTIFF read with rasterio, each band's mean over a map pixel of `unit_m`, a
-small random forest, and three samplers. `build` is the
-test pipeline; `write_project` gives it a dira/ folder."""
+synthetic world GeoTIFF read with rasterio, each band's mean over a map pixel `[project] unit_m`
+wide, a small random forest, and three samplers. `build` is the test pipeline; `write_project`
+gives it a dira/ folder."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ class World(Dataset):
     name = "image"
     true_color = ("r", "g", "b")
 
-    def __init__(self, path, unit_m=None, description="", stretch=None):
+    def __init__(self, path, description="", stretch=None):
         import rasterio
 
         with IO_LOCK, rasterio.open(path) as src:
@@ -86,7 +86,6 @@ class World(Dataset):
             len(self.time_labels or [0]), len(names), *arr.shape[1:]
         )  # T, B, H, W
         self.bands = {n: n for n in names}
-        self.unit_m = float(unit_m or self.res)
         self.description = description or DESCRIPTION
         self.stretch = tuple(stretch) if stretch else None
         if not {"r", "g", "b"} <= set(names):
@@ -116,17 +115,18 @@ class World(Dataset):
 
 
 class UnitMeans(Encoder):
-    """Each band's mean over a map pixel `unit_m` wide."""
+    """Each band's mean over a map pixel `pixel_m` wide (one input pixel by default)."""
 
-    def __init__(self, ds: World):
+    def __init__(self, ds: World, pixel_m=None):
         self.ds = ds
-        self.layout = Layout.over(ds.crs, ds.bounds, ds.unit_m)
+        self.px = max(1, round(float(pixel_m or ds.res) / ds.res))
+        self.layout = Layout.over(ds.crs, ds.bounds, self.px * ds.res)
         self.calls: list[tuple[int, int, int, int]] = []
 
     def encode(self, row0, col0, rows, cols) -> np.ndarray:
         self.calls.append((row0, col0, rows, cols))
         ds = self.ds
-        px = max(1, round(ds.unit_m / ds.res))
+        px = self.px
         planes = ds.arr.reshape(-1, *ds.arr.shape[2:])  # every band of every date
         b, h, w = planes.shape
         out = np.full((b, rows * px, cols * px), np.nan, np.float32)
@@ -211,19 +211,20 @@ def build(cfg) -> Pipeline:
     p = cfg["project"]
     data = World(
         cfg.image,
-        unit_m=p.get("unit_m"),
         description=p.get("description", ""),
         stretch=p.get("stretch"),
     )
     sites = [Sites([(lon, lat) for lon, lat in p["sites"]])] if "sites" in p else []
     if sites and not p.get("maps"):  # a run that only labels these points
-        return Pipeline(name=cfg.name, classes=list(p["classes"]), datasets=[data], samplers=sites)
+        unit_m = p.get("unit_m") or data.res
+        classes = list(p["classes"])
+        return Pipeline(cfg.name, classes, [data], samplers=sites, unit_m=unit_m)
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
         datasets=[data],
-        encoder=UnitMeans(data),
+        encoder=UnitMeans(data, p.get("unit_m")),
         trainer=Forest(),
         samplers=sites or [Asker(), Disputed(), LeastSure()],
     )

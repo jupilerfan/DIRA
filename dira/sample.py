@@ -35,6 +35,7 @@ def context(run: Run, mapped: bool = True) -> SampleContext:
         feats = None
     return SampleContext(
         dataset=run.pipeline.dataset,
+        unit_m=run.pipeline.unit_m,
         places=None if m is None else m.places,
         predicted_probs=None if m is None else m.probs,
         features=feats,

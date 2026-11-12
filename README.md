@@ -196,9 +196,11 @@ the sampler that posted it. The `ctx` object holds the iteration's map, row for 
 `labels` (with each label's `row`), the `dataset`, a seeded `rng`, and the whole `run`; `ctx.ask(prompt, schema, image)` runs one
 agent job, for a sampler that needs a VLM, such as the judge in the examples.
 
-`Pipeline.samplers` runs in order after each training step. Before the first map, DIRA calls
-each sampler's `first(ctx, n)` instead: random places with imagery in the region by default, or
-your own first batch.
+`Pipeline.samplers` runs in order after each training step. Before the first map, the context
+has no predictions (`places`, `predicted_probs` and `features` are None): a sampler handles that
+in `pick`, for example with `dira.samplers.random_picks(ctx, n)` for random places with imagery
+in the region, or returns nothing and leaves the batch to the samplers after it. `dira check`
+asks every sampler once without predictions.
 
 ### Sites and runs that only label
 
@@ -212,7 +214,7 @@ A site whose job failed stays an open task and is labeled again in the next iter
 `dira check` warns when the caps leave sites unlabeled.
 
 The encoder and trainer are optional, as a pair: a pipeline with neither only labels. Its run
-makes no map and no `map.tif`, and its samplers get `first` every iteration. Any run stops when
+makes no map and no `map.tif`, and its samplers never get predictions. Any run stops when
 its samplers return no pick and no task is open, so a run with only `Sites` stops once its sites
 are labeled; otherwise it stops at a cap (`n_max`, `max_iters`). Picks DIRA cannot use, such as
 places without imagery, keep the run going.

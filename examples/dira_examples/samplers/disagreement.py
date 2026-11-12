@@ -19,7 +19,7 @@ class DisagreementSampler(Sampler):
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         df = ctx.labels
-        if not len(df):
+        if not len(df) or ctx.predicted_probs is None:  # no map to disagree with
             return []
         key = ["lon", "lat"]
         newest = df[~df["dropped"]].sort_values("iteration").drop_duplicates(key, keep="last")

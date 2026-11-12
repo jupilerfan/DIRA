@@ -41,7 +41,7 @@ def test_two_iterations_improve_and_resume(synthetic_run, tmp_path, monkeypatch)
     assert len(log) == 2 and [r["iteration"] for r in log] == [0, 1]
     it0 = log[0]
     batch = p.settings["batch_size"]
-    assert len(it0["first"]["sites"]) == batch and list(it0["first"]["tasks"]) == ["Asker"]
+    assert len(it0["first"]["sites"]) == batch and list(it0["first"]["tasks"]) == ["LeastSure"]
     assert it0["label"]["n"] == batch and it0["label"]["failed"] == 0
     assert it0["label"]["labeled"] + it0["label"]["abstained"] == batch
     assert it0["train"]["changed"] is None and log[1]["train"]["changed"] is not None

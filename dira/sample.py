@@ -4,9 +4,9 @@
 """Where to label next. After training, the pipeline's samplers pick the next batch, in order,
 each filling the slots the ones before left; the picks become the next iteration's label tasks,
 each naming its sampler, and `next.json` records them. The loop asks them only when the stop
-check lets the run go on. Before the first map, `first` asks the samplers' `first` for the run's
-first batch. A run without a trainer has no map, so it asks the samplers' `first` in every
-iteration."""
+check lets the run go on. Before the first map, `first` asks the samplers for the run's first
+batch with no predictions in their context. A run without a trainer has no map, so its samplers
+never get predictions."""
 
 from __future__ import annotations
 
@@ -60,8 +60,8 @@ def batch(run: Run, ctx: SampleContext, returned: dict | None = None) -> list:
 
 
 def first(run: Run) -> dict:
-    """The run's first batch, before any map: the samplers' `first` picks (random places with
-    imagery by default) become this iteration's tasks."""
+    """The run's first batch, before any map: the samplers' picks without predictions become
+    this iteration's tasks."""
     t = run.iteration
     sites, tasks = post(run, batch(run, context(run, mapped=False)), t)
     out = {"iteration": t, "sites": sites, "tasks": tasks}

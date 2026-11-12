@@ -112,12 +112,10 @@ import dira.samplers  # noqa: E402
 
 
 class Listed(dira.Sampler):
-    def first(self, ctx, n):
+    def pick(self, ctx, n):
         ds = ctx.dataset
         lay = dira.Layout.over(ds.crs, ds.bounds, ctx.unit_m)
         return [dira.samplers.Pick(*x) for x in lay.places([64 * 64 - 1, 64 * 64 - 70])]
-
-    pick = first
 """
     cfg.pipeline_path.write_text(src)
     out = check.check(config.load(cfg.project_dir))

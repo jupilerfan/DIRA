@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Where to label next. The loop asks the pipeline's `Sampler`s, in order, for the places that
-fill the batch: `first` before any map, `pick` after each training step. A sampler returns
+"""Where to label next. The loop asks the pipeline's `Sampler`s' `pick`, in order, for the places
+that fill the batch, with or without the map's predictions. A sampler returns
 `Pick`s, best first: a WGS84 place to label (`lon`, `lat`) or a region to search (`view_path`), each
 with an optional `hint`. DIRA keeps the first picks it can use until the batch is full: a place
 inside the region with imagery, not queued and not picked already. Every task names the sampler
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from dira.run import Run
 
 M_PER_DEG = 111_320.0
-FIRST_TRIES = 20  # random places drawn per slot before `first` gives up
+RANDOM_TRIES = 20  # random places drawn per slot before `random_places` gives up
 
 
 @dataclass
@@ -117,23 +117,26 @@ class Sampler(ABC):
 
     `Pipeline.samplers` is a list. The loop asks each sampler in order for the batch slots that
     remain. When there is no map, before the first one and in every iteration of a run without
-    a trainer, it calls `first(ctx, n)` instead of `pick`, with `places`, `predicted_probs` and
-    `features` None: the default picks random places with imagery in the region. Override it for
-    another first batch. `dira.samplers.Sites` picks a fixed list of places. A run stops when its
-    samplers return no pick and no task is open.
+    a trainer, `places`, `predicted_probs` and `features` are None: handle that case in `pick`,
+    for example with `dira.samplers.random_picks(ctx, n)` (random places with imagery in the
+    region), or return nothing and leave the batch to the samplers after it. `dira check` asks
+    every sampler once without predictions. `dira.samplers.Sites` picks a fixed list of places.
+    A run stops when its samplers return no pick and no task is open.
     """
 
     @abstractmethod
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]: ...
 
-    def first(self, ctx: SampleContext, n: int) -> list[Pick]:
-        """Before any map: `n` random places with imagery in the region."""
-        return [Pick(lon, lat) for lon, lat in random_places(ctx, n)]
+
+def random_picks(ctx: SampleContext, n: int) -> list[Pick]:
+    """Up to `n` random places with imagery in the region: a sampler's picks when there are no
+    predictions to rank by."""
+    return [Pick(lon, lat) for lon, lat in random_places(ctx, n)]
 
 
 def random_places(ctx: SampleContext, n: int) -> list[tuple[float, float]]:
     """Up to `n` random WGS84 places inside the region's bounds that hold imagery; each draw
-    reads the labeled square, and at most FIRST_TRIES draws are made per place."""
+    reads the labeled square, and at most RANDOM_TRIES draws are made per place."""
     from rasterio.warp import transform
 
     ds = ctx.dataset
@@ -141,7 +144,7 @@ def random_places(ctx: SampleContext, n: int) -> list[tuple[float, float]]:
         return []
     west, south, east, north = (float(v) for v in ds.bounds)
     out: list[tuple[float, float]] = []
-    for _ in range(FIRST_TRIES * n):
+    for _ in range(RANDOM_TRIES * n):
         if len(out) >= n:
             break
         x, y = ctx.rng.uniform(west, east), ctx.rng.uniform(south, north)
@@ -200,12 +203,9 @@ class Sites(Sampler):
         keys = list(dict.fromkeys(place(lon, lat) for lon, lat in self.points))
         return [p for p in keys if inside(dataset, *p) and has_data(dataset, *p, unit_m)]
 
-    def first(self, ctx: SampleContext, n: int) -> list[Pick]:
+    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         done = label_keys(ctx.labels)
         return [Pick(*p) for p in self.places(ctx.dataset, ctx.unit_m) if p not in done]
-
-    def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
-        return self.first(ctx, n)
 
 
 def scores(ctx: SampleContext, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -237,11 +237,6 @@ def name_of(sampler) -> str:
     return type(sampler).__name__
 
 
-def picks_of(sampler: Sampler, ctx: SampleContext, n: int) -> list[Pick]:
-    """The sampler's picks: `first` before any map, `pick` after."""
-    return sampler.first(ctx, n) if ctx.predicted_probs is None else sampler.pick(ctx, n)
-
-
 def fill(
     samplers,
     ctx: SampleContext,
@@ -261,7 +256,7 @@ def fill(
         if len(out) >= n:
             break
         name = name_of(s)
-        picks = list(picks_of(s, ctx, n - len(out)))
+        picks = list(s.pick(ctx, n - len(out)))
         if returned is not None:
             returned[name] = len(picks)
         for p in picks:

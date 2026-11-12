@@ -209,7 +209,7 @@ def _trainer(pipeline: Pipeline, X: np.ndarray, out: dict, n_fake: int) -> None:
 
 
 def _sampler(pipeline: Pipeline, out: dict, mapped: tuple | None) -> None:
-    from dira.samplers import fill, name_of, picks_of
+    from dira.samplers import fill, name_of
 
     ds = pipeline.dataset
     rng = np.random.default_rng(0)
@@ -228,7 +228,7 @@ def _sampler(pipeline: Pipeline, out: dict, mapped: tuple | None) -> None:
     picked = len(fill(pipeline.samplers, ctx, n, returned=returned))
     for s in pipeline.samplers:  # one the full batch left unasked is asked alone, once
         if name_of(s) not in returned:
-            returned[name_of(s)] = len(picks_of(s, ctx, n))
+            returned[name_of(s)] = len(s.pick(ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
     if not picked and "sites" not in out:
         raise ValueError("no sampler picked a place with imagery")

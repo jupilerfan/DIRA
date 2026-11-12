@@ -14,6 +14,7 @@ PIPELINE = textwrap.dedent(
     import json, os
     import numpy as np
     from dira import Dataset, Pipeline, Sampler
+    from dira.samplers import random_picks
 
     LOG = os.environ["BIG_LOG"]
 
@@ -36,7 +37,7 @@ PIPELINE = textwrap.dedent(
 
     class Anywhere(Sampler):
         def pick(self, ctx, n):
-            return []
+            return random_picks(ctx, n) if ctx.predicted_probs is None else []
 
 
     def build(cfg):
@@ -65,7 +66,7 @@ def test_a_large_region_starts_without_a_scan_and_shows_wide_views(tmp_path, mon
     log.unlink()
     loop.create(cfg.run_root, cfg)
     p = Run(cfg.run_root)
-    first = sample.first(p)  # the default first batch: random places with imagery
+    first = sample.first(p)  # random_picks: random places with imagery
     assert len(first["sites"]) == 4
     # one read of the 1 m square per place when drawn, one when the batch is filled
     assert len(reads(log)) <= 8 and all(r["width_m"] == 1.0 for r in reads(log))

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from dira import Sampler
-from dira.samplers import Pick, SampleContext, open_rows, scores, spacing
+from dira.samplers import Pick, SampleContext, open_rows, random_picks, scores, spacing
 
 
 def shares(classes: np.ndarray, n: int, weights: np.ndarray | None) -> list[int]:
@@ -110,6 +110,8 @@ class UncertaintySampler(Sampler):
     min_sep_m: float | None = None
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
+        if ctx.predicted_probs is None:  # no map yet: nothing to be uncertain about
+            return random_picks(ctx, n)
         rows = open_rows(ctx)
         if not len(rows):
             return []

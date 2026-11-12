@@ -10,6 +10,7 @@ import glob
 import math
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from itertools import takewhile
 from pathlib import Path
 
 RASTER = {".tif", ".tiff", ".vrt", ".jp2", ".nc"}
@@ -23,15 +24,45 @@ def is_zarr(path: Path) -> bool:
 
 
 def files(path: Path) -> Iterator[Path]:
-    """The raster files and Zarr stores of a file, a folder (searched recursively, but not inside
-    a store) or a glob pattern; `{id}` in a pattern matches anything."""
+    """The raster files and Zarr stores of a file, a folder (searched recursively) or a glob
+    pattern, but none inside a store; `{id}` in a pattern matches anything."""
     text = str(path).replace("{id}", "*")
-    if any(c in text for c in "*?["):
-        hits = map(Path, glob.iglob(text, recursive=True))
-        return (p for p in hits if p.is_file() or is_zarr(p))
+    if magic(text):
+        root = Path(*takewhile(lambda part: not magic(part), Path(text).parts))
+        hits = (p for p in matches(text) if p.is_file() or is_zarr(p))
+        return (p for p in hits if not in_store(p, root))
     if path.is_dir() and not is_zarr(path):
         return in_folder(path)
     return iter([path] if path.exists() else [])
+
+
+def magic(text: str) -> bool:
+    return any(c in text for c in "*?[")
+
+
+def in_store(path: Path, root: Path) -> bool:
+    """Whether a folder below `root` and above `path` is a Zarr store."""
+    between = max(len(path.parts) - len(root.parts) - 1, 0)
+    return any(is_zarr(p) for p in path.parents[:between])
+
+
+def matches(pattern: str) -> Iterator[Path]:
+    """What glob matches, but `**` walks no Zarr store: a store can hold many chunk folders."""
+    parts = Path(pattern).parts
+    if "**" not in parts:
+        yield from map(Path, glob.iglob(pattern))
+        return
+    at = parts.index("**")
+    for base in glob.iglob(str(Path(*parts[:at]))):
+        if at + 1 == len(parts) and Path(base).is_dir():  # a final ** matches the folder too
+            yield Path(base)
+        for root, dirs, names in Path(base).walk(follow_symlinks=True):
+            shown = [n for n in [*dirs, *names] if not n.startswith(".")]
+            dirs[:] = [d for d in dirs if not d.startswith(".") and not is_zarr(root / d)]
+            if at + 1 < len(parts):  # glob the rest of the pattern in each folder ** reaches
+                yield from matches(str(Path(glob.escape(str(root)), *parts[at + 1 :])))
+            else:  # and everything below
+                yield from (root / n for n in shown)
 
 
 def in_folder(folder: Path) -> Iterator[Path]:

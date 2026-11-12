@@ -27,11 +27,17 @@ def test_inspect_lists_files_folders_and_patterns(world):
 
 def test_inspect_reads_a_zarr_store_as_one_image_with_its_dimensions(tmp_path):
     store = rasters.cube(tmp_path / "imagery" / "cube.zarr")
-    paths = [str(store), str(store.parent), str(store.parent / "*.zarr")]
-    r = CliRunner().invoke(main, ["inspect", *paths])
+    inside = str(tmp_path / "*" / "*" / "*")  # only reaches into the store
+    paths = [
+        str(store),
+        str(store.parent),
+        str(store.parent / "*.zarr"),
+        str(tmp_path / "**" / "*"),
+    ]
+    r = CliRunner().invoke(main, ["inspect", *paths, inside])
     assert r.exit_code == 0, r.output
     facts = json.loads(r.stdout)
-    assert facts["n_files"] == 3 and facts["not_found"] == [] and facts["unreadable"] == []
+    assert facts["n_files"] == 4 and facts["not_found"] == [inside] and facts["unreadable"] == []
     f = facts["files"][0]
     assert (f["width"], f["height"], f["count"], f["res_m"]) == (5, 4, 6, 10)
     assert f["crs"] == "EPSG:32618" and f["size_mb"] is None

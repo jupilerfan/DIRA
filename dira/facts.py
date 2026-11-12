@@ -75,7 +75,7 @@ def describe(path: Path | str) -> dict:
         if not src.count:  # a Zarr group or netCDF file of several arrays: one subdataset each
             if not src.subdatasets:  # e.g. GDAL before 3.13 skips sharded Zarr arrays
                 raise ValueError(f"GDAL {rasterio.__gdal_version__} finds no array it can read")
-            return {"path": str(path), "subdatasets": list(src.subdatasets)}
+            return {"path": str(path), "subdatasets": sorted(src.subdatasets)}
         wgs84 = None
         if src.crs is not None:
             wgs84 = [round(v, 5) for v in transform_bounds(src.crs, "EPSG:4326", *src.bounds)]

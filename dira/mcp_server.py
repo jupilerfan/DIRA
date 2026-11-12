@@ -145,10 +145,12 @@ def home() -> Path:
 
 @server.tool()
 def inspect(paths: list[str]) -> dict:
-    """Read facts about imagery files: size, bands and their descriptions, data type, coordinate
-    system, resolution, bounds and tags. Each path is a file, a folder or a pattern such as
-    tiles/*/s2.tif. Also return the saved settings, the installed coding CLIs, and the settings
-    still missing. Call this first."""
+    """Read facts about imagery files and Zarr stores: size, bands and their descriptions, the
+    dimensions an array spreads over its bands (such as time), data type, coordinate system,
+    resolution, bounds and tags. Each path is a file, a Zarr store, a folder or a pattern such as
+    tiles/*/s2.tif; a store of several arrays lists their GDAL names, each described. Also return
+    the saved settings, the installed coding CLIs, and the settings still missing. Call this
+    first."""
     cfg = config.load(home())
     out = facts.inspect([cfg.path(p) for p in paths])
     if not out["n_files"]:

@@ -1,11 +1,12 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Small GeoTIFFs for the tests: a writer and awkward inputs (non-square with nodata, a time
-stack)."""
+"""Small GeoTIFFs and Zarr stores for the tests: writers and awkward inputs (non-square with
+nodata, a time stack, a time-by-band cube)."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -89,3 +90,49 @@ def stack(
         tiled=tiled,
         descriptions=names if descriptions else None,
     )
+
+
+def zarr(
+    path: Path, arrays: dict[str, tuple[tuple[str, ...], np.ndarray, dict]], epsg: int = 32618
+) -> Path:
+    """A Zarr v3 store written by hand, as GDAL reads it: a group of uncompressed arrays of one
+    chunk each, `name: (dimension names, values, attributes)`. Arrays over "y" and "x" carry the
+    CRS in GDAL's `_CRS` attribute; "x" and "y" arrays of pixel centres place them."""
+    path = Path(path)
+    path.mkdir(parents=True)
+    (path / "zarr.json").write_text(json.dumps({"zarr_format": 3, "node_type": "group"}))
+    crs = {"_CRS": {"url": f"http://www.opengis.net/def/crs/EPSG/0/{epsg}"}}
+    for name, (dims, values, attributes) in arrays.items():
+        meta = {
+            "zarr_format": 3,
+            "node_type": "array",
+            "shape": list(values.shape),
+            "data_type": values.dtype.name,
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": list(values.shape)}},
+            "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+            "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+            "dimension_names": list(dims),
+            "attributes": attributes | crs if dims[-2:] == ("y", "x") else attributes,
+        }
+        chunk = path / name / "c" / Path(*["0"] * values.ndim)
+        chunk.parent.mkdir(parents=True)
+        (path / name / "zarr.json").write_text(json.dumps(meta))
+        chunk.write_bytes(values.astype(values.dtype.newbyteorder("<")).tobytes())
+    return path
+
+
+def cube(path: Path, n_times: int = 2, n_bands: int = 3, width: int = 5, height: int = 4) -> Path:
+    """A Zarr store laid out like a mosaic of composites: one int16 array `data` over (time,
+    band, y, x), 10 m pixels, and the days of its times."""
+    data = np.arange(n_times * n_bands * height * width, dtype=np.int16) + 1
+    x = 400000.0 + 10.0 * (np.arange(width) + 0.5)
+    y = 4300000.0 - 10.0 * (np.arange(height) + 0.5)
+    days = np.array([19723 + 14 * t for t in range(n_times)], dtype=np.int64)
+    return zarr(path, {
+        "data": (("time", "band", "y", "x"), data.reshape(n_times, n_bands, height, width), {}),
+        "time": (("time",), days, {"units": "days since 1970-01-01"}),
+        "band": (("band",), np.arange(n_bands, dtype=np.int16), {}),
+        "y": (("y",), y, {}),
+        "x": (("x",), x, {}),
+    })  # fmt: skip

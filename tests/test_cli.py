@@ -5,9 +5,12 @@
 
 import json
 
+import numpy as np
+import pytest
 from click.testing import CliRunner
 
 from dira.cli import main
+from tests.fixtures import rasters
 
 
 def test_inspect_lists_files_folders_and_patterns(world):
@@ -20,6 +23,42 @@ def test_inspect_lists_files_folders_and_patterns(world):
     f = facts["files"][0]
     assert (f["width"], f["count"], f["descriptions"]) == (256, 3, ["r", "g", "b"])
     assert f["res_m"] == 2.5 and f["crs"] == "EPSG:32618" and len(facts["bounds_wgs84"]) == 4
+
+
+def test_inspect_reads_a_zarr_store_as_one_image_with_its_dimensions(tmp_path):
+    store = rasters.cube(tmp_path / "imagery" / "cube.zarr")
+    paths = [str(store), str(store.parent), str(store.parent / "*.zarr")]
+    r = CliRunner().invoke(main, ["inspect", *paths])
+    assert r.exit_code == 0, r.output
+    facts = json.loads(r.stdout)
+    assert facts["n_files"] == 3 and facts["not_found"] == [] and facts["unreadable"] == []
+    f = facts["files"][0]
+    assert (f["width"], f["height"], f["count"], f["res_m"]) == (5, 4, 6, 10)
+    assert f["crs"] == "EPSG:32618" and f["size_mb"] is None
+    assert f["dims"] == {
+        "time": {"values": ["19723", "19737"], "unit": "days since 1970-01-01"},
+        "band": {"values": ["0", "1", "2"], "unit": None},
+    }
+
+
+@pytest.mark.filterwarnings("ignore::rasterio.errors.NotGeoreferencedWarning")  # a group has none
+def test_inspect_describes_each_array_of_a_zarr_group(tmp_path):
+    x, y = 400005.0 + 10.0 * np.arange(5), 4299995.0 - 10.0 * np.arange(4)
+    plane = np.ones((4, 5), np.uint16)
+    store = rasters.zarr(tmp_path / "bands.zarr", {
+        "red": (("y", "x"), plane, {}), "nir": (("y", "x"), plane, {}),
+        "y": (("y",), y, {}), "x": (("x",), x, {}),
+    })  # fmt: skip
+    odd = rasters.zarr(tmp_path / "odd.zarr", {"red": (("y", "x"), plane, {})})
+    meta = json.loads((odd / "red" / "zarr.json").read_text())
+    (odd / "red" / "zarr.json").write_text(json.dumps(meta | {"codecs": [{"name": "unknown"}]}))
+    facts = json.loads(CliRunner().invoke(main, ["inspect", str(store), str(odd)]).stdout)
+    group, *arrays = facts["files"]
+    assert group["subdatasets"] == [f'ZARR:"{store}":/nir', f'ZARR:"{store}":/red']
+    assert [a["path"] for a in arrays] == group["subdatasets"]
+    assert {a["crs"] for a in arrays} == {"EPSG:32618"} and len(facts["bounds_wgs84"]) == 4
+    [unreadable] = facts["unreadable"]
+    assert unreadable.startswith(f"{odd}: ") and unreadable.endswith("finds no array it can read")
 
 
 def test_setup_saves_the_settings_scripts_pass(tmp_path, world):

@@ -1,8 +1,8 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Facts about imagery files for `inspect`: what each file holds, read from its header. No
-reader, no grid and no suggestion: the user's Dataset decides how to read the files."""
+"""Facts about imagery for `inspect`: what each file or Zarr store holds, read from its header.
+No reader, no grid and no suggestion: the user's Dataset decides how to read the imagery."""
 
 from __future__ import annotations
 
@@ -13,18 +13,35 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 RASTER = {".tif", ".tiff", ".vrt", ".jp2", ".nc"}
+ZARR = ("zarr.json", ".zgroup", ".zarray", ".zmetadata")  # the metadata of Zarr v3 and v2
 LISTED = 20  # files described in full; the rest only count
 
 
+def is_zarr(path: Path) -> bool:
+    """A Zarr store: a folder of chunks that GDAL reads as one image, or as one per array."""
+    return path.is_dir() and any((path / name).is_file() for name in ZARR)
+
+
 def files(path: Path) -> Iterator[Path]:
-    """The raster files of a file, a folder (searched recursively) or a glob pattern; `{id}` in
-    a pattern matches anything."""
+    """The raster files and Zarr stores of a file, a folder (searched recursively, but not inside
+    a store) or a glob pattern; `{id}` in a pattern matches anything."""
     text = str(path).replace("{id}", "*")
     if any(c in text for c in "*?["):
-        return (Path(p) for p in glob.iglob(text, recursive=True) if Path(p).is_file())
-    if path.is_dir():
-        return (p for p in path.rglob("*") if p.suffix.lower() in RASTER and p.is_file())
+        hits = map(Path, glob.iglob(text, recursive=True))
+        return (p for p in hits if p.is_file() or is_zarr(p))
+    if path.is_dir() and not is_zarr(path):
+        return in_folder(path)
     return iter([path] if path.exists() else [])
+
+
+def in_folder(folder: Path) -> Iterator[Path]:
+    for root, dirs, names in folder.walk():
+        stores = [d for d in dirs if is_zarr(root / d)]
+        dirs[:] = [d for d in dirs if d not in stores]  # a store's chunks are not images
+        yield from (root / d for d in stores)
+        for p in (root / n for n in names):  # a symlink to a folder is a name here
+            if (p.suffix.lower() in RASTER and p.is_file()) or is_zarr(p):
+                yield p
 
 
 def res_m(src) -> float:
@@ -34,15 +51,37 @@ def res_m(src) -> float:
     return float((abs(src.res[0]) * math.cos(math.radians(lat)) + abs(src.res[1])) / 2 * 111_320)
 
 
-def describe(path: Path) -> dict:
+def dims(src) -> dict:
+    """The dimensions GDAL spreads over the bands of an N-D array, such as a Zarr array over
+    (time, band, y, x): slowest first, each with its values in band order and their unit."""
+    out: dict[str, dict] = {}
+    for b in src.indexes:
+        tags = src.tags(b)
+        for key, index in tags.items():
+            if key.startswith("DIM_") and key.endswith("_INDEX"):
+                name = key[4:-6]
+                dim = out.setdefault(name, {"values": [], "unit": tags.get(f"DIM_{name}_UNIT")})
+                if int(index) == len(dim["values"]):
+                    dim["values"].append(tags.get(f"DIM_{name}_VALUE", index))
+    return out
+
+
+def describe(path: Path | str) -> dict:
+    """A file, a Zarr store or a GDAL subdataset name, such as one array of a store."""
     import rasterio
     from rasterio.warp import transform_bounds
 
     with rasterio.open(path) as src:
+        if not src.count:  # a Zarr group or netCDF file of several arrays: one subdataset each
+            if not src.subdatasets:  # e.g. GDAL before 3.13 skips sharded Zarr arrays
+                raise ValueError(f"GDAL {rasterio.__gdal_version__} finds no array it can read")
+            return {"path": str(path), "subdatasets": list(src.subdatasets)}
         wgs84 = None
         if src.crs is not None:
             wgs84 = [round(v, 5) for v in transform_bounds(src.crs, "EPSG:4326", *src.bounds)]
         tags = {k: v[:200] for k, v in src.tags().items() if not k.startswith("AREA_OR_POINT")}
+        # a store's size would take listing every chunk
+        size = path.stat().st_size if isinstance(path, Path) and path.is_file() else None
         return {
             "path": str(path),
             "width": src.width,
@@ -56,8 +95,9 @@ def describe(path: Path) -> dict:
             "bounds_wgs84": wgs84,
             "descriptions": list(src.descriptions),
             "tags": tags,
-            "overviews": list(src.overviews(1)) if src.count else [],
-            "size_mb": round(path.stat().st_size / 1e6, 1),
+            "overviews": list(src.overviews(1)),
+            "dims": dims(src),
+            "size_mb": None if size is None else round(size / 1e6, 1),
         }
 
 
@@ -69,8 +109,9 @@ def union(boxes: list[list[float]]) -> list[float] | None:
 
 
 def inspect(paths: list[Path]) -> dict:
-    """The files behind `paths`: the first `LISTED` described, every one counted, and their
-    WGS84 bounds together (from the described files)."""
+    """The files and Zarr stores behind `paths`: the first `LISTED` described, every one counted,
+    and their WGS84 bounds together (from the described files). A store or file of several
+    arrays is followed by its arrays, described like files under their GDAL subdataset names."""
     found: list[Path] = []
     empty = []
     for p in paths:
@@ -80,17 +121,19 @@ def inspect(paths: list[Path]) -> dict:
             empty.append(str(p))
     with ThreadPoolExecutor(8) as ex:  # headers on a network mount take a round trip each
         read = list(ex.map(_describe, found[:LISTED]))
+        arrays = [name for d in read for name in d.get("subdatasets", [])]
+        read += ex.map(_describe, arrays[:LISTED])
     described = [d for d in read if "error" not in d]
     return {
         "files": described,
         "n_files": len(found),
-        "bounds_wgs84": union([f["bounds_wgs84"] for f in described if f["bounds_wgs84"]]),
+        "bounds_wgs84": union([f["bounds_wgs84"] for f in described if f.get("bounds_wgs84")]),
         "not_found": empty,
         "unreadable": [d["error"] for d in read if "error" in d],
     }
 
 
-def _describe(path: Path) -> dict:
+def _describe(path: Path | str) -> dict:
     try:
         return describe(path)
     except Exception as exc:  # a file the header reader cannot open is a fact too

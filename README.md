@@ -284,6 +284,17 @@ on `127.0.0.1`, with a token for each job. No job gets a shell or file edits:
 | Codex | `--sandbox read-only`, shell off, live web search on (off without the web), approvals never asked; only the tool server's tools approved. |
 | Copilot CLI | Only the tool server's tools, `web_search` and `web_fetch` available (`--available-tools`) and allowed (`--allow-tool unit`, the built-in GitHub server that serves `web_search`, `web_fetch`, `--allow-all-urls`); DIRA refuses any other permission request. Without the web, the built-in servers are off. |
 
+Copilot CLI has no switch for the hooks, plugins and MCP servers in your `~/.copilot`, so DIRA
+starts each Copilot job with a scratch configuration folder (`COPILOT_HOME`) and deletes it
+afterwards. None of your personal Copilot setup loads in a job, and jobs stay out of your
+session history. A job signs in with the token variable you set (`COPILOT_GITHUB_TOKEN`,
+`GH_TOKEN` or `GITHUB_TOKEN`), else with the token `copilot login` stored in
+`~/.copilot/config.json`, which DIRA passes in the job's environment and never writes to disk.
+Where `copilot login` keeps the token in the system keychain, DIRA cannot read it and jobs run
+with your own `~/.copilot`: set `COPILOT_GITHUB_TOKEN` to keep your setup out of them. What you
+set in `~/.copilot/settings.json`, such as a proxy, does not apply to jobs; the CLI's
+environment variables (`HTTPS_PROXY`, `COPILOT_PROVIDER_*`) do.
+
 The labelers still read text you and other agents write: `BRIEF.md`, notes and task lines. A job can only read imagery and DIRA's memory and write labels, notes and tasks,
 so text that misleads an agent can at worst cost labels, not files or secrets. Review briefs and notes from sources you do not
 trust. Agents also read pages they find, and a fetch can carry a site's coordinates or the

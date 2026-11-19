@@ -3,11 +3,17 @@
 
 """GitHub Copilot CLI: `copilot -p`, MCP tools named `<server>-<tool>` on the run's HTTP tool
 server, a JSONL event stream on stdout, tokens and premium requests in `--usage-output-file`, one
-image per request. The CLI reports no cost in dollars."""
+image per request. The CLI reports no cost in dollars.
+
+The CLI has no switch that keeps the user's hooks, plugins and MCP servers out of a job, so each
+job gets a scratch configuration folder of its own (`COPILOT_HOME`): nothing of the user's
+`~/.copilot` loads, and the job's session is not saved in the user's history."""
 
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from dira.agents.runner import (
@@ -16,6 +22,7 @@ from dira.agents.runner import (
     Job,
     ParsedAttempt,
     retryable_text,
+    scratch_home,
     startup_text,
 )
 from dira.agents.runners.base import Runner, effort_level, write_mcp_json
@@ -31,6 +38,7 @@ WEB_FLAGS = ["--allow-tool", "github-mcp-server", "--allow-tool", "web_fetch", "
 # none. Copilot has no documented way to turn all tools off:
 # https://github.com/github/copilot-cli/issues/5306
 NO_TOOLS = "dira-none"
+TOKEN_ENV = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")  # in the CLI's precedence
 
 
 class CopilotRunner(Runner):
@@ -68,7 +76,13 @@ class CopilotRunner(Runner):
         return [self.namespaced(t) for t in tools] + (list(WEB_TOOLS) if web else [])
 
     def env(self, job: Job) -> dict[str, str]:
-        return {"COPILOT_AUTO_UPDATE": "false", "USE_TGREP": "false"}
+        env = {"COPILOT_AUTO_UPDATE": "false", "USE_TGREP": "false"}
+        sign_in = own_home_sign_in(os.environ)
+        if sign_in is not None:
+            home = scratch_home(job.run_dir)
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            env |= {"COPILOT_HOME": str(home), **sign_in}
+        return env
 
     def parse(
         self, job: Job, code: int, stderr: str, events: list[dict], model: str | None
@@ -85,6 +99,49 @@ class CopilotRunner(Runner):
         p.retryable = retryable_text(stderr, p.text, errors)
         p.startup = p.text == "" and startup_text(stderr)
         return p
+
+
+def user_home(environ: Mapping[str, str]) -> Path:
+    """The user's own Copilot configuration folder."""
+    return Path(environ.get("COPILOT_HOME") or Path.home() / ".copilot").expanduser()
+
+
+def stored_token(config_json: Path) -> str | None:
+    """The token `copilot login` stored for the account last signed in, or None when
+    config.json holds none: the CLI keeps it in the system keychain where there is one."""
+    try:
+        text = config_json.read_text()
+    except OSError:
+        return None
+    # the CLI heads the file with // comment lines
+    body = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("//"))
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    tokens = data.get("copilotTokens") if isinstance(data, dict) else None
+    if not isinstance(tokens, dict) or not tokens:
+        return None
+    last = data.get("lastLoggedInUser")
+    last = last if isinstance(last, dict) else {}
+    key = f"{last.get('host') or 'https://github.com'}:{last.get('login') or ''}"
+    token = tokens.get(key) or (next(iter(tokens.values())) if len(tokens) == 1 else None)
+    return token if isinstance(token, str) and token else None
+
+
+def own_home_sign_in(environ: Mapping[str, str]) -> dict[str, str] | None:
+    """The variables that sign in a CLI whose home is not the user's: none when a token variable
+    the user set already does, else the stored token of their `copilot login`. None when DIRA
+    can read neither (the token is in the system keychain): that job keeps the user's home."""
+    named = [k for k in TOKEN_ENV if environ.get(k)]
+    # in Codespaces the CLI prefers a stored sign-in to the GITHUB_TOKEN injected there
+    injected = named == ["GITHUB_TOKEN"] and bool(environ.get("CODESPACES"))
+    if named and not injected:
+        return {}
+    token = stored_token(user_home(environ) / "config.json")
+    if token is not None:
+        return {"COPILOT_GITHUB_TOKEN": token}
+    return {} if named else None
 
 
 def final_text(events: list[dict]) -> str:

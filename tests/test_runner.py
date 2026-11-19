@@ -13,7 +13,8 @@ import pytest
 from PIL import Image
 
 from dira.agents import runners
-from dira.agents.runner import Job, McpSpec, kill_live, read_jsonl, run_job
+from dira.agents.runner import Job, McpSpec, kill_live, read_jsonl, run_job, scratch_home
+from dira.agents.runners.copilot import TOKEN_ENV, own_home_sign_in
 from dira.annotator import Classify
 from tests.fixtures.fake_cli import CLIS, calls, install
 from tests.fixtures.stub_unit_server import Stub
@@ -313,6 +314,65 @@ def test_scratch_cwd_is_outside_the_run_dir_and_removed(tmp_path, monkeypatch):
     assert (tmp_path / "cache" / "cwd").exists() and not list(
         (tmp_path / "cache" / "cwd").iterdir()
     )
+
+
+def copilot_login(home, tokens):
+    """A user's Copilot home with hooks and the config.json `copilot login` writes."""
+    (home / "hooks").mkdir(parents=True)
+    (home / "hooks" / "session-start.sh").write_text("#!/bin/sh\n")
+    user = {"host": "https://github.com", "login": "octo"}
+    state = {"lastLoggedInUser": user, "copilotTokens": tokens}
+    (home / "config.json").write_text("// managed by the CLI\n" + json.dumps(state))
+    return home
+
+
+def test_copilot_job_runs_from_a_scratch_home_not_the_users(tmp_path, monkeypatch):
+    # the user's hooks, plugins and MCP servers load from their home: a job never starts there
+    install(tmp_path, monkeypatch.setenv, "copilot")
+    for k in TOKEN_ENV:
+        monkeypatch.delenv(k, raising=False)
+    mine = copilot_login(tmp_path / "copilot", {"https://github.com:octo": "gho_stored"})
+    monkeypatch.setenv("COPILOT_HOME", str(mine))
+    before = sorted(p.name for p in mine.rglob("*"))
+    job = ask(tmp_path)
+    runner = runners.get("copilot")
+    assert runner.env(job)["COPILOT_GITHUB_TOKEN"] == "gho_stored"
+    assert run_job(job, runner).ok
+    started_in = json.loads((job.run_dir / "home.json").read_text())
+    assert started_in == str(scratch_home(job.run_dir)) and started_in != str(mine)
+    assert not list((tmp_path / "cache" / "home").iterdir())  # removed with the scratch cwd
+    assert sorted(p.name for p in mine.rglob("*")) == before
+
+
+@pytest.mark.parametrize(
+    "named, stored, expected",
+    [
+        ({}, True, {"COPILOT_GITHUB_TOKEN": "gho_stored"}),
+        ({"GH_TOKEN": "ghp_named"}, True, {}),  # the CLI reads the user's variable itself
+        ({"GITHUB_TOKEN": "ghs_ci"}, False, {}),
+        # Codespaces injects a GITHUB_TOKEN the CLI ranks under a stored sign-in
+        ({"GITHUB_TOKEN": "ghu_injected", "CODESPACES": "true"}, True, "stored"),
+        ({}, False, None),  # the sign-in is in the system keychain: DIRA cannot pass it on
+    ],
+)
+def test_copilot_sign_in_for_a_scratch_home(named, stored, expected, tmp_path, monkeypatch):
+    tokens = {"https://github.com:octo": "gho_stored", "https://ghe.example:octo": "gho_other"}
+    mine = copilot_login(tmp_path / "copilot", tokens if stored else {})
+    if expected == "stored":
+        expected = {"COPILOT_GITHUB_TOKEN": "gho_stored"}
+    assert own_home_sign_in({"COPILOT_HOME": str(mine), **named}) == expected
+    for k in (*TOKEN_ENV, "CODESPACES"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("COPILOT_HOME", str(mine))
+    for k, v in named.items():
+        monkeypatch.setenv(k, v)
+    env = runners.get("copilot").env(ask(tmp_path))
+    if expected is None:  # without a sign-in to pass on, the job keeps the user's home
+        assert "COPILOT_HOME" not in env and "COPILOT_GITHUB_TOKEN" not in env
+    else:
+        assert env["COPILOT_HOME"] != str(mine) and env.get("COPILOT_GITHUB_TOKEN") == (
+            expected.get("COPILOT_GITHUB_TOKEN")
+        )
 
 
 def test_detect_lists_installed_clis_in_order(tmp_path, monkeypatch):

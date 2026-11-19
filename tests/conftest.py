@@ -14,6 +14,8 @@ import pytest
 os.environ["DIRA_CACHE"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
 # and never the developer's ~/.config/dira: config.USER_PATH is read from this at import
 os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tests-{os.getuid()}")
+# nor the developer's ~/.copilot, where the Copilot runner looks for the stored sign-in
+os.environ["COPILOT_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-copilot-tests-{os.getuid()}")
 # nor ~/.cache/dira/cog, the fallback for a dataset built without a cache_dir
 os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
 # xdist workers each with BLAS and OpenMP threads for every core oversubscribe the box: two

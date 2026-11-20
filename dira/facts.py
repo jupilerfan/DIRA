@@ -6,12 +6,13 @@ No reader, no grid and no suggestion: the user's Dataset decides how to read the
 
 from __future__ import annotations
 
-import glob
 import math
-from collections.abc import Iterator
+import os
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from itertools import takewhile
+from fnmatch import fnmatchcase
+from itertools import islice
 from pathlib import Path
 
 from dira.dataset import IO_LOCK
@@ -20,65 +21,108 @@ RASTER = {".tif", ".tiff", ".vrt", ".jp2", ".nc"}
 ZARR = ("zarr.json", ".zgroup", ".zarray", ".zmetadata")  # the metadata of Zarr v3 and v2
 LISTED = 20  # files described in full; the rest only count
 DIM_LIMIT = 12  # keep a full year of monthly dates
+SCAN_HEAD = 64  # maximum entries examined to recognize a store, even with flat chunk keys
 
 
-def is_zarr(path: Path) -> bool:
-    """A Zarr store: a folder of chunks that GDAL reads as one image, or as one per array."""
-    return path.is_dir() and any((path / name).is_file() for name in ZARR)
+def has_metadata(folder: Path) -> bool:
+    return any(os.path.isfile(folder / name) for name in ZARR)
+
+
+def magic(part: str) -> bool:
+    return any(c in part for c in "*?[")
+
+
+def listing(folder: Path, parts: set[str]) -> Sequence[os.DirEntry[str] | Path] | None:
+    """Candidate entries; None means the folder itself is a Zarr store."""
+    try:
+        with os.scandir(folder) as entries:
+            # Small directories need only the listing. In large ones probe the marker names
+            # directly, so a flat Zarr store never has to enumerate all its chunks.
+            head = list(islice(entries, SCAN_HEAD))
+            if any(e.name in ZARR and os.path.isfile(e.path) for e in head):
+                return None
+            if len(head) == SCAN_HEAD and has_metadata(folder):
+                return None
+            if not parts:
+                return []
+            if len(head) < SCAN_HEAD or any(map(magic, parts)):
+                head.extend(entries)
+                return [*head, folder / ".."] if ".." in parts else head
+    except OSError:
+        if has_metadata(folder):
+            return None
+    # A literal such as */s2.tif needs no full listing, even in a search-only directory.
+    return [folder / part for part in parts if not magic(part)]
 
 
 def files(path: Path) -> Iterator[Path]:
     """The raster files and Zarr stores of a file, a folder (searched recursively) or a glob
     pattern, but none inside a store; `{id}` in a pattern matches anything."""
-    text = str(path).replace("{id}", "*")
-    if magic(text):
-        root = Path(*takewhile(lambda part: not magic(part), Path(text).parts))
-        if is_zarr(root) or any(map(is_zarr, root.absolute().parents)):
-            return iter(())
-        hits = (p for p in matches(text) if p.is_file() or is_zarr(p))
-        return (p for p in hits if not in_store(p, root))
-    if path.is_dir() and not is_zarr(path):
-        return in_folder(path)
-    return iter([path] if path.exists() else [])
+    parts = Path(str(path).replace("{id}", "*")).parts
+    for i, part in enumerate(parts):
+        if magic(part):
+            root = Path(*parts[:i])
+            if not any(map(has_metadata, root.absolute().parents)):
+                yield from discover(root, [parts[i:]], folder_search=False)
+            return
+    if os.path.isdir(path):
+        yield from discover(path, [(), ("**",)], folder_search=True)
+    elif os.path.exists(path):
+        yield path
 
 
-def magic(text: str) -> bool:
-    return any(c in text for c in "*?[")
+def alternatives(patterns: list[tuple[str, ...]]) -> Iterator[tuple[str, ...]]:
+    """**/x can match here as x, or below the next directory as **/x."""
+    for parts in patterns:
+        for i, part in enumerate(parts):
+            yield parts[i:]
+            if part != "**":
+                break
 
 
-def in_store(path: Path, root: Path) -> bool:
-    """Whether a folder below `root` and above `path` is a Zarr store."""
-    between = max(len(path.parts) - len(root.parts) - 1, 0)
-    return any(is_zarr(p) for p in path.parents[:between])
+def suffixes(name: str, choices: list[tuple[str, ...]], hidden: bool) -> Iterator[tuple[str, ...]]:
+    """The parts of each matching pattern still to match after this entry."""
+    for parts in choices:
+        part = parts[0]
+        if (name == ".." and part != "..") or (
+            name.startswith(".") and not (hidden or part.startswith("."))
+        ):
+            continue
+        if part == "**":
+            yield parts
+            if len(parts) == 1:
+                yield ()
+        elif fnmatchcase(name, part):
+            yield parts[1:]
 
 
-def matches(pattern: str) -> Iterator[Path]:
-    """What glob matches, but `**` walks no Zarr store: a store can hold many chunk folders."""
-    parts = Path(pattern).parts
-    if "**" not in parts:
-        yield from map(Path, glob.iglob(pattern))
-        return
-    at = parts.index("**")
-    for base in glob.iglob(str(Path(*parts[:at]))):
-        if at + 1 == len(parts) and Path(base).is_dir():  # a final ** matches the folder too
-            yield Path(base)
-        for root, dirs, names in Path(base).walk(follow_symlinks=True):
-            shown = [n for n in [*dirs, *names] if not n.startswith(".")]
-            dirs[:] = [d for d in dirs if not d.startswith(".") and not is_zarr(root / d)]
-            if at + 1 < len(parts):  # glob the rest of the pattern in each folder ** reaches
-                yield from matches(str(Path(glob.escape(str(root)), *parts[at + 1 :])))
-            else:  # and everything below
-                yield from (root / n for n in shown)
-
-
-def in_folder(folder: Path) -> Iterator[Path]:
-    for root, dirs, names in folder.walk():
-        stores = [d for d in dirs if is_zarr(root / d)]
-        dirs[:] = [d for d in dirs if d not in stores]  # a store's chunks are not images
-        yield from (root / d for d in stores)
-        for p in (root / n for n in names):  # a symlink to a folder is a name here
-            if (p.suffix.lower() in RASTER and p.is_file()) or is_zarr(p):
-                yield p
+def discover(root: Path, patterns: list[tuple[str, ...]], *, folder_search: bool) -> Iterator[Path]:
+    pending = [(root, patterns)]
+    while pending:
+        folder, patterns = pending.pop()
+        choices = list(alternatives(patterns))
+        entries = listing(folder, {p[0] for p in choices})
+        if entries is None:  # an empty suffix matches the store itself, never its contents
+            yield from (folder for parts in patterns if not parts)
+            continue
+        for entry in entries:
+            tails = list(suffixes(entry.name, choices, hidden=folder_search))
+            if not tails:
+                continue
+            path = Path(entry)
+            try:
+                if entry.is_dir():
+                    if folder_search and entry.is_symlink():  # report linked stores, don't recurse
+                        tails = [tail for tail in tails if not tail]
+                    pending.append((path, tails))
+                elif (
+                    () in tails
+                    and (not folder_search or path.suffix.lower() in RASTER)
+                    and entry.is_file()
+                ):
+                    yield from (path for tail in tails if not tail)
+            except OSError:  # e.g. a symlink whose target is inaccessible
+                continue
 
 
 def res_m(src) -> float:

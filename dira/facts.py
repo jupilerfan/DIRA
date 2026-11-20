@@ -13,12 +13,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from itertools import takewhile
 from pathlib import Path
-from threading import Lock
+
+from dira.dataset import IO_LOCK
 
 RASTER = {".tif", ".tiff", ".vrt", ".jp2", ".nc"}
 ZARR = ("zarr.json", ".zgroup", ".zarray", ".zmetadata")  # the metadata of Zarr v3 and v2
 LISTED = 20  # files described in full; the rest only count
-NETCDF_LOCK = Lock()  # the native library is not thread-safe, even across different files
+DIM_LIMIT = 12  # keep a full year of monthly dates
 
 
 def is_zarr(path: Path) -> bool:
@@ -87,6 +88,12 @@ def res_m(src) -> float:
     return float((abs(src.res[0]) * math.cos(math.radians(lat)) + abs(src.res[1])) / 2 * 111_320)
 
 
+def dim_summary(values: list[str], unit: str | None) -> dict:
+    if len(values) <= DIM_LIMIT:
+        return {"values": values, "unit": unit}
+    return {"count": len(values), "first": values[:3], "last": values[-3:], "unit": unit}
+
+
 def dims(src) -> dict:
     """The dimensions GDAL spreads over the bands of an N-D array, such as a Zarr array over
     (time, band, y, x): slowest first, each with its values in band order and their unit."""
@@ -100,7 +107,7 @@ def dims(src) -> dict:
             else:  # without a coordinate variable, GDAL gives each band its dimension index
                 indices = (src.tags(b).get(key) for b in src.indexes)
                 coords = list(dict.fromkeys(i for i in indices if i is not None))
-            out[name] = {"values": coords, "unit": tags.get(f"{name}#units")}
+            out[name] = dim_summary(coords, tags.get(f"{name}#units"))
         return out
     for b in src.indexes:
         tags = src.tags(b)
@@ -110,7 +117,7 @@ def dims(src) -> dict:
                 dim = out.setdefault(name, {"values": [], "unit": tags.get(f"DIM_{name}_UNIT")})
                 if int(index) == len(dim["values"]):
                     dim["values"].append(tags.get(f"DIM_{name}_VALUE", index))
-    return out
+    return {name: dim_summary(d["values"], d["unit"]) for name, d in out.items()}
 
 
 def describe(path: Path | str) -> dict:
@@ -124,7 +131,7 @@ def describe(path: Path | str) -> dict:
         ".cdf",
         ".netcdf",
     }
-    guard = NETCDF_LOCK if netcdf else nullcontext()
+    guard = IO_LOCK if netcdf else nullcontext()  # serialize with dataset reads, not just inspect
     with guard, rasterio.open(path) as src:
         if not src.count:  # a Zarr group or netCDF file of several arrays: one subdataset each
             if not src.subdatasets:  # e.g. GDAL before 3.13 skips sharded Zarr arrays

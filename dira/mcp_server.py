@@ -147,7 +147,8 @@ def home() -> Path:
 def inspect(paths: list[str]) -> dict:
     """Read facts about imagery files and Zarr stores: size, bands and their descriptions, the
     dimensions an array spreads over its bands (such as time), data type, coordinate system,
-    resolution, bounds and tags. Each path is a file, a Zarr store, a folder or a pattern such as
+    resolution, bounds and tags. Dimensions with more than 12 values report their count and the
+    first and last three values. Each path is a file, a Zarr store, a folder or a pattern such as
     tiles/*/s2.tif; a store of several arrays lists their GDAL names, each described. Also return
     the saved settings, the installed coding CLIs, and the settings still missing. Call this
     first."""

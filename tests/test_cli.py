@@ -4,6 +4,7 @@
 """`dira inspect` and `dira setup` from the command line."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Lock
 from time import sleep
@@ -14,6 +15,7 @@ import rasterio
 from click.testing import CliRunner
 from scipy.io import netcdf_file
 
+from dira import IO_LOCK
 from dira.cli import main
 from tests.fixtures import rasters
 
@@ -54,6 +56,21 @@ def test_inspect_reads_a_zarr_store_as_one_image_with_its_dimensions(tmp_path):
     }
 
 
+@pytest.mark.parametrize("n_times", [12, 13])
+def test_inspect_previews_only_long_zarr_dimensions(tmp_path, n_times):
+    store = rasters.cube(tmp_path / "cube.zarr", n_times=n_times)
+    r = CliRunner().invoke(main, ["inspect", str(store)])
+    assert r.exit_code == 0, r.output
+    dim = json.loads(r.stdout)["files"][0]["dims"]["time"]
+    dates = [str(19723 + 14 * i) for i in range(n_times)]
+    expected = (
+        {"values": dates}
+        if n_times == 12
+        else {"count": 13, "first": dates[:3], "last": dates[-3:]}
+    )
+    assert dim == {**expected, "unit": "days since 1970-01-01"}
+
+
 @pytest.mark.filterwarnings("ignore::rasterio.errors.NotGeoreferencedWarning")  # a group has none
 def test_inspect_describes_each_array_of_a_zarr_group(tmp_path):
     x, y = 400005.0 + 10.0 * np.arange(5), 4299995.0 - 10.0 * np.arange(4)
@@ -75,7 +92,9 @@ def test_inspect_describes_each_array_of_a_zarr_group(tmp_path):
 
 
 @pytest.mark.filterwarnings("ignore::rasterio.errors.NotGeoreferencedWarning")  # no geotransform
-def test_inspect_serializes_netcdf_files_and_variables_and_reads_all_dates(tmp_path, monkeypatch):
+def test_inspect_serializes_netcdf_files_and_variables_and_previews_long_axes(
+    tmp_path, monkeypatch
+):
     dates = np.arange(64) * 14 + 19723  # too long for the 200-character tag summary
     paths = [tmp_path / "first.nc", tmp_path / "second.nc"]
     for path in paths:
@@ -92,10 +111,17 @@ def test_inspect_serializes_netcdf_files_and_variables_and_reads_all_dates(tmp_p
     opening = Lock()
     real_open = rasterio.open
 
+    def dataset_can_read():
+        if not IO_LOCK.acquire(blocking=False):
+            return False
+        IO_LOCK.release()
+        return True
+
     @contextmanager
     def checked_open(path):
         assert opening.acquire(blocking=False), f"concurrent netCDF open: {path}"
         try:
+            assert not dataset_worker.submit(dataset_can_read).result(timeout=2)
             sleep(0.02)  # give another worker time to enter, even on a fast local disk
             with real_open(path) as src:
                 yield src
@@ -103,7 +129,8 @@ def test_inspect_serializes_netcdf_files_and_variables_and_reads_all_dates(tmp_p
             opening.release()
 
     monkeypatch.setattr(rasterio, "open", checked_open)
-    r = CliRunner().invoke(main, ["inspect", *map(str, paths)])
+    with ThreadPoolExecutor(1) as dataset_worker:
+        r = CliRunner().invoke(main, ["inspect", *map(str, paths)])
     assert r.exit_code == 0, r.output
     facts = json.loads(r.stdout)
     assert facts["n_files"] == 2 and facts["unreadable"] == []
@@ -113,7 +140,12 @@ def test_inspect_serializes_netcdf_files_and_variables_and_reads_all_dates(tmp_p
     for a in arrays:
         assert (a["width"], a["height"], a["count"]) == (4, 3, 2 * len(dates))
         assert a["dims"] == {
-            "t": {"values": list(map(str, dates)), "unit": "days since 1970-01-01"},
+            "t": {
+                "count": len(dates),
+                "first": list(map(str, dates[:3])),
+                "last": list(map(str, dates[-3:])),
+                "unit": "days since 1970-01-01",
+            },
             "level": {"values": ["1", "2"], "unit": None},
         }
 

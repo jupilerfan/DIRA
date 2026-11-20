@@ -10,12 +10,15 @@ import glob
 import math
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from itertools import takewhile
 from pathlib import Path
+from threading import Lock
 
 RASTER = {".tif", ".tiff", ".vrt", ".jp2", ".nc"}
 ZARR = ("zarr.json", ".zgroup", ".zarray", ".zmetadata")  # the metadata of Zarr v3 and v2
 LISTED = 20  # files described in full; the rest only count
+NETCDF_LOCK = Lock()  # the native library is not thread-safe, even across different files
 
 
 def is_zarr(path: Path) -> bool:
@@ -29,6 +32,8 @@ def files(path: Path) -> Iterator[Path]:
     text = str(path).replace("{id}", "*")
     if magic(text):
         root = Path(*takewhile(lambda part: not magic(part), Path(text).parts))
+        if is_zarr(root) or any(map(is_zarr, root.absolute().parents)):
+            return iter(())
         hits = (p for p in matches(text) if p.is_file() or is_zarr(p))
         return (p for p in hits if not in_store(p, root))
     if path.is_dir() and not is_zarr(path):
@@ -86,6 +91,17 @@ def dims(src) -> dict:
     """The dimensions GDAL spreads over the bands of an N-D array, such as a Zarr array over
     (time, band, y, x): slowest first, each with its values in band order and their unit."""
     out: dict[str, dict] = {}
+    if src.driver == "netCDF":
+        tags = src.tags()
+        for name in filter(None, tags.get("NETCDF_DIM_EXTRA", "").strip("{}").split(",")):
+            key = f"NETCDF_DIM_{name}"
+            if values := tags.get(f"{key}_VALUES"):
+                coords = values.strip("{}").split(",")
+            else:  # without a coordinate variable, GDAL gives each band its dimension index
+                indices = (src.tags(b).get(key) for b in src.indexes)
+                coords = list(dict.fromkeys(i for i in indices if i is not None))
+            out[name] = {"values": coords, "unit": tags.get(f"{name}#units")}
+        return out
     for b in src.indexes:
         tags = src.tags(b)
         for key, index in tags.items():
@@ -102,7 +118,14 @@ def describe(path: Path | str) -> dict:
     import rasterio
     from rasterio.warp import transform_bounds
 
-    with rasterio.open(path) as src:
+    netcdf = str(path).lower().startswith("netcdf:") or Path(path).suffix.lower() in {
+        ".nc",
+        ".nc4",
+        ".cdf",
+        ".netcdf",
+    }
+    guard = NETCDF_LOCK if netcdf else nullcontext()
+    with guard, rasterio.open(path) as src:
         if not src.count:  # a Zarr group or netCDF file of several arrays: one subdataset each
             if not src.subdatasets:  # e.g. GDAL before 3.13 skips sharded Zarr arrays
                 raise ValueError(f"GDAL {rasterio.__gdal_version__} finds no array it can read")

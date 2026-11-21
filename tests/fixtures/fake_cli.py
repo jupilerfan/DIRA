@@ -88,6 +88,8 @@ else:
     image = opt("-i")
 
 (run_dir / "argv.json").write_text(json.dumps(argv))
+if FLAVOR == "copilot":  # the configuration folder DIRA started it with
+    (run_dir / "home.json").write_text(json.dumps(os.environ.get("COPILOT_HOME")))
 counter = Path(os.environ.get("FAKE_COUNTER", "/dev/null"))
 if str(counter) != "/dev/null":
     with counter.open("a") as f:

@@ -6,8 +6,10 @@
 Every job owns a run directory: prompt.md, the runner's config files, cc.jsonl, cc.err,
 result.json. A finished result.json is never rerun. The CLI runs from an empty scratch cwd
 outside any repository so it loads no workspace instructions or MCP servers; every path on its
-command line is absolute. A labeler whose tool server never logged a call has answered blind,
-and that answer is never a label. A job's cost is what its CLI reports; DIRA keeps no prices.
+command line is absolute. A CLI without a switch for the user's own setup also gets a scratch
+configuration folder (`scratch_home`). A labeler whose tool server never logged a call has
+answered blind, and that answer is never a label. A job's cost is what its CLI reports; DIRA
+keeps no prices.
 """
 
 from __future__ import annotations
@@ -170,6 +172,13 @@ def scratch_cwd(run_dir: Path) -> Path:
     return base / "cwd" / f"{run_dir.name}-{digest}"
 
 
+def scratch_home(run_dir: Path) -> Path:
+    """A CLI configuration folder of the job's own, for a runner whose CLI would otherwise load
+    the user's (their hooks, plugins and MCP servers). Removed with the scratch cwd."""
+    cwd = scratch_cwd(run_dir)
+    return cwd.parent.parent / "home" / cwd.name
+
+
 def tool_lines(run_dir: Path) -> int:
     path = run_dir / "tools.jsonl"
     return len(path.read_text().splitlines()) if path.exists() else 0
@@ -243,6 +252,7 @@ def cli_attempt(
         return _run_once(cmd, job.run_dir, timeout_s, suffix, cwd=cwd, env=env)
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
+        shutil.rmtree(scratch_home(job.run_dir), ignore_errors=True)
 
 
 def run_job(

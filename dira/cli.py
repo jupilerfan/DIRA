@@ -46,7 +46,7 @@ def serve() -> None:
 @main.command()
 @click.argument("paths", nargs=-1, required=True)
 def inspect(paths: tuple[str, ...]) -> None:
-    """Show facts about imagery files, folders or patterns."""
+    """Show facts about imagery files, Zarr stores, folders or patterns."""
     from dira import facts
 
     _echo(facts.inspect([Path(p).expanduser().resolve() for p in paths]))

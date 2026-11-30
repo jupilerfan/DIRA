@@ -1,202 +1,118 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Ingesting labeler results: a finished job survives a crash between its task being marked
-done and its label and cost reaching disk."""
-
 import json
 from dataclasses import asdict
 
-import pandas as pd
 import pytest
 
-from dira import label
-from dira.agents.runner import AgentJobResult
-from dira.core import place
-from dira.memory import Memory
+from dira import label, loop
+from dira import labels as lab
 from dira.run import Run
+from tests.fixtures import center_pick
+from tests.fixtures.fake_cli import calls, install
+from tests.fixtures.synthetic_run import make_run
+
+SQUARE = [[179, 179], [269, 179], [269, 269], [179, 269]]
+BESIDE = [[233, 179], [314, 179], [314, 269], [233, 269]]
 
 
-def _at(p, i: int) -> tuple[float, float]:
-    """The place of map pixel `i` of the run's layout."""
-    return place(*p.layout.places([i])[0])
+def one_pick(p):
+    pick = center_pick(p)
+    (p.it_dir() / label.PICKS).write_text(json.dumps([asdict(pick)]))
+    return pick
 
 
-def test_done_task_with_unaccounted_result_is_ingested_on_resume(synthetic_run, monkeypatch):
+def test_a_job_commits_only_when_it_ended_ok_and_labeled_its_pick(
+    synthetic_run, tmp_path, monkeypatch
+):
     p = synthetic_run
-    mem = Memory(p.root)
-    tid = mem.add("label", "", "system", 0, at=_at(p, 0))
-    mem.claim(tid, "j0_00")
-    job = p.it_dir() / "runs" / "label" / "j0_00"
-    job.mkdir(parents=True)
-    res = AgentJobResult(
-        True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.25
-    )
-    (job / "result.json").write_text(json.dumps(asdict(res)))
+    water, forest = p.pipeline.classes[:2]
+    note = {"note": "dirt roads look like field"}
+    cases = {
+        "j0_00": ([{"shape": [224, 224], "label": water}, note], "committed"),
+        "j0_01": ([{"shape": [230, 218], "label": forest}], "committed"),
+        "j0_02": ([{"shape": SQUARE, "label": water, "attributes": {"k": 1}}], "committed"),
+        "j0_03": ([{"shape": [242, 224], "label": water}, note], "no pick label"),
+        "j0_04": ([{"shape": BESIDE, "label": water}], "no pick label"),
+        "j0_05": ([{"shape": [224, 224], "note": "not sure"}], "no pick label"),
+        "j0_06": ([{"shape": [224, 224], "label": water}, {"label": "unknown"}], "no pick label"),
+    }
+    draws = {job: items for job, (items, _) in cases.items()}
+    install(tmp_path, monkeypatch.setenv, FAKE_DRAW=json.dumps(draws))
+    pick = center_pick(p)
+    (p.it_dir() / label.PICKS).write_text(json.dumps([asdict(pick)] * len(cases)))
+    out = label.label(p)
+    assert out["jobs"] == {job: want for job, (_, want) in cases.items()}
+    assert not (p.it_dir() / "runs" / "label" / "j0_06" / lab.FILE).exists()
+    rows = p.labels()
+    assert sorted(set(rows["job"])) == ["j0_00", "j0_01", "j0_02"] and len(rows) == 4
+    assert rows["label"].tolist() == [water, None, forest, water]
+    assert {g.geom_type for g in rows["geometry"]} == {"Point", "Polygon"}
+    assert json.loads(rows["attributes"].iloc[-1]) == {"k": 1}
 
-    def crash(self, df):
+
+def test_a_crash_before_the_commit_resumes_without_running_the_job_again(
+    synthetic_run, tmp_path, monkeypatch
+):
+    p = synthetic_run
+    p.settings["runner"] = "claude"
+    install(tmp_path, monkeypatch.setenv, cli="claude")
+    one_pick(p)
+
+    def crash(self):
         raise OSError("killed before the labels commit")
 
     with monkeypatch.context() as m:
-        m.setattr(Run, "write_labels", crash)
+        m.setattr(Run, "labels_lock", crash)
         with pytest.raises(OSError):
             label.label(p)
-    assert mem.tasks()[0].status == "done" and p.labels().empty and p.spent_usd() == 0
-
+    assert calls(tmp_path) == 1 and p.labels().empty and p.spent_usd() == 0
     out = label.label(Run(p.root))
-    assert out["n"] == 1 and out["labeled"] == 1
-    labels = p.labels()
-    assert list(labels["job"]) == ["j0_00"] and labels["label"].tolist() == [0]
-    assert p.spent_usd() == 0.25 and p.accounted_jobs() == {"j0_00"}
-
+    assert calls(tmp_path) == 1 and out["n"] == 1 and out["committed"] == 1
+    assert list(p.labels()["job"]) == ["j0_00"] and p.accounted_jobs() == {"j0_00"}
+    assert p.spent_usd() == pytest.approx(0.0123)
     again = label.label(Run(p.root))
-    assert again["n"] == 0 and len(p.labels()) == 1 and p.spent_usd() == 0.25
+    assert again == out and len(p.labels()) == 1 and calls(tmp_path) == 1
+    assert p.spent_usd() == pytest.approx(0.0123)
 
 
-def test_a_label_a_client_set_during_the_iteration_outranks_the_labeler(synthetic_run):
-    p = synthetic_run
-    mem = Memory(p.root)
-    for i, job in ((0, "j0_00"), (1, "j0_01")):
-        tid = mem.add("label", "", "system", 0, at=_at(p, i))
-        mem.claim(tid, job)
-        run = p.it_dir() / "runs" / "label" / job
-        run.mkdir(parents=True)
-        res = AgentJobResult(
-            True, {"label": p.meta["classes"][0], "confidence": "high", "reason": "r"}, 0.1
-        )
-        (run / "result.json").write_text(json.dumps(asdict(res)))
-    user = {
-        "lon": _at(p, 0)[0],
-        "lat": _at(p, 0)[1],
-        "label": 1,
-        "confidence": "high",
-        "reason": "Set by the user.",
-        "iteration": 0,
-        "dropped": False,
-        "job": "user",
-        "answer": p.meta["classes"][1],
-    }
-    p.write_labels(pd.DataFrame([user]))
-    label.label(p)
-    live = p.labels().query("~dropped")
-    got = {(place(a, b), j) for a, b, j in zip(live["lon"], live["lat"], live["job"])}
-    assert got == {(_at(p, 0), "user"), (_at(p, 1), "j0_01")}
+FAILURES = {
+    "error": ({"FAKE_MODE": "error"}, 60),
+    "malformed": ({"FAKE_MODE": "malformed"}, 60),
+    "exit": ({"FAKE_EXIT": "1"}, 60),
+    "mcpfail": ({"FAKE_MODE": "mcpfail"}, 60),
+    "timeout": ({"FAKE_MODE": "sleep"}, 0.2),
+}
 
 
-def _answered(p, i: int, job: str, answer: str) -> None:
-    mem = Memory(p.root)
-    tid = next((x.id for x in mem.tasks() if x.at == _at(p, i)), None)
-    if tid is None:
-        tid = mem.add("label", "", "system", p.iteration, at=_at(p, i))
-    else:
-        mem.reopen(tid, p.iteration, {})
-    mem.claim(tid, job)
-    run = p.it_dir() / "runs" / "label" / job
-    run.mkdir(parents=True)
-    res = AgentJobResult(True, {"label": answer, "confidence": "high", "reason": answer}, 0.1)
-    (run / "result.json").write_text(json.dumps(asdict(res)))
-
-
-def test_the_newest_class_at_a_place_wins_and_older_labels_stay_as_history(synthetic_run):
-    p = synthetic_run
-    water, forest = p.meta["classes"][:2]
-    for unit, job in ((0, "j0_00"), (1, "j0_01")):
-        _answered(p, unit, job, water)
-    label.label(p)
-    p.meta["iteration"] = 1
-    _answered(p, 0, "j1_00", forest)  # back at a labeled place: a new class replaces the label
-    _answered(p, 1, "j1_01", "unknown")  # an unknown answer leaves the label as it was
-    out = label.label(p)
-    assert out["relabeled"] == 2 and out["labeled"] == 1 and out["abstained"] == 1
-    rows = p.labels()
-    pos = {_at(p, 0): 0, _at(p, 1): 1}
-    cols = (rows[c] for c in ("lon", "lat", "iteration", "label", "dropped"))
-    got = sorted((pos[place(a, b)], int(t), int(c), bool(d)) for a, b, t, c, d in zip(*cols))
-    assert got == [(0, 0, 0, True), (0, 1, 1, False), (1, 0, 0, False), (1, 1, -1, False)]
-    assert sorted(p.active_labels()["label"]) == [0, 1]
-
-
-@pytest.mark.parametrize("runner", ["copilot", "claude", "codex"])
-def test_resume_numbers_new_jobs_after_the_highest_existing_index(
-    synthetic_run, tmp_path, monkeypatch, runner
+@pytest.mark.parametrize("failure", FAILURES)
+def test_a_failed_job_commits_nothing_and_runs_again_from_scratch_on_resume(
+    synthetic_run, tmp_path, monkeypatch, failure
 ):
-    from tests.fixtures.fake_cli import install
-
+    env, timeout_s = FAILURES[failure]
     p = synthetic_run
-    p.settings["runner"] = runner
-    install(tmp_path, monkeypatch.setenv, cli=runner)
-    water = p.meta["classes"][0]
-    for i, job in ((0, "j0_00"), (1, "j0_01"), (2, "j0_03")):
-        _answered(p, i, job, water)
-    mem = Memory(p.root)
-    mem.add("label", "", "system", 0, at=_at(p, 3))
-    mem.add("label", "", "system", 0, meta={"hint": "find a site"})
+    install(tmp_path, monkeypatch.setenv, **env)
+    p.settings["timeout_s"] = timeout_s
+    one_pick(p)
     out = label.label(p)
-    assert out["n"] == 5 and out["failed"] == 0 and out["unlocated"] == 0
-    assert set(p.labels()["job"]) == {"j0_00", "j0_01", "j0_03", "j0_04", "j0_05"}
-    assert p.accounted_jobs() == set(p.labels()["job"])
-    again = label.label(Run(p.root))
-    assert again["n"] == 0 and len(p.labels()) == 5
+    assert out["failed"] == 1 and out["committed"] == 0 and p.labels().empty
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    monkeypatch.setenv("FAKE_EXIT", "0")
+    out = label.label(Run(p.root))
+    assert out["committed"] == 1 and out["jobs"] == {"j0_00": "committed"}
+    rows = p.labels()
+    assert list(rows["job"]) == ["j0_00"] and rows["label"].notna().all()
+    assert len(lab.load(p.it_dir() / "runs" / "label" / "j0_00" / lab.FILE)) == 1
+    jobs = [j for e in p.ledger_entries() for j in e.get("jobs", ())]
+    assert jobs == ["j0_00", "j0_00"]
 
 
 def test_labelers_that_never_reach_the_tool_server_stop_the_run(tmp_path, world, monkeypatch):
-    """Labelers that answer without a tool call (the CLI lost its MCP tools) fail; a whole
-    iteration of them raises instead of leaving the run to retry a growing batch every iteration."""
-    from dira import loop
-    from tests.fixtures.fake_cli import install
-    from tests.fixtures.synthetic_run import make_run
-
-    p = make_run(tmp_path, world)
     install(tmp_path, monkeypatch.setenv, FAKE_MODE="blind")
+    p = make_run(tmp_path, world, labelers=2)
     with pytest.raises(RuntimeError, match="reached the tool server"):
         loop.iterate(p)
-    assert len(p.labels()) == 0 and p.iteration == 0
-
-
-def test_the_pipelines_annotator_sets_the_instructions_the_schema_and_the_saved_rows(
-    synthetic_run, tmp_path, monkeypatch
-):
-    from dira.annotator import Classify
-    from tests.fixtures.fake_cli import install
-
-    class Edges(Classify):
-        schema = {**Classify.schema, "title": "edges"}
-
-        def instructions(self, pipeline):
-            return "Classes: edge, or unknown.\n"
-
-        def ingest(self, pipeline, res, lon, lat, iteration, run_dir):
-            rows, _ = super().ingest(pipeline, res, lon, lat, iteration, run_dir)
-            assert (rows[0]["lon"], rows[0]["lat"]) == (lon, lat)
-            return [{**rows[0], "reason": "edges"}], f"edges at {lon:.5f}"
-
-    p = synthetic_run
-    p.settings["runner"] = "copilot"
-    install(tmp_path, monkeypatch.setenv, cli="copilot")
-    monkeypatch.setattr(p.pipeline, "annotator", Edges())
-    lon, lat = _at(p, 3)
-    Memory(p.root).add("label", "", "system", 0, at=(lon, lat))
-    assert label.label(p)["failed"] == 0
-    prompt = (p.it_dir() / "runs" / "label" / "j0_00" / "prompt.md").read_text()
-    assert "# What to answer\nClasses: edge, or unknown.\n\n# How to work" in prompt
-    assert "answer the class you see" not in prompt and '"title": "edges"' in prompt
-    assert p.labels()["reason"].tolist() == ["edges"]
-    assert Memory(p.root).tasks()[0].events[-1]["text"] == f"edges at {lon:.5f}"
-
-
-def test_an_annotator_that_saves_no_row_stops_the_run(synthetic_run, tmp_path, monkeypatch):
-    from dira.annotator import Classify
-    from tests.fixtures.fake_cli import install
-
-    class Nothing(Classify):
-        def ingest(self, pipeline, res, lon, lat, iteration, run_dir):
-            return [], "nothing here"
-
-    p = synthetic_run
-    p.settings["runner"] = "copilot"
-    install(tmp_path, monkeypatch.setenv, cli="copilot")
-    monkeypatch.setattr(p.pipeline, "annotator", Nothing())
-    Memory(p.root).add("label", "", "system", 0, at=_at(p, 3))
-    with pytest.raises(ValueError, match="Nothing.ingest gave no label rows"):
-        label.label(p)
-    assert Memory(p.root).tasks()[0].status != "done"
+    assert p.labels().empty and p.iteration == 0
+    ran = {d.name for d in (p.it_dir() / "runs" / "label").iterdir()}
+    assert ran == {"j0_00", "j0_01"} and p.accounted_jobs() == ran

@@ -1,23 +1,23 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""`check`: does dira/pipeline.py satisfy the contract, and how fast are its reads, its encoder and
-its trainer? Runs after every edit of pipeline.py and before a trial run."""
-
 from __future__ import annotations
 
 import time
 import traceback
+from typing import cast
 
 import numpy as np
 
-from dira import pipelinefile, read
-from dira.config import Config, settings_for
-from dira.core import Pipeline
-from dira.dataset import Dataset
-from dira.samplers import Sites
+from dira import domain
+from dira.config import Config
+from dira.core import Encoder, Pipeline, Trainer
+from dira.dataset import Dataset, box_at
+from dira.layout import Box
+from dira.run import load_pipeline
 
 BUDGET = {"read_s": 0.5, "view_s": 2.0, "encode_s": 900.0, "fit_s": 60.0}
+FAKE_LABELS = 40
 
 
 def _median(fn, n: int = 3) -> float:
@@ -29,116 +29,150 @@ def _median(fn, n: int = 3) -> float:
     return float(np.median(ts))
 
 
-def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...]) -> None:
-    """What every dataset the `read` tool serves must declare and read at the WGS84 point."""
+def _read(ds: Dataset, *args, **kw) -> tuple[np.ndarray, list[str]]:
+    got = ds.read(*args, **kw)
+    if not isinstance(got, tuple) or len(got) != 2:
+        raise ValueError(
+            f"{ds.name}.read must return (data, date labels), not {type(got).__name__}"
+        )
+    arr, labels = np.asarray(got[0]), [str(x) for x in got[1]]
+    if arr.ndim != 4 or arr.shape[0] != len(labels):
+        raise ValueError(
+            f"{ds.name}.read -> {arr.shape} with {len(labels)} date labels: give (T, B, H, W) "
+            "and one label per step"
+        )
+    return arr, labels
+
+
+def _declared(ds: Dataset, ll: tuple[float, float], widths: tuple[float, ...], crs) -> None:
     if not isinstance(ds, Dataset):
         raise TypeError(f"{type(ds).__name__} is not a dira.Dataset")
-    if ds.true_color is not None and not (
-        len(ds.true_color) == 3 and set(ds.true_color) <= set(ds.bands)
-    ):
-        raise ValueError(
-            f"{ds.name}: true_color {ds.true_color} must name three of {list(ds.bands)}"
-        )
-    if ds.stretch is not None and len(ds.stretch) != 2:
-        raise ValueError(f"{ds.name}: stretch {ds.stretch} is not (lo, hi)")
+    color = tuple(ds.color or ())
+    if color and (len(color) not in (1, 3) or not set(color) <= set(ds.bands)):
+        raise ValueError(f"{ds.name}: color {color} must name one or three of {list(ds.bands)}")
     b = len(ds.bands)
-    steps = len(ds.time_labels) if ds.time_labels else 1
+    dates = list(ds.dates())
+    steps = len(dates) or 1
     for w in widths:
-        arr = ds.read(*ll, w, None)
-        if arr.ndim != 4 or arr.shape[1] != b or arr.dtype != np.float32:
+        arr, labels = _read(ds, box_at(crs, *ll, w))
+        if arr.shape[1] != b or arr.dtype != np.float32:
             raise ValueError(
-                f"{ds.name}.read({ll[0]:.5f}, {ll[1]:.5f}, {w}) -> {arr.shape} {arr.dtype}, "
+                f"{ds.name}.read(box at {ll}, {w} m) -> {arr.shape} {arr.dtype}, "
                 f"expected (T, {b}, H, W) float32"
             )
-        if arr.shape[0] != steps:
+        if arr.shape[0] != steps or (dates and labels != dates):
             raise ValueError(
-                f"{ds.name}.read returns {arr.shape[0]} time steps, but its time_labels list "
-                f"{steps if ds.time_labels else 'none (a static dataset reads 1)'}"
+                f"{ds.name}.read returns {arr.shape[0]} steps ({labels}), but dates() lists "
+                f"{dates or 'none (a static dataset reads 1)'}"
             )
-        if arr.shape[2] != arr.shape[3] or arr.shape[2] == 0:
-            raise ValueError(f"{ds.name}.read at {ll}, {w} m is not a square: {arr.shape}")
+        if not all(arr.shape[2:]):
+            raise ValueError(
+                f"{ds.name}.read at {ll}, {w} m has an empty spatial axis: {arr.shape}"
+            )
     first = next(iter(ds.bands))
-    last = [len(ds.time_labels) - 1] if ds.time_labels else None  # a series also reads one date
-    one = ds.read(*ll, widths[-1], [first], last)
-    if one.ndim != 4 or one.shape[1] != 1 or (last and one.shape[0] != 1):
+    last = [dates[-1]] if dates else None
+    one, labels = _read(ds, box_at(crs, *ll, widths[-1]), [first], last)
+    if one.shape[1] != 1 or (last and (one.shape[0] != 1 or labels != last)):
         raise ValueError(
-            f"{ds.name}.read(bands=[{first!r}], time_indices={last}) -> {one.shape}, "
+            f"{ds.name}.read(bands=[{first!r}], dates={last}) -> {one.shape} {labels}, "
             f"expected ({'1' if last else 'T'}, 1, H, W)"
         )
+    square = box_at(crs, *ll, widths[-1])
+    west, south, east, north = square.bounds
+    rectangle = Box(crs, (west, south, (west + east) / 2, north))
+    one_date = dates[:1] or None
+    grid, _ = _read(ds, rectangle, [first], one_date, width=31, height=17)
+    if grid.shape != (1, 1, 17, 31) or grid.dtype != np.float32:
+        raise ValueError(
+            f"{ds.name}.read(width=31, height=17) -> {grid.shape} {grid.dtype}, "
+            "expected (1, 1, 17, 31) float32"
+        )
+    for dims in ({"width": 31}, {"height": 17}):
+        try:
+            ds.read(rectangle, [first], one_date, **dims)
+        except (TypeError, ValueError):
+            continue
+        except Exception as exc:
+            raise ValueError(
+                f"{ds.name}.read must reject a single output dimension with TypeError or "
+                f"ValueError, not {type(exc).__name__}: {exc}"
+            ) from exc
+        raise ValueError(f"{ds.name}.read must reject a single output dimension")
 
 
-def _place(ds: Dataset, unit_m: float) -> tuple[float, float]:
-    """A WGS84 place with imagery: the centre of the region, else a random place in it."""
+def _place(pipeline: Pipeline) -> tuple[float, float]:
+    from rasterio.warp import transform
+
     from dira.dataset import has_data
-    from dira.quadtree import lonlat_of
     from dira.samplers import random_places
 
-    if ds.bounds is None or ds.crs is None:
-        raise ValueError("datasets[0] must declare its region: set crs and bounds")
-    centre = lonlat_of(ds, 0.5, 0.5)
-    if has_data(ds, *centre, unit_m):
-        return centre
-    ctx = _ctx(ds, unit_m)
-    got = random_places(ctx, 1) if ctx is not None else []
+    ds, unit_m, region = pipeline.dataset, pipeline.unit_m, pipeline.region
+    west, south, east, north = region.bounds
+    (lon,), (lat,) = transform(region.crs, "EPSG:4326", [(west + east) / 2], [(south + north) / 2])
+    center = (lon, lat)
+    if has_data(ds, *center, unit_m, region.crs):
+        return center
+    got = random_places(_ctx(pipeline), 1)
     if not got:
-        raise ValueError("no imagery at the region's centre or at random places in it")
+        raise ValueError("no imagery at the region's center or at random places in it")
     return got[0]
 
 
-def _ctx(ds: Dataset, unit_m: float, **kw):
-    import pandas as pd
-
-    from dira.run import LABEL_COLUMNS
+def _ctx(pipeline: Pipeline, **kw):
+    from dira import labels as lab
     from dira.samplers import SampleContext
 
     fields = dict(places=None, predicted_probs=None, features=None)
-    labels = pd.DataFrame(columns=[*LABEL_COLUMNS, "row"])
-    rng = np.random.default_rng(0)
-    return SampleContext(dataset=ds, unit_m=unit_m, rng=rng, labels=labels, **fields | kw)
+    labels = lab.empty().assign(code=[], lon=[], lat=[], row=[])
+    return SampleContext(
+        dataset=pipeline.dataset,
+        region=pipeline.region,
+        unit_m=pipeline.unit_m,
+        rng=np.random.default_rng(0),
+        labels=labels,
+        **fields | kw,
+    )
 
 
 def _dataset(pipeline: Pipeline, out: dict) -> tuple[float, float]:
-    from dira.spatial import square_of
+
+    from dira import read
+    from dira.samplers import Pick
 
     ds, u = pipeline.dataset, pipeline.unit_m
-    if not isinstance(ds, Dataset):
-        raise TypeError(f"datasets[0] is {type(ds).__name__}, not a dira.Dataset")
-    ll = _place(ds, u)
+    ll = _place(pipeline)
     b = len(ds.bands)
-    _declared(ds, ll, (u, 7 * u, 40 * u))
+    crs = pipeline.region.crs
+    _declared(ds, ll, (u, 7 * u, 40 * u), crs)
     for d in pipeline.datasets[1:]:
-        _declared(d, ll, (7 * u,))
-    lon, lat, view_m = square_of(ds, "")  # the widest view a labeler can ask for
-    reg = ds.read(lon, lat, view_m, None, [0], 64)
+        _declared(d, ll, (7 * u,), crs)
+    west, south, east, north = pipeline.region.bounds
+    view_m = max(east - west, north - south)
+    cx, cy, half = (west + east) / 2, (south + north) / 2, view_m / 2
+    view_box = Box(crs, (cx - half, cy - half, cx + half, cy + half))
+    first = ds.dates()[:1] or None
+    reg, _ = _read(ds, view_box, None, first, width=64, height=64)
     if reg.shape != (1, b, 64, 64):
-        raise ValueError(
-            f"read(width_m={view_m:g}, px=64) -> {reg.shape}, expected (1, {b}, 64, 64)"
-        )
-    tools = read.tools(pipeline.datasets, u, ll)
-    img = tools["read"](lon=ll[0], lat=ll[1], buffer=4 * u)
-    if not (isinstance(img, list) and len(img) == 2 and isinstance(img[0], str)):
-        raise ValueError("read(buffer=...) did not return [caption, image]")
+        raise ValueError(f"read(width=64, height=64) -> {reg.shape}, expected (1, {b}, 64, 64)")
+    view = read.JobView(pipeline, Pick(ll[0], ll[1], 4 * u), [])
+    read.image(view, ds, None, None, None, None)
     out["dataset"] = {
         "bands": list(ds.bands),
-        "n_time_labels": len(ds.time_labels) if ds.time_labels else 0,
-        "crs": str(getattr(ds, "crs", "")),
-        "bounds": [float(v) for v in ds.bounds or ()],
+        "n_dates": len(ds.dates()),
         "region_m": round(view_m, 1),
         "place": [round(ll[0], 6), round(ll[1], 6)],
     }
-    out["timings"]["read_s"] = round(_median(lambda: ds.read(*ll, 7 * u, None)), 4)
-    out["timings"]["view_s"] = round(_median(lambda: ds.read(lon, lat, view_m, None, [0], 448)), 4)
+    out["timings"]["read_s"] = round(_median(lambda: ds.read(box_at(crs, *ll, 7 * u))), 4)
+    out["timings"]["view_s"] = round(
+        _median(lambda: ds.read(view_box, None, first, width=448, height=448)), 4
+    )
     return ll
 
 
 def _encoder(pipeline: Pipeline, out: dict, ll: tuple[float, float]):
-    """One window's features, the window that holds the checked place: (its pixels, its
-    features, the layout)."""
     from dira.layout import Layout
 
-    encoder = pipeline.encoder
-    if encoder is None:
-        raise ValueError("the pipeline has no encoder: its run only labels")
+    encoder = cast(Encoder, pipeline.encoder)
     lay = getattr(encoder, "layout", None)
     if not isinstance(lay, Layout):
         raise TypeError(f"{type(encoder).__name__}.layout is {type(lay).__name__}, not a Layout")
@@ -158,50 +192,54 @@ def _encoder(pipeline: Pipeline, out: dict, ll: tuple[float, float]):
     allowed = set(lay.windows())
     if any(tuple(int(v) for v in x) not in allowed for x in windows):
         raise ValueError("windows() must return windows of layout.windows()")
-    ok = ~np.isnan(F).all(1)
-    rows, cols = np.divmod(np.flatnonzero(ok), w[3])
-    pixels = (w[0] + rows) * lay.width + w[1] + cols
-    _features(F[:: max(1, len(F) // 2000)], out, [int(s) for s in F.shape], False)
-    out["encoder"] |= {
+    pixels, X = domain.valid(F, w, lay.width)
+    missing = np.isnan(F[:: max(1, len(F) // 2000)])
+    nan_share = float(missing.all(axis=1).mean())
+    if nan_share > 0.5:
+        out["warnings"].append(f"{nan_share:.0%} of the checked window has no features (all NaN)")
+    out["encoder"] = {
+        "shape": [int(s) for s in F.shape],
+        "nan_share": round(nan_share, 3),
+        "nan_values": round(float(missing.mean()), 3),
         "layout": [lay.height, lay.width],
         "windows": len(lay.windows()),
         "windows_per_iteration": len(windows),
     }
-    return pixels, F[ok], lay
+    return pixels, X, lay
 
 
-def _features(sample: np.ndarray, out: dict, shape: list[int], memmap: bool) -> None:
-    if sample.ndim != 2 or sample.shape[1] < 1:
-        raise ValueError(f"features of shape {sample.shape}, expected (n, d)")
-    missing = np.isnan(sample)
-    nan_share = float(missing.all(axis=1).mean())  # pixels without any feature
-    if nan_share > 0.5:
-        out["warnings"].append(f"{nan_share:.0%} of the checked window has no features (all NaN)")
-    out["encoder"] = {
-        "shape": shape,
-        "nan_share": round(nan_share, 3),
-        "nan_values": round(float(missing.mean()), 3),
-        "memmap": memmap,
-    }
+def _trainer(pipeline: Pipeline, mapped: tuple, out: dict) -> None:
+    import pandas as pd
+    from shapely.geometry import Point
 
-
-def _trainer(pipeline: Pipeline, X: np.ndarray, out: dict, n_fake: int) -> None:
-    from dira.train import fit_model
-
-    trainer = pipeline.trainer
-    if trainer is None:
-        raise ValueError("the pipeline has no trainer: its run only labels")
+    pixels, X, lay = mapped
     if not len(X):
         raise ValueError("the checked window holds no pixel with features")
     rng = np.random.default_rng(0)
-    rows = rng.choice(len(X), size=min(n_fake, len(X)), replace=False)
+    rows = rng.choice(len(X), size=min(FAKE_LABELS, len(X)), replace=False)
     k = len(pipeline.classes)
     y = rng.integers(0, k, size=len(rows))
     y[:k] = np.arange(min(k, len(rows)))
-    w = np.ones(len(rows), dtype=np.float32)
+    places = lay.places(pixels[rows])
+    labels = pd.DataFrame(
+        {
+            "id": [f"check/d{i}" for i in range(len(rows))],
+            "geometry": [Point(lon, lat) for lon, lat in places],
+            "label": [pipeline.classes[c] for c in y],
+            "code": y,
+            "note": None,
+            "attributes": "{}",
+            "job": "check",
+            "iteration": 0,
+        }
+    )
     Xs = np.asarray(X[rows], dtype=np.float32)
     t0 = time.perf_counter()
-    P = fit_model(trainer, Xs, y, k, w).predict_proba(Xs)
+    P = np.asarray(
+        cast(Trainer, pipeline.trainer)
+        .fit(labels, cast(Encoder, pipeline.encoder))
+        .predict_proba(Xs)
+    )
     out["timings"]["fit_s"] = round(time.perf_counter() - t0, 3)
     if P.shape != (len(rows), k) or not np.allclose(P.sum(1), 1.0, atol=1e-3):
         raise ValueError(f"predict_proba -> {P.shape}, rows must sum to 1 over {k} classes")
@@ -209,65 +247,36 @@ def _trainer(pipeline: Pipeline, X: np.ndarray, out: dict, n_fake: int) -> None:
 
 
 def _sampler(pipeline: Pipeline, out: dict, mapped: tuple | None) -> None:
-    from dira.samplers import fill, name_of
+    from dira.samplers import fill
 
-    ds = pipeline.dataset
     rng = np.random.default_rng(0)
     k = len(pipeline.classes)
-    if mapped is not None:  # one window as the map, with random probabilities
+    ctx = _ctx(pipeline)
+    if mapped is not None:
         pixels, X, lay = mapped
-        probs = rng.dirichlet(np.ones(k), size=len(pixels)).astype(np.float32)
-        ctx = _ctx(
-            ds, pipeline.unit_m, places=lay.places(pixels), predicted_probs=probs, features=X
-        )
-    else:
-        ctx = _ctx(ds, pipeline.unit_m)
+        keep = lay.in_region(pipeline.region, pixels)
+        pixels, X = pixels[keep], X[keep]
+        if len(pixels):
+            probs = rng.dirichlet(np.ones(k), size=len(pixels)).astype(np.float32)
+            ctx = _ctx(pipeline, places=lay.places(pixels), predicted_probs=probs, features=X)
     n = 10
     t0 = time.perf_counter()
     returned: dict[str, int] = {}
-    picked = len(fill(pipeline.samplers, ctx, n, returned=returned))
-    for s in pipeline.samplers:  # one the full batch left unasked is asked alone, once
-        if name_of(s) not in returned:
-            returned[name_of(s)] = len(s.pick(ctx, n))
+    picked = len(fill(pipeline.samplers, ctx, n, returned))
+    names = [f"{i}:{type(s).__name__}" for i, s in enumerate(pipeline.samplers)]
+    for name, s in zip(names, pipeline.samplers):
+        if name not in returned:
+            returned[name] = len(s.pick(ctx, n))
     out["timings"]["sampler_s"] = round(time.perf_counter() - t0, 3)
-    if not picked and "sites" not in out:
+    if not picked:
         raise ValueError("no sampler picked a place with imagery")
-    names = [name_of(s) for s in pipeline.samplers]
     out["sampler"] = {"names": names, "picked": picked, "asked": n}
-    if mapped is not None:  # the first batch, before a map
-        out["sampler"]["first"] = len(fill(pipeline.samplers, _ctx(ds, pipeline.unit_m), n))
-    # a sampler that needs the run (an agent, its files) picks nothing here
-    out["untested"] += [
-        name
-        for name, s in zip(names, pipeline.samplers)
-        if not returned[name] and not isinstance(s, Sites)
-    ]
+    if mapped is not None:
+        out["sampler"]["first"] = len(fill(pipeline.samplers, _ctx(pipeline), n))
+    out["untested"] += [name for name in names if not returned[name]]
 
 
-def _sites(sites: Sites, pipeline: Pipeline, out: dict, settings: dict) -> None:
-    places = sites.places(pipeline.dataset, pipeline.unit_m)
-    n = len(sites.points)
-    out["sites"] = {"given": n, "places": len(places)}
-    if not places:
-        raise ValueError("no site lies inside the region with imagery")
-    if len(places) < n:
-        out["warnings"].append(
-            f"{n - len(places)} sites are outside the region, without imagery, or repeated"
-        )
-    batch, iters, n_max = (
-        int(settings["batch_size"]),
-        int(settings["max_iters"]),
-        int(settings["n_max"]),
-    )
-    if len(places) > min(batch * iters, n_max):
-        out["warnings"].append(
-            f"{len(places)} sites, but the run labels at most {batch} a round for {iters} rounds "
-            f"and {n_max} in all: raise labelers or max_iters to label them all"
-        )
-
-
-def check(cfg: Config, n_fake: int = 40) -> dict:
-    """Test the parts of pipeline.py in order and stop at the first that fails."""
+def check(cfg: Config) -> dict:
     out: dict = {
         "ok": False,
         "failed": None,
@@ -278,9 +287,7 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
     }
     step = "pipeline"
     try:
-        pipeline = pipelinefile.load_pipeline(cfg)
-        if len(pipeline.classes) < 2:
-            raise ValueError("a map needs at least two classes")
+        pipeline = load_pipeline(cfg)
         if pipeline.colors and len(pipeline.colors) < len(pipeline.classes):
             out["warnings"].append("fewer colors than classes: the default palette fills in")
         out["pipeline"] = {
@@ -288,8 +295,8 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             "classes": pipeline.classes,
             "encoder": type(pipeline.encoder).__name__ if pipeline.makes_map else None,
             "trainer": type(pipeline.trainer).__name__ if pipeline.makes_map else None,
-            "annotator": type(pipeline.annotator).__name__,
             "unit_m": pipeline.unit_m,
+            "region": pipeline.region.as_dict(),
             "path": str(cfg.pipeline_path),
         }
         step = "dataset"
@@ -299,16 +306,10 @@ def check(cfg: Config, n_fake: int = 40) -> dict:
             step = "encoder"
             mapped = _encoder(pipeline, out, ll)
             step = "trainer"
-            _trainer(pipeline, mapped[1], out, n_fake)
-        sites = [s for s in pipeline.samplers if isinstance(s, Sites)]
-        if sites:
-            step = "sites"
-            settings = settings_for(cfg, pipeline.unit_m)
-            for s in sites:
-                _sites(s, pipeline, out, settings)
+            _trainer(pipeline, mapped, out)
         step = "samplers"
         _sampler(pipeline, out, mapped)
-    except Exception as exc:  # the report is the point; every failure is named
+    except Exception as exc:
         tb = traceback.format_exc(limit=-3)
         out["errors"].append(f"{step}: {type(exc).__name__}: {exc}\n{tb}")
         out["failed"] = step

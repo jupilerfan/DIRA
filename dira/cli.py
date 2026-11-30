@@ -1,8 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The `dira` command: start the MCP server or run the same steps from the command line."""
-
 from __future__ import annotations
 
 import json
@@ -17,9 +15,7 @@ from dira import config
 
 
 def _home(home: str | None) -> Path:
-    from dira.mcp_server import home as default_home
-
-    return Path(home).resolve() if home else default_home()
+    return Path(home).resolve() if home else config.home()
 
 
 def _names(text: str | None) -> list[str] | None:
@@ -53,10 +49,17 @@ def inspect(paths: tuple[str, ...]) -> None:
 
 
 @main.command()
-@click.option("--imagery", "--image", multiple=True, help="A file, folder or pattern; repeatable.")
+@click.option("--imagery", multiple=True, help="A file, folder or pattern; repeatable.")
 @click.option("--classes", help="Class names, separated by commas.")
 @click.option("--description", help="Saved as [project] description.")
 @click.option("--unit-m", type=float)
+@click.option(
+    "--region",
+    type=(str, float, float, float, float),
+    default=None,
+    metavar="CRS WEST SOUTH EAST NORTH",
+    help="The run's CRS (projected in meters) and bounds: the area to label and map.",
+)
 @click.option("--labelers", type=int)
 @click.option("--max-iters", type=int)
 @click.option("--colors", help="Hex colors, separated by commas.")
@@ -67,7 +70,7 @@ def inspect(paths: tuple[str, ...]) -> None:
 @click.option("--brief-text", help="Brief text to save in dira/BRIEF.md.")
 @click.option(
     "--labeler-capabilities",
-    help='web, memory or notes, separated by commas; "" for none of them.',
+    help='web, or "" for none: what labelers may do beyond read and draw.',
 )
 @click.option("--sampler-capabilities", help='web, or "" for none: what sampler agent jobs may do.')
 @click.option("--home")
@@ -82,23 +85,19 @@ def setup(
     **kw,
 ) -> None:
     """Save the run settings. dira/pipeline.py is yours to write."""
-    from dira import mcp_server
-
-    h = _home(home)
-    os.environ["DIRA_HOME"] = str(h)  # what `home()` reads
-    extra = {
-        "description": description.strip() if description else None,
-        "colors": [c.strip() for c in colors.split(",")] if colors else None,
-    }
-    out = mcp_server.setup(  # its checks first: nothing is saved for a refused setup
+    if kw.get("region") is not None:
+        crs, *bounds = kw["region"]
+        kw["region"] = {"crs": crs, "bounds": bounds}
+    out = config.setup(
+        _home(home),
         imagery=list(imagery) or None,
-        classes=[c.strip() for c in classes.split(",") if c.strip()] if classes else None,
+        classes=_names(classes),
         labeler_capabilities=_names(labeler_capabilities),
         sampler_capabilities=_names(sampler_capabilities),
+        description=description.strip() if description else None,
+        colors=_names(colors),
         **kw,
     )
-    if any(v is not None for v in extra.values()):
-        config.save(h, project=extra)
     _echo(out)
 
 
@@ -120,7 +119,7 @@ def check(home: str | None) -> None:
 @click.option("--home")
 @click.option("--iters", type=int)
 @click.option("--detach", is_flag=True, help="Start in the background and return immediately.")
-@click.option("--holds-lock", is_flag=True, hidden=True)  # a detached start handed over its lock
+@click.option("--holds-lock", is_flag=True, hidden=True)
 def run(
     root: str | None, home: str | None, iters: int | None, detach: bool, holds_lock: bool
 ) -> None:
@@ -143,12 +142,12 @@ def run(
     if not holds_lock:
         if not runctl.hold(run.root):
             raise click.ClickException(f"already running (pid {runctl.read_pid(run.root)})")
-        write_atomic(run.root.parent / runctl.LAST, run.root.name)  # status follows it
+        write_atomic(run.root.parent / runctl.LAST, run.root.name)
 
     def on_term(signum, frame) -> None:
         runner.kill_live()
         run.progress(stopped=True, stage="stopped")
-        os._exit(143)  # do not wait for the worker threads: their jobs are dead
+        os._exit(143)
 
     signal.signal(signal.SIGTERM, on_term)
     try:
@@ -183,11 +182,11 @@ def stop(home: str | None) -> None:
 @click.option("--project", "root", required=True, type=click.Path(exists=True, file_okay=False))
 @click.option("--iteration", "t", type=int)
 @click.option("--out", type=click.Path(file_okay=False))
-@click.option("--full", is_flag=True, help="Map every window of the layout with the model.")
+@click.option("--full", is_flag=True, help="Map the whole region with the model.")
 def export(root: str, t: int | None, out: str | None, full: bool) -> None:
-    """Write map.tif, labels.geojson, report.md, and diagnostics.html for an iteration (the latest
-    by default). With --full, map.tif covers every window of the encoder's layout, not only the
-    windows the iteration mapped."""
+    """Write map.tif, labels.parquet and report.md for an iteration (the latest
+    by default). With --full, map.tif covers the whole region, not only the windows
+    the iteration mapped."""
     from dira import export as _export
     from dira.run import Run
 

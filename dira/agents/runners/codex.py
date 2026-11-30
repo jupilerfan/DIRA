@@ -1,9 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""OpenAI Codex CLI: `codex exec --json`, the tool server injected with `-c mcp_servers.unit.*`
-overrides, the answer shaped by `--output-schema` and written with `-o`."""
-
 from __future__ import annotations
 
 import json
@@ -13,10 +10,9 @@ from dira.agents.runner import (
     MCP_NAME,
     Job,
     ParsedAttempt,
-    retryable_text,
     startup_text,
 )
-from dira.agents.runners.base import Runner, effort_level
+from dira.agents.runners import Runner, effort_level
 from dira.config import toml_value
 
 EFFORT = {"max": "xhigh"}
@@ -26,16 +22,13 @@ class CodexRunner(Runner):
     name = "codex"
     exe = "codex"
     default_model = None
-
-    def namespaced(self, tool: str) -> str:
-        return f"mcp__{MCP_NAME}__{tool}"
+    prefix = f"mcp__{MCP_NAME}__"
 
     def prepare(self, job: Job) -> None:
         (job.run_dir / "schema.json").write_text(json.dumps(job.schema))
 
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         run = job.run_dir
-        # the prompt goes first: `-i <FILE>...` is variadic and would swallow a trailing prompt
         cmd = [
             "codex",
             "exec",
@@ -47,7 +40,6 @@ class CodexRunner(Runner):
         cmd += ["-o", str(run / "last.json")]
         cmd += ["--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"]
         cmd += ["--color", "never", "-C", str(cwd)]
-        # read-only and never asking: the unit server's tools are approved below, writes fail
         cmd += ["--sandbox", "read-only"]
         if model:
             cmd += ["-m", model]
@@ -64,9 +56,7 @@ class CodexRunner(Runner):
                 f"mcp_servers.{MCP_NAME}.tool_timeout_sec": 120,
                 f"mcp_servers.{MCP_NAME}.required": True,
                 f"mcp_servers.{MCP_NAME}.enabled_tools": list(job.tools),
-                # without it every MCP call asks for approval, which `never` denies
                 f"mcp_servers.{MCP_NAME}.default_tools_approval_mode": "approve",
-                # the run's shared HTTP server, the job named by a header
                 f"mcp_servers.{MCP_NAME}.url": job.mcp.url,
                 f"mcp_servers.{MCP_NAME}.http_headers": dict(job.mcp.headers),
             }
@@ -102,7 +92,6 @@ class CodexRunner(Runner):
         errors = " ".join(error_messages(events))
         if job.mcp is not None:
             p.tool_failure = mcp_failure(code, stderr, events, errors, bool(turns))
-        p.retryable = retryable_text(stderr, p.text, errors)
         started = any(d.get("type") == "turn.started" for d in events)
         p.startup = code != 0 and not started and startup_text(stderr, errors)
         return p

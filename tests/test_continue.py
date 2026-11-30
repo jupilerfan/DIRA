@@ -1,81 +1,49 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Edits a user makes to a live run, and a new run that continues a finished one."""
-
 from __future__ import annotations
 
-import json
+import pytest
 
-from dira import config, loop, memory
-from dira.core import place
-from dira.memory import Memory
+from dira import config, loop
 from dira.run import Run
 from tests.fixtures.fake_cli import install
+from tests.fixtures.synthetic_run import make_run
 
 
-def test_set_brief_replaces_the_brief_in_the_next_prompt(synthetic_run):
-    mem = Memory(synthetic_run.root)
-    mem.set_brief("Water is dark blue; fields are yellow.")
-    ds = synthetic_run.pipeline.dataset
-    text = "\n".join(memory.briefing(mem, "j0_00", ds, lambda lon, lat: []))
-    assert "Water is dark blue" in text and len(mem.of_kind("brief")) == 2
-
-
-def keys(df) -> set[tuple[float, float]]:
-    return {place(a, b) for a, b in zip(df["lon"], df["lat"])}
-
-
-def test_continue_from_carries_labels_and_notes(synthetic_run, tmp_path, monkeypatch):
-    install(tmp_path, monkeypatch.setenv)
-    p = synthetic_run
-    loop.run(p, 1)
-    Memory(p.root).add("note", "", "user", 1, "The north road is built, not field.")
-    Memory(p.root).retract(Memory(p.root).add("note", "", "user", 1, "Ignore the lake."))
-    before = p.active_labels()
-
-    cfg = config.load(p.snapshot.project_dir)
-    # two labelers a round: the carried labels alone exceed what the new run labels
-    new = {"name": "s2", "continue_from": str(p.root), "labelers": 2}
-    config.save(cfg.project_dir, project=new)
+def follow(cfg, **project):
+    config.save(cfg.project_dir, project=project)
     cfg = config.load(cfg.project_dir)
     loop.create(cfg.run_root, cfg)
-    q = Run(cfg.run_root)
+    return Run(cfg.run_root)
 
+
+def test_continue_from_carries_labels_and_notes_into_a_run_that_maps(tmp_path, world, monkeypatch):
+    install(tmp_path, monkeypatch.setenv, FAKE_NOTE="1")
+    p = make_run(tmp_path, world, labelers=3)
+    cfg = config.load(p.snapshot.project_dir)
+    with pytest.raises(ValueError, match="no labels"):
+        follow(cfg, name="early", continue_from=str(p.root))
+    assert not (cfg.run_root.parent / "early").exists()
+
+    loop.run(p, 1)
+    before = p.labels()
+    assert before["label"].notna().sum() == 3 and before["label"].isna().sum() == 3
+    q = follow(cfg, name="s2", continue_from=str(p.root), labelers=2)
     after = q.labels()
-    assert keys(after) == keys(before) and (after["iteration"] == 0).all()
-    assert after["job"].str.startswith(f"{p.root.name}:").all()
-    mem = Memory(q.root)
-    assert any("north road" in x.text for x in mem.notes())
-    assert not any("lake" in x.text for x in mem.notes())
-    assert mem.tasks() and not mem.tasks("open")
+    assert [g.wkb for g in after["geometry"]] == [g.wkb for g in before["geometry"]]
+    assert after["label"].tolist() == before["label"].tolist()
+    assert after["note"].tolist() == before["note"].tolist()
+    assert (after["job"] == p.root.name + ":" + before["job"]).all()
+    assert (after["id"] == p.root.name + ":" + before["id"]).all()
+    assert (after["iteration"] == 0).all()
 
-    r = loop.iterate(q)  # nothing left to label at iteration 0: it trains on the carried labels
-    assert r["label"]["n"] == 0 and r["train"]["n_labels"] == len(after)
-    assert q.settings["n_max"] == q.settings["batch_size"] * q.settings["max_iters"] + len(after)
+    r = loop.iterate(q)
+    assert r["label"]["n"] == 2 and r["label"]["committed"] == 2
+    assert r["train"]["n_labels"] == 5 and q.labels()["label"].notna().sum() == 5
     assert not r["stop"]["stop"], r["stop"]["reason"]
 
-    # a donor over another region: its labels carry over, its notes (quadtree paths) do not
-    meta = json.loads((p.root / "run.json").read_text())
-    meta["bounds"] = [b + 1000.0 for b in meta["bounds"]]
-    (p.root / "run.json").write_text(json.dumps(meta))
-    config.save(cfg.project_dir, project={"name": "s3"})
-    cfg = config.load(cfg.project_dir)
-    loop.create(cfg.run_root, cfg)
-    elsewhere = Run(cfg.run_root)
-    assert keys(elsewhere.labels()) == keys(before)
-    assert not any("north road" in x.text for x in Memory(elsewhere.root).notes())
-
-
-def test_a_failed_continue_from_leaves_no_run(synthetic_run):
-    p = synthetic_run
-    cfg = config.load(p.snapshot.project_dir)
-    config.save(cfg.project_dir, project={"name": "s2", "continue_from": str(p.root)})
-    cfg = config.load(cfg.project_dir)
-    try:
-        loop.create(cfg.run_root, cfg)  # the donor has no labels yet
-    except ValueError as exc:
-        assert "no labels" in str(exc)
-    else:
-        raise AssertionError("create should fail")
-    assert not cfg.run_root.exists()
+    first, *rest = p.meta["classes"]
+    with pytest.raises(ValueError, match="classes differ"):
+        follow(cfg, name="s3", continue_from=str(p.root), classes=[*rest, first])
+    assert not (cfg.run_root.parent / "s3").exists()

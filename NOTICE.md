@@ -19,15 +19,22 @@ outside this repository.
 - The Microsoft logo and the AI for Good Lab lockup are Microsoft trademarks. See the README's
   Trademarks section.
 
-## `docs/assets/dira-labeling.gif` and `docs/assets/dira-judge.webp`
+## `docs/assets/dira-labeling.gif`
 
 - Imagery: USDA National Agriculture Imagery Program (NAIP), Talbot County, Maryland, 2013. Public
   domain.
 
+## Data that the e2e cases read
+
+The repository holds no imagery or labels for these cases. `e2e/fetch.py` reads them at run time.
+
+- `chesapeake`: USDA NAIP imagery (public domain) and the 1 m land cover of the Chesapeake
+  Conservancy Conservation Innovation Center, as published on
+  [LILA](https://lila.science/datasets/chesapeakelandcover). Follow its terms there.
+- `cdl`: Sentinel-2 composites, which contain modified Copernicus Sentinel data 2025, and the USDA
+  NASS Cropland Data Layer (public domain).
+
 ## Services and dependencies
 
 - Python dependencies are installed from PyPI under their own licenses and are not redistributed
-  here. `uv.lock` lists them.
-- The diagnostics report (`dira/diagnostics.html`) loads [Leaflet](https://leafletjs.com)
-  (BSD-2-Clause) from unpkg and shows Esri World Imagery basemap tiles, subject to Esri's terms of
-  use.
+  here. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists them with their licenses.

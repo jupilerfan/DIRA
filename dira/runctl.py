@@ -1,13 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The detached run: `start` spawns `dira run` in its own session, `status` reads progress.json
-(long-polling until the next iteration lands), `stop` kills the process group.
-
-A worker holds an exclusive `flock` on run.lock for its whole life. `start` takes the lock
-before it checks or spawns anything and hands the open descriptor to the child, so two starts
-cannot both spawn; "running" means the lock is held, not that a number in run.pid is alive."""
-
 from __future__ import annotations
 
 import fcntl
@@ -21,19 +14,17 @@ from pathlib import Path
 
 from dira.config import Config
 from dira.core import write_atomic
-from dira.run import Run, is_run
+from dira.run import Run, is_run, load_pipeline
 
 PID, LOG, LOCK = "run.pid", "run.log", "run.lock"
-LAST = "LAST"  # under dira/runs: the name of the run started last, a trial or the big run
+LAST = "LAST"
 POLL_S = 0.5
 
 
-_HELD: list = []  # the lock a foreground worker keeps open for the rest of its life
+_HELD: list = []
 
 
 def lock(root: Path):
-    """The run's exclusive lock as an open file, or None when another process holds it. The
-    lock lasts as long as the file stays open, in this process or a child that inherits it."""
     f = (root / LOCK).open("a")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -44,7 +35,6 @@ def lock(root: Path):
 
 
 def locked(root: Path) -> bool:
-    """Whether a worker holds this run's lock."""
     if not (root / LOCK).exists():
         return False
     f = lock(root)
@@ -55,7 +45,6 @@ def locked(root: Path) -> bool:
 
 
 def hold(root: Path) -> bool:
-    """Take the run's lock for the rest of this process and record its pid; False when held."""
     f = lock(root)
     if f is None:
         return False
@@ -72,8 +61,6 @@ def _wait(root: Path, seconds: float) -> bool:
 
 
 def _signal(pid: int, sig: int) -> None:
-    """Signal the worker; its whole group only when it leads one (a detached start), so a
-    foreground worker's shell is never signaled."""
     try:
         if os.getpgid(pid) == pid:
             os.killpg(pid, sig)
@@ -92,8 +79,6 @@ def read_pid(root: Path) -> int | None:
 
 
 def live(root: Path) -> bool:
-    """A worker holds the run's lock and has not marked it finished, stopped or failed: one
-    that wrote its end mark holds the lock a moment longer while it exits."""
     if not locked(root):
         return False
     if not is_run(root):
@@ -103,25 +88,18 @@ def live(root: Path) -> bool:
 
 
 def current(cfg: Config) -> tuple[str, Path]:
-    """The run `status` and `stop` follow: the one started last, else the configured one."""
     runs = cfg.run_root.parent
     name = ((runs / LAST).read_text().strip() if (runs / LAST).exists() else "") or cfg.name
     return name, runs / name
 
 
-def start(
-    cfg: Config, iters: int | None = None, env: dict[str, str] | None = None, fresh: bool = False
-) -> dict:
-    """Start or resume the run of `cfg` detached; `fresh` deletes an idle run of that name and
-    its outputs first, as every trial does."""
+def start(cfg: Config, iters: int | None = None, fresh: bool = False) -> dict:
     root = cfg.run_root
     other, other_root = current(cfg)
-    if other_root != root and live(other_root):  # status and stop follow one run at a time
+    if other_root != root and live(other_root):
         raise RuntimeError(f"run '{other}' is live: stop() it first")
     if fresh and is_run(root):
-        from dira import pipelinefile
-
-        pipelinefile.load_pipeline(cfg)  # a pipeline that does not load keeps the last run
+        load_pipeline(cfg)
         held = lock(root)
         if held is None:
             raise RuntimeError(f"run '{cfg.name}' is running; call status or stop")
@@ -132,10 +110,10 @@ def start(
     held = lock(root)
     if held is None:
         raise RuntimeError(f"already running (pid {read_pid(root)}); call status or stop")
-    with held:  # the child inherits the locked descriptor; closing ours leaves it held
+    with held:
         resumed = is_run(root)
         if not resumed:
-            from dira import loop  # the loop's imports (sklearn, pandas) stay off the status path
+            from dira import loop
 
             loop.create(root, cfg)
         run = Run(root)
@@ -156,7 +134,6 @@ def start(
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
                 pass_fds=(held.fileno(),),
-                env=env,  # None: this process's own
             )
         write_atomic(root / PID, str(proc.pid))
         write_atomic(root.parent / LAST, cfg.name)
@@ -173,6 +150,83 @@ def start(
     }
 
 
+def run_state(exists: bool, running: bool, prog: dict) -> str:
+    if not exists:
+        return "not_started"
+    for key, state in (("finished", "done"), ("stopped", "stopped"), ("error", "failed")):
+        if prog.get(key):
+            return state
+    return "running" if running else "crashed"
+
+
+def latest(run) -> dict | None:
+    done = run.finished()
+    rows = [r for r in run.history() if r["iteration"] in done]
+    if not rows:
+        return None
+    summary = rows[-1]
+    t = summary["iteration"]
+    before = rows[-2]["n_labels"] if len(rows) > 1 else 0
+    return {
+        "iteration": t,
+        "labels_added": int(summary.get("n_labels") or 0) - int(before or 0),
+        "n_labels": summary.get("n_labels"),
+        "changed": summary.get("changed"),
+        "mean_uncertainty": summary.get("mean_uncertainty"),
+        "tokens": run.tokens(t),
+        "usd": round(run.spent_usd(t), 2),
+    }
+
+
+def next_step(state: str, trial: bool, outputs: list[str]) -> str:
+    if state == "not_started":
+        return "run(trial=true)"
+    if state == "running":
+        return "status(wait=true)"
+    if state == "done":
+        shown = "labels and map" if any(o.endswith("map.tif") for o in outputs) else "labels"
+        return (
+            f"show the trial's {shown}, and on a yes call run()"
+            if trial
+            else ("summarize report.md" if outputs else "run() to resume")
+        )
+    if state == "failed":
+        return "fix pipeline.py, then run(trial=true)" if trial else "run() to resume"
+    return "run(trial=true)" if trial else "run() to resume"
+
+
+def status_reply(name: str, root: Path, prog: dict, running: bool, log: list[str]) -> dict:
+    from dira import export
+
+    exists = is_run(root)
+    state = run_state(exists, running, prog)
+    out: dict = {"run": name, "state": state}
+    if not exists:
+        return out | {"next": next_step(state, False, [])}
+    run = Run(root)
+    out_dir = Path(run.meta["out_dir"])
+    outputs = [str(p) for p in (out_dir / f for f in export.FILES.values()) if p.exists()]
+    out |= {
+        "iteration": int(prog.get("iterations_done", 0)),
+        "of": int(run.settings["max_iters"]),
+        "latest": latest(run),
+        "tokens": run.tokens(),
+        "usd": round(run.spent_usd(), 2),
+    }
+    if state in ("running", "crashed"):
+        out["stage"] = prog.get("stage")
+    if state in ("done", "stopped"):
+        out["reason"] = prog.get("reason") or state
+    if state == "failed":
+        out["error"] = prog.get("error")
+    if state in ("failed", "crashed"):
+        out["log"] = log
+    if outputs:
+        out["outputs"] = outputs
+    out["next"] = next_step(state, bool(run.snapshot.project.get("trial")), outputs)
+    return out
+
+
 def tail(path: Path, n: int = 10) -> list[str]:
     if not path.exists():
         return []
@@ -180,13 +234,9 @@ def tail(path: Path, n: int = 10) -> list[str]:
 
 
 def status(cfg: Config, wait: bool = False, timeout_s: float = 110.0) -> dict:
-    """The run started last: one state and its latest iteration. With `wait`, return when an
-    iteration finishes, the run ends, or `timeout_s` passes."""
-    from dira import summary
-
     name, root = current(cfg)
     if not is_run(root):
-        return summary.status_reply(name, root, {}, False, [])
+        return status_reply(name, root, {}, False, [])
     run = Run(root)
     before = run.read_progress().get("iterations_done", 0)
     t0 = time.time()
@@ -198,13 +248,13 @@ def status(cfg: Config, wait: bool = False, timeout_s: float = 110.0) -> dict:
         if not wait or moved or done or not running or time.time() - t0 >= timeout_s:
             break
         time.sleep(POLL_S)
-    return summary.status_reply(name, root, prog, running, tail(root / LOG))
+    return status_reply(name, root, prog, running, tail(root / LOG))
 
 
 def stop(cfg: Config, grace_s: float = 10.0) -> dict:
     root = current(cfg)[1]
     pid = read_pid(root)
-    if pid is None or not locked(root):  # a pid without the lock is never signaled
+    if pid is None or not locked(root):
         return {"stopped": False, "note": "no live run"} | status(cfg)
     _signal(pid, signal.SIGTERM)
     if not _wait(root, grace_s):

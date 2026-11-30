@@ -1,12 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The contract between the loop and a user's pipeline: `Pipeline` composes the `Dataset`s the
-agents read, the `Encoder` that sets the map's pixels and describes them, the `Trainer` that
-learns the map and the `Sampler`s that pick where to label next. Without an encoder and trainer
-a run makes no map and only labels what its samplers pick, such as given places with
-`dira.samplers.Sites`."""
-
 from __future__ import annotations
 
 import json
@@ -19,10 +13,22 @@ from typing import Any
 
 import numpy as np
 
-from dira.annotator import Annotator, Classify
-from dira.dataset import PLACE_DECIMALS, Dataset, place  # noqa: F401  (re-exported)
-from dira.layout import Layout
+from dira.dataset import Dataset
+from dira.layout import Box, Layout
 from dira.samplers import Sampler
+
+DEFAULT_COLORS = [
+    "#1f77b4",
+    "#2ca02c",
+    "#bcbd22",
+    "#8c564b",
+    "#7f7f7f",
+    "#e377c2",
+    "#17becf",
+    "#ff7f0e",
+    "#9467bd",
+    "#d62728",
+]
 
 
 class Encoder(ABC):
@@ -43,8 +49,10 @@ class Encoder(ABC):
     window at a label that lies outside them.
 
     Optionally override `windows(iteration, rng)`: the windows an iteration encodes and predicts,
-    every window of the layout by default. Return fewer to keep iterations fast on a large map,
-    e.g. a fresh random set each iteration. Samplers pick from what the iteration mapped.
+    every window of the layout by default. DIRA maps only the ones that hold part of the run's
+    region, and leaves pixels outside the region empty. Return fewer to keep iterations fast on a
+    large map, e.g. a fresh random set each iteration. Samplers pick from what the iteration
+    mapped.
 
     PyTorch must never load in the main DIRA process (its OpenMP clashes with scikit-learn's):
     run such an encoder as a `python -m ...` command that writes a `.npy` file, and serve the
@@ -57,45 +65,54 @@ class Encoder(ABC):
     def encode(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray: ...
 
     def windows(self, iteration: int, rng: np.random.Generator) -> list[tuple[int, int, int, int]]:
-        """(row0, col0, rows, cols) of the windows to map this iteration: every one."""
         return self.layout.windows()
 
 
 class Trainer(ABC):
     """
-    Provide `fit(X, y, w) -> model`. The model must provide `predict_proba(X) -> (n, k)`, returning
-    one probability per sample and class.
+    Provide `fit(labels, encoder) -> model`. The model must provide `predict_proba(F) -> (n, k)`
+    for rows `F` of the encoder's features, `(n, d)`: one probability per row and class, with one
+    column for each class in `Pipeline.classes` order, also for classes the labels do not have
+    yet.
 
-    The `y` array contains consecutive class codes from 0 to k-1 for the classes present in this
-    fit. The `w` array contains one weight per sample: the class-balance weight multiplied by the
-    labeler's confidence.
+    `labels` is a pandas DataFrame of every label so far, oldest first, one row per shape:
+    `geometry` (a shapely Point or Polygon in WGS84 lon/lat), `label` (the class name),
+    `code` (its index in `Pipeline.classes`), `note`, `attributes` (a JSON object), `job`
+    and `iteration`. A place can hold several labels; decide which count, for example the
+    newest. Turning labels into training rows is the Trainer's own code: a point can stand for
+    the map pixel under it, a polygon for the pixels inside it, a sample of them, or one row.
+    Weight the rows, or not, as the task needs.
 
-    To use a scikit-learn classifier, return `clf.fit(X, y, sample_weight=w)` from `fit`.
+    `encoder` is the pipeline's encoder: `encoder.layout.pixels(lon, lat)` gives the flat map
+    pixel of each place (-1 off the map), `divmod(flat, encoder.layout.width)` its row and column,
+    and `encoder.encode(row0, col0, rows, cols)` the features of a window. The loop fits once per
+    iteration, after it encodes the windows it maps, and pickles the model into the run: define
+    its class at module level.
     """
 
     @abstractmethod
-    def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray) -> Any: ...
+    def fit(self, labels: Any, encoder: Encoder) -> Any: ...
 
 
 @dataclass
 class Pipeline:
     name: str
     classes: list[str]
-    datasets: list[Dataset]  # what `read` serves; the first is the pipeline's own imagery
-    encoder: Encoder | None = None  # with the trainer, or neither: a run that only labels
+    datasets: list[Dataset]
+    encoder: Encoder | None = None
     trainer: Trainer | None = None
-    samplers: list[Sampler] = field(default_factory=list)  # asked in order; picks fill the batch
+    samplers: list[Sampler] = field(default_factory=list)
     colors: list[str] = field(default_factory=list)
-    annotator: Annotator = field(default_factory=Classify)  # what a labeler makes of its task
-    # the side of the square a labeler labels, in meters, the same for every dataset; None (set
-    # to the encoder's map pixel width on init) needs an encoder
     unit_m: float = None  # ty: ignore[invalid-assignment]
+    region: Box = None  # ty: ignore[invalid-assignment]
 
     def __post_init__(self):
         if (self.encoder is None) != (self.trainer is None):
             raise ValueError("set both an encoder and a trainer, or neither to only label")
+        if not self.classes or (self.makes_map and len(self.classes) < 2):
+            raise ValueError("give at least one class, or at least two classes for a map")
         if not self.samplers:
-            raise ValueError("nothing to label: give samplers, e.g. dira.samplers.Sites(points)")
+            raise ValueError("nothing to label: give samplers, e.g. a dira.Sampler of your own")
         if self.unit_m is None:
             if self.encoder is None:
                 raise ValueError("give unit_m, the side of the labeled square: there is no encoder")
@@ -103,23 +120,36 @@ class Pipeline:
         self.unit_m = float(self.unit_m)
         if not self.unit_m > 0:
             raise ValueError(f"unit_m must be more than 0: {self.unit_m}")
+        if not isinstance(self.region, Box):
+            raise ValueError("give region as a Box(crs, bounds): the area to label and map")
+        self.region.require_meters()
+        if not self.datasets:
+            raise ValueError("give at least one dataset")
 
     @property
     def makes_map(self) -> bool:
         return self.trainer is not None
 
     def codes(self) -> dict[str, int]:
-        """Lower-cased class names to the class code an answer is stored as."""
         return {c.lower(): i for i, c in enumerate(self.classes)}
 
     @property
     def dataset(self) -> Dataset:
-        """The pipeline's own imagery: the region and views come from it."""
         return self.datasets[0]
 
 
+def colors_for(classes: list[str], colors: list[str] | None) -> list[str]:
+    cols = colors if colors and len(colors) >= len(classes) else DEFAULT_COLORS
+    return [cols[i % len(cols)] for i in range(len(classes))]
+
+
+def palette(classes: list[str], colors: list[str] | None) -> np.ndarray:
+    from PIL import ImageColor
+
+    return np.array([ImageColor.getrgb(c) for c in colors_for(classes, colors)], dtype=np.uint8)
+
+
 def read_json(path: Path, default=None):
-    """The JSON object in `path`, or `default` when the file is missing."""
     path = Path(path)
     return json.loads(path.read_text()) if path.exists() else default
 
@@ -131,20 +161,4 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 def part_path(path: Path) -> Path:
-    """A temp name beside `path` for a large file written then `os.replace`d into place; the
-    process and thread ids keep concurrent writers apart."""
     return path.with_name(f"{path.stem}.{os.getpid()}-{threading.get_ident()}.part{path.suffix}")
-
-
-def evict_oldest(files, budget: float) -> int:
-    """Delete the files read longest ago until the rest fit `budget` bytes; `files` holds
-    (mtime, size, path). Returns the bytes left."""
-    total = sum(f[1] for f in files)
-    if total <= budget:
-        return total
-    for _, size, path in sorted(files, key=lambda f: f[0]):
-        if total <= budget:
-            break
-        Path(path).unlink(missing_ok=True)  # an open handle keeps reading the unlinked file
-        total -= size
-    return total

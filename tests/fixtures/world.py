@@ -1,52 +1,21 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""A synthetic world for the quickstart and the tests: four smooth land-cover regions whose hue
-follows the class, written as a small georeferenced GeoTIFF, and a ready dira/ project for it."""
-
 from __future__ import annotations
 
 from pathlib import Path
 
 import numpy as np
 
-from dira import config
+from dira import Box, config
 from dira.config import Config
 
 CLASSES = ["water", "forest", "field", "built"]
 COLORS = ["#1f77b4", "#2ca02c", "#bcbd22", "#7f7f7f"]
 HUES = np.array([[40, 90, 200], [40, 160, 60], [200, 190, 80], [150, 150, 150]], dtype=np.float32)
-PX = 4  # pixels per truth unit
+PX = 4
 UNIT_M = 10.0
-PIPELINE = '''"""The demo world: its GeoTIFF, pixel statistics, a random forest, three samplers."""
-
-from dira import Pipeline
-from dira_examples.encoders.pixels import PixelStatsEncoder
-from dira_examples.raster import RasterDataset
-from dira_examples.samplers.judge import JudgeSampler
-from dira_examples.samplers.disagreement import DisagreementSampler
-from dira_examples.samplers.uncertainty import UncertaintySampler
-from dira_examples.trainers import RandomForestTrainer
-
-
-def build(cfg) -> Pipeline:
-    p = cfg["project"]
-    data = RasterDataset(
-        cfg.image,
-        description=p.get("description", ""),
-        stretch=p.get("stretch"),
-        cache_dir=cfg.cache_dir,
-    )
-    return Pipeline(
-        name=cfg.name,
-        classes=list(p["classes"]),
-        colors=list(p.get("colors", [])),
-        datasets=[data],
-        encoder=PixelStatsEncoder(data, pixel_m=p.get("unit_m")),  # also the labeled square
-        trainer=RandomForestTrainer(n_estimators=300),
-        samplers=[JudgeSampler(), DisagreementSampler(), UncertaintySampler()],
-    )
-'''
+PIPELINE = (Path(__file__).resolve().parents[2] / "examples/pipelines/geotiff.py").read_text()
 DESCRIPTION = "Synthetic color image: four smooth land-cover regions whose hue follows the class."
 
 
@@ -96,22 +65,30 @@ def make_world(
 def write_project(
     project_dir: Path, image: Path, labelers: int = 8, max_iters: int = 3, test: bool = False
 ) -> Config:
+    import rasterio
+
     project_dir = Path(project_dir)
+    with rasterio.open(image) as src:
+        region = Box(src.crs, src.bounds).as_dict()
     config.save(
         project_dir,
         project={
             "name": "demo",
             "imagery": [str(Path(image).resolve())],
+            "region": region,
             "description": DESCRIPTION,
             "classes": CLASSES,
             "colors": COLORS,
             "unit_m": UNIT_M,
-            "stretch": [0, 255],
             "labelers": int(labelers),
             "max_iters": int(max_iters),
         },
     )
     cfg = config.load(project_dir)
-    trees = 50 if test else 300
-    cfg.pipeline_path.write_text(PIPELINE.replace("n_estimators=300", f"n_estimators={trees}"))
+    trainer = (
+        'RandomForestTrainer(p["classes"], n_estimators=50)'
+        if test
+        else 'RandomForestTrainer(p["classes"])'
+    )
+    cfg.pipeline_path.write_text(PIPELINE.replace('RandomForestTrainer(p["classes"])', trainer))
     return cfg

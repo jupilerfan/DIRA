@@ -1,10 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Claude Code: `claude -p` with a stream-json transcript, native structured output through
-`--json-schema`, MCP tools named `mcp__<server>__<tool>`; a job's one image is read with `Read`;
-`WebSearch` and `WebFetch` for every job."""
-
 from __future__ import annotations
 
 import json
@@ -16,10 +12,9 @@ from dira.agents.runner import (
     Job,
     ParsedAttempt,
     compose_prompt,
-    retryable_text,
     startup_text,
 )
-from dira.agents.runners.base import Runner, effort_level, write_mcp_json
+from dira.agents.runners import Runner, effort_level, write_mcp_json
 
 WEB_TOOLS = ("WebSearch", "WebFetch")
 
@@ -28,9 +23,7 @@ class ClaudeRunner(Runner):
     name = "claude"
     exe = "claude"
     default_model = "sonnet"
-
-    def namespaced(self, tool: str) -> str:
-        return f"mcp__{MCP_NAME}__{tool}"
+    prefix = f"mcp__{MCP_NAME}__"
 
     def prompt(self, job: Job) -> str:
         body = compose_prompt(job.prompt, job.schema)
@@ -51,7 +44,7 @@ class ClaudeRunner(Runner):
         cmd += ["--json-schema", json.dumps(job.schema)]
         cmd += ["--no-session-persistence", "--disable-slash-commands"]
         cmd += ["--permission-mode", "dontAsk", "--permission-prompts", "none"]
-        if os.environ.get("ANTHROPIC_API_KEY"):  # --bare reads only the API key, never OAuth
+        if os.environ.get("ANTHROPIC_API_KEY"):
             cmd += ["--bare"]
         cmd += ["--strict-mcp-config"]
         tools = list(WEB_TOOLS) if job.web else []
@@ -90,12 +83,6 @@ class ClaudeRunner(Runner):
             p.tool_failure = mcp_failure(events)
         elif job.mcp is None and job.image is not None and answered and not read_sheet(events):
             p.tool_failure = "never read the attached image"
-        retries = " ".join(
-            str(d.get("error", ""))
-            for d in events
-            if d.get("type") == "system" and d.get("subtype") == "api_retry"
-        )
-        p.retryable = retryable_text(stderr, p.text, retries) or "server_error" in retries
         p.startup = result is None and code != 0 and startup_text(stderr)
         return p
 

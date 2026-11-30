@@ -1,19 +1,14 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The default encoder: per-band mean and standard deviation inside each map pixel (a square of
-`px` input pixels, the whole number nearest `pixel_m` wide; one input pixel by default), plus the
-mean of the pixel means over its 3 x 3 neighbourhood. Exact statistics, read window by window, no
-torch. Every plane of the raster is a band here, so a time stack yields the whole series per
-pixel."""
-
 from __future__ import annotations
 
+import math
 import warnings
 
 import numpy as np
 
-from dira import Encoder
+from dira import Box, Encoder, Layout
 from dira_examples.raster import PIXEL_STATS, RasterDataset, map_px_for
 
 
@@ -21,16 +16,18 @@ class PixelStatsEncoder(Encoder):
     def __init__(self, dataset: RasterDataset, pixel_m: float | None = None):
         self.ds = dataset
         self.px = map_px_for(dataset.res, pixel_m)
-        self.layout = dataset.layout(self.px)
+        t = dataset.transform
+        self.layout = Layout.over(dataset.crs, dataset.bounds, self.px * math.hypot(t.a, t.d))
 
     def encode(self, row0: int, col0: int, rows: int, cols: int) -> np.ndarray:
-        """(rows * cols, 3 * planes) features of a window of map pixels, row-major, from the
-        window and one map pixel of halo."""
-        ds, px = self.ds, self.px
+        px, t = self.px, self.layout.transform
+        west, north = t * (col0 - 1, row0 - 1)
+        east, south = t * (col0 + cols + 1, row0 + rows + 1)
+        box = Box(self.layout.crs, (west, south, east, north))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            v = ds.box(row0 - 1, col0 - 1, rows + 2, cols + 2, px)
-            nb = v.shape[0]
+            v, _ = self.ds.read(box, width=(cols + 2) * px, height=(rows + 2) * px)
+            nb = v.shape[0] * v.shape[1]
             v = v.reshape(nb, rows + 2, px, cols + 2, px)
             mean = np.nanmean(v, axis=(2, 4)).astype(np.float32)
             std = np.nanstd(v[:, 1:-1, :, 1:-1, :], axis=(2, 4)).astype(np.float32)
@@ -45,6 +42,6 @@ class PixelStatsEncoder(Encoder):
             near = np.where(count > 0, total / count, np.nan)
         out = np.concatenate([mean[:, 1:-1, 1:-1], std, near], axis=0)
         out = out.reshape(PIXEL_STATS * nb, rows * cols).T.astype(np.float32)
-        empty = np.isnan(mean[:, 1:-1, 1:-1]).all(0).ravel()  # no imagery under the pixel
+        empty = np.isnan(mean[:, 1:-1, 1:-1]).all(0).ravel()
         out[empty] = np.nan
         return out

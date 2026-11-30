@@ -1,85 +1,54 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The labeler prompt, in sections: the run's purpose, the task, what to answer (the pipeline's
-annotator) and how to work."""
-
 from __future__ import annotations
 
-from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from dira.core import Pipeline
+if TYPE_CHECKING:
+    from dira.core import Pipeline
+    from dira.samplers import Pick
 
-READ_RULE = (
-    "Your task above gives your view's path and, when it has one, your site's lon and lat.\n"
-    "`read` names a place on every call: lon and lat, or a path. A path alone moves you to that "
-    "view and shows it (drop digits to zoom out, add one to zoom in); a path with x and y, "
-    "percent from the left and top of that view, reads that spot. Any dataset reads either way.\n"
-)
-TASK_RULE = (
-    "Your task may carry a hint from the sampler that posted it: what to look for. A task at a "
-    "labeled location lists its earlier labels.\n"
-)
-REGION_RULE = (
-    "Your task has no site yet: it names a region, its view. Move through views inside it to "
-    "find a place that fits the task, then pin your site with `pin`, giving `x` and `y` as "
-    "percent from the left and top of the latest view (the pin must fall inside the region); "
-    "label the site at the lon and lat of the reply.\n"
-)
+SCHEMA = {"type": "object", "properties": {"summary": {"type": "string"}}}
 WEB_RULE = (
     "You may search and fetch the web for context: the region, the season, crop calendars, and "
     "how each class looks here. The imagery decides the label; never label from the web alone.\n"
 )
-MEMORY_RULE = (
-    "Whenever you need more context, `read_memory` with a `path` shows every note and task at "
-    "that view, above it and inside it; plain, it refreshes the brief and your task above and "
-    "adds the labels each view holds and the newest notes.\n"
-)
-NOTE_RULE = (
-    "At the end, if you learned a rule, test or view that helps agents labeling other "
-    'locations, `write_memory` it with the `path` it applies to ("" for the whole region). '
-    "A description of your own location is not one: its values and decision belong in your "
-    "answer."
-)
-
-
-@dataclass(frozen=True)
-class Capability:
-    tools: tuple[str, ...]  # added to the run's tool server
-    rule: str  # added to the labeler prompt
-
-
-# what a labeler may do beyond reading and labeling, chosen in [labeler] capabilities;
-# "web" adds the CLI's own web tools (`Job.web`)
-CAPABILITIES = {
-    "web": Capability((), WEB_RULE),
-    "memory": Capability(("read_memory",), MEMORY_RULE),
-    "notes": Capability(("write_memory",), NOTE_RULE),
-}
-# the capabilities each agent role can have, all on by default; a sampler's `ask` job has no
-# DIRA tools, so only the web
-ROLES = {"labeler": tuple(CAPABILITIES), "sampler": ("web",)}
+ROLES = {"labeler": ("web",), "sampler": ("web",)}
 
 
 def labeler(
     pipeline: Pipeline,
-    briefing: str,
-    region: bool = False,
-    capabilities: tuple[str, ...] = tuple(CAPABILITIES),
+    pick: Pick,
+    brief: str,
+    capabilities: tuple[str, ...] = ("web",),
+    image_budget: int | None = None,
 ) -> str:
-    """The prompt of a labeler whose task `briefing` gives: a map only when the pipeline makes
-    one; the annotator's instructions; the region rule only for a task without a site (`region`),
-    the one job that gets `pin`; a capability's rule only when the run has it."""
-    purpose = (
-        f"so that we build an excellent map of {pipeline.name}"
-        if pipeline.makes_map
-        else f"for {pipeline.name}"
+    purpose = f"to build an excellent map of {pipeline.name}" if pipeline.makes_map else ""
+    hint = f"\nThe sampler that picked it says: {pick.hint.strip()}" if pick.hint.strip() else ""
+    rules = (
+        "Your first view is centered on your pick: read with no arguments shows it. Decide from "
+        "it; read more (zoom, other dates or bands) only if it does not settle the class.\n"
+        "Label your pick with draw: a point at the pick's x, y from the latest caption, or a "
+        "polygon around the patch of one class that holds it. A job that does not label its "
+        "pick fails.\n"
+        f"Every label is one of the classes: {', '.join(pipeline.classes)}. Choose the class that "
+        "fits best; there is no unknown.\n"
+        "Then answer. Draw a note (no label) only if you learned a rule that helps label other "
+        "places.\n"
     )
-    rules = READ_RULE + TASK_RULE + (REGION_RULE if region else "")
-    rules += "".join(c.rule for name, c in CAPABILITIES.items() if name in capabilities)
+    if "web" in capabilities:
+        rules += WEB_RULE
+    if image_budget is not None:
+        rules += (
+            f"Image budget for this task: {image_budget} images. This is the most, not a target. "
+            "Each image reply from read costs one; tables and draw cost none.\n"
+        )
     return (
-        f"Correctly annotate one task {purpose}.\n\n"
-        f"{briefing}\n\n"
-        "# What to answer\n" + pipeline.annotator.instructions(pipeline) + "\n"
-        "# How to work\n" + rules
+        f"Label one place{' ' + purpose if purpose else ''}.\n\n"
+        f"# Brief\n{brief.strip() or 'No brief: work from the imagery.'}\n\n"
+        f"# Your pick\nlon {pick.lon:.6f}, lat {pick.lat:.6f}: the {pipeline.unit_m:g} m square "
+        f"outlined in red on every image.{hint}\n\n"
+        f"# How to work\n{rules}\n"
+        "When you are done, answer with a one-line summary of what you labeled."
     )

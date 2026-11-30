@@ -1,9 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Small GeoTIFFs and Zarr stores for the tests: writers and awkward inputs (non-square with
-nodata, a time stack, a time-by-band cube)."""
-
 from __future__ import annotations
 
 import json
@@ -24,6 +21,7 @@ def write(
     nodata: float | None = None,
     tiled: bool = False,
     descriptions: tuple[str, ...] | None = None,
+    tags: dict[str, str] | None = None,
 ) -> Path:
     path = Path(path)
     count, height, width = data.shape
@@ -43,13 +41,13 @@ def write(
         dst.write(data)
         for i, d in enumerate(descriptions or ()):
             dst.set_band_description(i + 1, d)
+        dst.update_tags(**(tags or {}))
     return path
 
 
 def multiband(
     path: Path, width: int = 300, height: int = 200, nodata: int = 0, seed: int = 1
 ) -> Path:
-    """Four uint16 bands, non-square, a nodata block in the top-left corner."""
     rng = np.random.default_rng(seed)
     data = (rng.random((4, height, width)) * 1000 + 1).astype(np.uint16)
     data[:, : height // 5, : width // 5] = nodata
@@ -70,9 +68,6 @@ def stack(
     descriptions: bool = True,
     tiled: bool = True,
 ) -> Path:
-    """A time-major stack, planes "{date}_b{k}" over `DATES`: the first date misses its top-left
-    quarter and the third a top-left sixteenth, so the second is the clearest; unit values grow
-    by 100 per date."""
     rng = np.random.default_rng(seed)
     data = np.zeros((n_times * n_bands, height, width), dtype=np.uint16)
     for t in range(n_times):
@@ -95,9 +90,6 @@ def stack(
 def zarr(
     path: Path, arrays: dict[str, tuple[tuple[str, ...], np.ndarray, dict]], epsg: int = 32618
 ) -> Path:
-    """A Zarr v3 store written by hand, as GDAL reads it: a group of uncompressed arrays of one
-    chunk each, `name: (dimension names, values, attributes)`. Arrays over "y" and "x" carry the
-    CRS in GDAL's `_CRS` attribute; "x" and "y" arrays of pixel centres place them."""
     path = Path(path)
     path.mkdir(parents=True)
     (path / "zarr.json").write_text(json.dumps({"zarr_format": 3, "node_type": "group"}))
@@ -123,8 +115,6 @@ def zarr(
 
 
 def cube(path: Path, n_times: int = 2, n_bands: int = 3, width: int = 5, height: int = 4) -> Path:
-    """A Zarr store laid out like a mosaic of composites: one int16 array `data` over (time,
-    band, y, x), 10 m pixels, and the days of its times."""
     data = np.arange(n_times * n_bands * height * width, dtype=np.int16) + 1
     x = 400000.0 + 10.0 * (np.arange(width) + 0.5)
     y = 4300000.0 - 10.0 * (np.arange(height) + 0.5)

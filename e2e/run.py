@@ -1,14 +1,7 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Run one end-to-end case on real imagery: cut a fixed box from the staged case data, write a
-DIRA project for it, run the loop with the `dira` CLI as a user would, and report.
-
-    python -m e2e.run chesapeake                     # needs DIRA_E2E_BLOB and DIRA_E2E_SAS
-    python -m e2e.run cdl --fake                     # the tests' fake CLI: no model calls
-
-Exit 1 when the run crashes, a job fails, an output is missing or time runs out, and when a
-reference run (the default settings) scores under the case's floors."""
+"""Run one end-to-end case on real imagery and report how it went."""
 
 from __future__ import annotations
 
@@ -20,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from dira import config, runctl, summary
+from dira import Box, config, runctl
 from dira.core import read_json
 from e2e import fetch, report
 from e2e.cases import CASES, REFERENCE, Case
@@ -29,6 +22,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def write_project(case: Case, args, home: Path, name: str, imagery: Path) -> None:
+    import rasterio
+
+    with rasterio.open(imagery) as src:
+        region = Box(src.crs, src.bounds).as_dict()
     config.save(
         home,
         project={
@@ -38,13 +35,20 @@ def write_project(case: Case, args, home: Path, name: str, imagery: Path) -> Non
             "classes": list(case.classes),
             "colors": list(case.colors),
             "unit_m": case.unit_m,
+            "region": region,
             "labelers": args.labelers,
             "max_iters": args.iters,
         },
-        runner={"name": "copilot", "labeler_model": args.model, "effort": args.effort},
+        runner={"name": args.runner, "labeler_model": args.model, "effort": args.effort},
         advanced={"early_stop": False, "timeout_s": args.job_timeout_s, "seed": args.seed},
     )
-    (home / config.BRIEF).write_text(case.brief)
+    brief = case.brief
+    if args.shapes == "polygon":
+        brief += (
+            "\n# How to label\n\nLabel your pick with a polygon: outline the patch of one class "
+            "that holds the red square, a few map pixels across. Draw no points.\n"
+        )
+    (home / config.BRIEF).write_text(brief)
     shutil.copyfile(ROOT / case.pipeline, home / "pipeline.py")
 
 
@@ -63,17 +67,14 @@ def dira(*argv: str, env: dict, log: Path) -> subprocess.CompletedProcess:
 
 
 def wait(run_root: Path, budget_s: float, t0: float, env: dict, log: Path) -> dict:
-    """Wait for the run to end; stop it when `budget_s` has passed since `t0`."""
     done = 0
     while True:
-        running = runctl.locked(
-            run_root
-        )  # before the progress: a worker marks its end, then unlocks
+        running = runctl.locked(run_root)
         prog = read_json(run_root / "progress.json", {})
         if prog.get("iterations_done", 0) > done:
             done = prog["iterations_done"]
             print(f"iter   {done} done                         {time.time() - t0:5.0f} s")
-        state = summary.run_state(True, running, prog)
+        state = runctl.run_state(True, running, prog)
         if state == "crashed":
             return prog | {"error": "the run died without a final state"}
         if state != "running":
@@ -91,16 +92,18 @@ def main() -> int:
     ap.add_argument("--out", type=Path, help="default: e2e-out/<case>-<seed>")
     ap.add_argument("--labelers", type=int)
     ap.add_argument("--iters", type=int)
+    ap.add_argument("--runner", choices=("copilot", "claude", "codex"), default="copilot")
     ap.add_argument("--model")
     ap.add_argument("--effort")
     ap.add_argument("--budget-s", type=float, default=300.0, help="time limit of the loop")
     ap.add_argument("--job-timeout-s", type=float)
     ap.add_argument("--fake", action="store_true", help="the tests' fake Copilot CLI")
+    ap.add_argument("--shapes", choices=("point", "polygon"), default="point")
     ap.set_defaults(**REFERENCE)
     args = ap.parse_args()
     case = CASES[args.case]
     gated = not args.fake and all(getattr(args, k) == v for k, v in REFERENCE.items())
-    name = f"{case.name}-{args.seed}"
+    name = f"{case.name}-{args.seed}" + ("-polygon" if args.shapes == "polygon" else "")
     out = (args.out or ROOT / "e2e-out" / name).resolve()
     if out.exists() and any(out.iterdir()):
         sys.exit(f"{out} is not empty: each run starts fresh")
@@ -108,17 +111,18 @@ def main() -> int:
     home.mkdir(parents=True)
     log = out / "report" / "commands.log"
     log.parent.mkdir(parents=True)
-    # the run and its labelers never get the blob credentials: the imagery is local by then
     env = {k: v for k, v in os.environ.items() if not k.startswith("DIRA_E2E_")} | {
         "PYTHONPATH": str(ROOT / "examples"),
-        "XDG_CONFIG_HOME": str(out / "xdg"),  # never the machine's ~/.config/dira
+        "XDG_CONFIG_HOME": str(out / "xdg"),
         "DIRA_HOME": str(home),
     }
     if args.fake:
         from tests.fixtures import fake_cli
 
         (out / "fake").mkdir()
-        fake_cli.install(out / "fake", env.__setitem__)
+        fake_cli.install(
+            out / "fake", env.__setitem__, FAKE_SHAPE=args.shapes, FAKE_ASK='{"tasks": []}'
+        )
         args.model = ""
 
     times: dict[str, float] = {}
@@ -128,10 +132,12 @@ def main() -> int:
     meta |= {
         "case": case.name,
         "seed": args.seed,
+        "runner": args.runner,
         "model": args.model or "fake",
         "effort": args.effort,
         "labelers": args.labelers,
         "iters": args.iters,
+        "shapes": args.shapes,
         "floors": case.floors if gated else {},
     }
     print(f"box    {case.source} {(case.box[2] - case.box[0]) / 1000:.1f} km   seed {args.seed}")
@@ -154,7 +160,7 @@ def main() -> int:
         else:
             try:
                 prog = wait(home / "runs" / name, args.budget_s, t, env, log)
-            except KeyboardInterrupt:  # the run and its CLI jobs live in their own sessions
+            except KeyboardInterrupt:
                 dira("stop", env=env, log=log)
                 raise
         times["loop"] = time.time() - t

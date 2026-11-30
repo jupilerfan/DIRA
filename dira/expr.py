@@ -1,10 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Band arithmetic for agents: evaluate a whitelisted expression over named band arrays,
-collapse a series with a statistic, parse 1-indexed time selections, and lay out the text table
-the `read` tool returns. No predefined indices live here; the agent writes the formula it wants."""
-
 from __future__ import annotations
 
 import ast
@@ -55,7 +51,6 @@ def _eval(node: ast.AST, bands: dict[str, np.ndarray]):
 
 
 def names(expr: str) -> set[str]:
-    """The band names `expr` uses (function names aside); none when it does not parse."""
     try:
         tree = ast.parse(expr.strip(), mode="eval")
     except SyntaxError:
@@ -65,7 +60,6 @@ def names(expr: str) -> set[str]:
 
 
 def evaluate(expr: str, bands: dict[str, np.ndarray]) -> np.ndarray:
-    """Evaluate `expr` over band arrays of one shape. Division by ~0 gives NaN."""
     try:
         tree = ast.parse(expr.strip(), mode="eval")
     except SyntaxError as exc:
@@ -77,7 +71,6 @@ def evaluate(expr: str, bands: dict[str, np.ndarray]) -> np.ndarray:
 
 
 def collapse(x: np.ndarray, stat: str) -> float:
-    """Collapse a 1-D series. `peak`/`trough` return the 1-indexed position of the max/min."""
     if stat not in STATS:
         raise ValueError(f"stat must be one of {', '.join(STATS)}; got {stat!r}")
     x = np.asarray(x, dtype=np.float64)
@@ -95,15 +88,12 @@ def collapse(x: np.ndarray, stat: str) -> float:
 
 
 def nan_reduce(fn, a, axis=-1):
-    """Apply a nan-aware numpy reduction without empty-slice warnings."""
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         return fn(a, axis=axis)
 
 
-def fmt_value(name: str, val: float, stat: str | None = None) -> str:
-    """'-' for NaN; peak/trough steps as integers; else places by magnitude (0 at 100 and above,
-    1 from 10, 2 from 1, 3 below), so dB prints with one decimal and reflectance with three."""
+def fmt_value(val: float, stat: str | None = None) -> str:
     if not np.isfinite(val):
         return "-"
     if stat in ("peak", "trough"):
@@ -124,12 +114,9 @@ def _block(v) -> str:
 def series_table(
     values: dict[str, np.ndarray],
     dates: list[str] | None,
-    fmt: Callable[[str, float], str],
+    fmt: Callable[[float], str],
     extra: Mapping[str, Sequence] | None = None,
 ) -> str:
-    """Named columns over the selected rows as the text table a sub-agent reads. `dates` gives
-    each row's date (None for static data); `extra` adds trailing columns such as valid pixel
-    counts."""
     cols = list(values)
     n = len(next(iter(values.values())))
     width = max(6, *(len(c) for c in cols))
@@ -142,7 +129,7 @@ def series_table(
     lines = [head.rstrip()]
     for i in range(n):
         row = f"{dates[i]:<{tw}}  " if dates else ""
-        row += " ".join(fmt(c, float(values[c][i])).rjust(width) for c in cols)
+        row += " ".join(fmt(float(values[c][i])).rjust(width) for c in cols)
         row += "  " + " ".join(_block(extra[k][i]).rjust(ew[k]) for k in extra)
         lines.append(row.rstrip())
     return "\n".join(lines)

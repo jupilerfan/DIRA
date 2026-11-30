@@ -1,13 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""What an iteration maps. The map's pixels come from the encoder's `Layout`, and the encoder's
-`windows(iteration, rng)` says which of the layout's windows an iteration encodes and predicts:
-every one by default. Each window's features are kept in the run (`features/`), so a window is
-encoded once. Pixels whose features are all NaN hold no imagery and get no class. An iteration's map
-covers the pixels of its windows that hold imagery: `pixels.npy` (flat ids in the layout,
-sorted), `map_class.npy`, `uncertainty.npy` and `probs.npy`, row for row."""
-
 from __future__ import annotations
 
 import os
@@ -33,7 +26,6 @@ def _put(path: Path, a: np.ndarray) -> None:
 
 
 def encode_window(root: Path, encoder, window) -> Path:
-    """The kept features of one window, encoded the first time the run asks for them."""
     r0, c0, h, w = (int(v) for v in window)
     path = feature_path(root, window)
     if not path.exists():
@@ -45,37 +37,26 @@ def encode_window(root: Path, encoder, window) -> Path:
     return path
 
 
-def window_features(root: Path, encoder, window) -> tuple[np.ndarray, np.ndarray]:
-    """(pixels, features) of one window: the flat ids of its pixels that hold imagery and their
-    features. Encoded once per run, then read from `features/`."""
-    lay: Layout = encoder.layout
-    w = int(window[3])
-    F = np.load(encode_window(root, encoder, window), mmap_mode="r")
-    r0, c0 = int(window[0]), int(window[1])
+def valid(F: np.ndarray, window, width: int) -> tuple[np.ndarray, np.ndarray]:
+    r0, c0, w = int(window[0]), int(window[1]), int(window[3])
     ok = ~np.isnan(np.asarray(F)).all(1)
     rows, cols = np.divmod(np.flatnonzero(ok), w)
-    return ((r0 + rows) * lay.width + c0 + cols).astype(np.int64), np.asarray(F[ok])
+    return ((r0 + rows) * width + c0 + cols).astype(np.int64), np.asarray(F[ok])
+
+
+def window_features(root: Path, encoder, window) -> tuple[np.ndarray, np.ndarray]:
+    F = np.load(encode_window(root, encoder, window), mmap_mode="r")
+    return valid(F, window, encoder.layout.width)
 
 
 def save(it: Path, pixels: np.ndarray, map_class: np.ndarray, unc, probs) -> None:
-    """An iteration's map over `pixels` (sorted), map_class.npy last: a reader that sees it sees
-    the rest."""
     _put(it / PIXELS, np.asarray(pixels, dtype=np.int64))
     _put(it / PROBS, np.asarray(probs, dtype=np.float16))
     _put(it / UNC, np.asarray(unc, dtype=np.float32))
     _put(it / MAP, np.asarray(map_class, dtype=np.int16))
 
 
-def drop(it: Path) -> None:
-    """Delete an iteration's map, map_class.npy first: a reader that sees it sees the rest."""
-    for name in (MAP, UNC, PROBS, PIXELS):
-        (it / name).unlink(missing_ok=True)
-
-
 class Map:
-    """An iteration's map: `pixels` (n,) flat ids, sorted, and row for row `map_class`,
-    `uncertainty` and `probs`; `places` their WGS84 centres."""
-
     def __init__(self, it: Path, layout: Layout):
         self.layout = layout
         self.pixels = np.load(it / PIXELS)
@@ -94,12 +75,10 @@ class Map:
         return self._places
 
     def rows(self, lon, lat) -> np.ndarray:
-        """(n,) the map row of each WGS84 place; -1 off the map."""
         return rows_of(self.pixels, self.layout.pixels(lon, lat))
 
 
 def rows_of(pixels: np.ndarray, flat) -> np.ndarray:
-    """(n,) the position of each flat id in the sorted `pixels`; -1 when it is not there."""
     flat = np.asarray(flat, dtype=np.int64).ravel()
     if not len(pixels):
         return np.full(len(flat), -1, dtype=np.int64)
@@ -108,8 +87,6 @@ def rows_of(pixels: np.ndarray, flat) -> np.ndarray:
 
 
 def changed(prev: Path, cur: Path) -> float | None:
-    """The share of the pixels mapped in both iterations whose class differs; None when either
-    map is gone or they share no mapped pixel."""
     if not (prev / MAP).exists() or not (cur / MAP).exists():
         return None
     pa, pb = np.load(prev / PIXELS), np.load(cur / PIXELS)
@@ -125,9 +102,6 @@ def feature_path(root: Path, window) -> Path:
 
 
 class Features:
-    """The kept features of `pixels` (flat ids, each in an encoded window of the layout's
-    `windows()`), indexed like an (n, d) array: `F[rows]`."""
-
     def __init__(self, root: Path, layout: Layout, pixels: np.ndarray):
         self.root, self.layout, self.pixels = Path(root), layout, np.asarray(pixels)
         self._open: dict[tuple, np.ndarray] = {}

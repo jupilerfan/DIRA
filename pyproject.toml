@@ -1,7 +1,7 @@
 [project]
 name = "dira-mcp"
 version = "0.1.0"
-description = "DIRA: Distributed Imagery Reasoning Agents. Map one GeoTIFF from zero labels through your coding CLI."
+description = "DIRA: Distributed Imagery Reasoning Agents. Map imagery from zero labels through your coding CLI."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
 license = "MIT"
@@ -24,8 +24,10 @@ dependencies = [
     "pandas>=2.2",
     "pillow>=10",
     "pyarrow>=21",
+    "pyproj>=3.7",
     "rasterio>=1.4",
     "scikit-learn>=1.6",
+    "shapely>=2.1",
 ]
 
 [project.urls]
@@ -37,6 +39,7 @@ dira = "dira.cli:main"
 [dependency-groups]
 dev = [
     "bandit>=1.8",
+    "hypothesis>=6.100",
     "pip-audit>=2.9",
     "pytest>=8.0",
     "pytest-xdist>=3.8.0",
@@ -67,9 +70,11 @@ select = ["E", "F", "I"]
 
 [tool.ty.environment]
 python-version = "3.12"
+extra-paths = ["examples"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["examples"]
 addopts = "-q -n auto --dist load"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::PendingDeprecationWarning"]
 

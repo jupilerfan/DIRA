@@ -73,7 +73,8 @@ else:
 
 (run_dir / "argv.json").write_text(json.dumps(argv))
 if FLAVOR == "copilot":
-    (run_dir / "home.json").write_text(json.dumps(os.environ.get("COPILOT_HOME")))
+    sign_in = {k: os.environ.get(k) for k in ("COPILOT_HOME", "COPILOT_GITHUB_TOKEN")}
+    (run_dir / "home.json").write_text(json.dumps(sign_in))
 counter = Path(os.environ.get("FAKE_COUNTER", "/dev/null"))
 if str(counter) != "/dev/null":
     with counter.open("a") as f:

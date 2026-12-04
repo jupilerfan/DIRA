@@ -94,9 +94,12 @@ def stored_token(config_json: Path) -> str | None:
     if not isinstance(tokens, dict) or not tokens:
         return None
     last = data.get("lastLoggedInUser")
-    last = last if isinstance(last, dict) else {}
-    key = f"{last.get('host') or 'https://github.com'}:{last.get('login') or ''}"
-    token = tokens.get(key) or (next(iter(tokens.values())) if len(tokens) == 1 else None)
+    if not isinstance(last, dict):
+        return None
+    login = last.get("login")
+    if not isinstance(login, str) or not login:
+        return None
+    token = tokens.get(f"{last.get('host') or 'https://github.com'}:{login}")
     return token if isinstance(token, str) and token else None
 
 
@@ -108,7 +111,7 @@ def own_home_sign_in(environ: Mapping[str, str]) -> dict[str, str] | None:
     token = stored_token(user_home(environ) / "config.json")
     if token is not None:
         return {"COPILOT_GITHUB_TOKEN": token}
-    return {} if named else None
+    return None
 
 
 def final_text(events: list[dict]) -> str:

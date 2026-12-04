@@ -118,6 +118,13 @@ pages, and a web fetch can reveal a site's coordinates or the brief's text, so d
 on imagery or briefs that must stay private. DIRA runs `dira/pipeline.py` as Python and run
 folders hold pickled models, so open only briefs, pipelines and runs you trust.
 
+Copilot jobs use a scratch `COPILOT_HOME` when DIRA can carry over your sign-in: an explicit
+`COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, otherwise the selected account's token in
+your Copilot `config.json`, passed only through the environment. Codespaces' injected
+`GITHUB_TOKEN` ranks below your stored sign-in. If neither is available, jobs keep your
+configured Copilot home, which can load your personal hooks, plugins and MCP servers. Set
+`COPILOT_GITHUB_TOKEN` to keep jobs isolated. DIRA deletes scratch homes after each job.
+
 ## Contributing
 
 This project welcomes contributions and suggestions. [CONTRIBUTING.md](CONTRIBUTING.md) covers

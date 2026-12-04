@@ -11,9 +11,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from shapely.geometry import Point, box
 
-from dira import Box, Layout, expr, read
+from dira import Box, Layout, expr
 from dira import labels as lab
 from dira.core import Pipeline
+from dira.job import Job
 from dira.layout import fracs, in_bbox, meets, wgs84
 from dira.samplers import Pick
 from tests.fixtures import documented_dataset
@@ -166,9 +167,9 @@ def test_a_label_drawn_where_the_view_shows_the_pick_covers_it(
 ):
     lon, lat = lonlat_of(region, fx, fy)
     pipeline = Pipeline("t", ["a"], [NOISE], samplers=[LeastSure()], unit_m=unit, region=region)
-    view = read.JobView(pipeline, Pick(lon, lat, units * unit), [])
-    view.zoom([left, top, right, bottom])
+    job = Job(pipeline, Pick(lon, lat, units * unit))
+    view = job.current().zoom([left, top, right, bottom])
     x, y = view.pixel(lon, lat)
-    assert lab.covers_pick(view.shape([x, y]), view.square)
+    assert lab.covers_pick(lab.shape(view, [x, y]), job.square)
     corners = [[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1]]
-    assert lab.covers_pick(view.shape(corners), view.square)
+    assert lab.covers_pick(lab.shape(view, corners), job.square)

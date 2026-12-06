@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import IO, Any
@@ -55,6 +58,64 @@ def spawn(cmd: list[str], **kw: Any) -> subprocess.Popen:
         )
     except PermissionError:
         return subprocess.Popen(cmd, creationflags=flags, **kw)
+
+
+def detach(cmd: list[str], cwd: Path, log: Path) -> subprocess.Popen | Process:
+    if WINDOWS:
+        # a caller's job object, such as Copilot CLI's, kills the worker when it closes, and
+        # breakaway can fail without an error: WMI starts the worker outside every job
+        with contextlib.suppress(RuntimeError, OSError):
+            return _wmi(cmd, cwd, log)
+    with log.open("ab") as f:
+        return spawn(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+
+
+def _wmi(cmd: list[str], cwd: Path, log: Path) -> Process:
+    quoted = " ".join(f'"{part}"' for part in cmd)
+    line = f'cmd /d /c "{quoted} >> "{log}" 2>&1"'
+    root = os.environ.get("SystemRoot", r"C:\Windows")
+    powershell = Path(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    out = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-Command", WMI_CREATE],
+        env=os.environ | {"DIRA_WMI_LINE": line, "DIRA_WMI_CWD": str(cwd)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if out.returncode != 0 or not out.stdout.strip().isdigit():
+        raise RuntimeError(f"could not start the worker through WMI: {out.stderr.strip()[-300:]}")
+    return Process(int(out.stdout.strip()))
+
+
+WMI_CREATE = """
+$vars = Get-ChildItem env: | Where-Object Name -notlike 'DIRA_WMI_*' |
+  ForEach-Object { "$($_.Name)=$($_.Value)" }
+$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{
+  EnvironmentVariables = [string[]]$vars; ShowWindow = [uint16]0 }
+$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+  CommandLine = $env:DIRA_WMI_LINE; CurrentDirectory = $env:DIRA_WMI_CWD
+  ProcessStartupInformation = $startup }
+if ($r.ReturnValue -ne 0) {
+  [Console]::Error.WriteLine("Win32_Process.Create returned $($r.ReturnValue)"); exit 1 }
+$r.ProcessId
+"""
+
+
+class Process:
+    def __init__(self, pid: int):
+        self.pid = pid
+
+    def poll(self) -> int | None:
+        if sys.platform != "win32":
+            raise NotImplementedError("Process.poll is Windows only")
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, self.pid)
+        if not h:
+            return 0
+        code = ctypes.c_ulong()
+        k32.GetExitCodeProcess(h, ctypes.byref(code))
+        k32.CloseHandle(h)
+        return None if code.value == 259 else code.value
 
 
 def kill_tree(pid: int, force: bool = True) -> None:

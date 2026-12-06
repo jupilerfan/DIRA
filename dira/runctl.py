@@ -78,7 +78,9 @@ def current(cfg: Config) -> tuple[str, Path]:
     return name, runs / name
 
 
-def _wait_for_worker(root: Path, worker: subprocess.Popen, timeout_s: float = 120) -> int:
+def _wait_for_worker(
+    root: Path, worker: subprocess.Popen | proc.Process, timeout_s: float = 120
+) -> int:
     end = time.time() + timeout_s
     while time.time() < end:
         if (pid := read_pid(root)) is not None:
@@ -141,10 +143,7 @@ def _start(cfg: Config, iters: int | None, fresh: bool) -> dict:
             finished=False, stopped=False, error=None, stage="starting", started=time.time()
         )
     # the worker takes the lock itself: Windows cannot hand a lock to a child process
-    with (root / LOG).open("ab") as log:
-        worker = proc.spawn(
-            cmd, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT
-        )
+    worker = proc.detach(cmd, root, root / LOG)
     pid = _wait_for_worker(root, worker)
     return {
         "pid": pid,

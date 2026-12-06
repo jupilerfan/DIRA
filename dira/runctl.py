@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 
 from dira import proc
-from dira.config import Config
+from dira.agents import runners
+from dira.config import Config, settings_for
 from dira.core import write_atomic
 from dira.run import Run, is_run, load_pipeline
 
@@ -108,6 +109,13 @@ def _start(cfg: Config, iters: int | None, fresh: bool) -> dict:
     other, other_root = current(cfg)
     if other_root != root and live(other_root):
         raise RuntimeError(f"run '{other}' is live: stop() it first")
+    resume = is_run(root) and not fresh
+    name = Run(root).settings["runner"] if resume else settings_for(cfg)["runner"]
+    if runners.find(name) is None:
+        exe = name + (".exe" if os.name == "nt" else "")
+        raise RuntimeError(
+            f"the {exe} CLI is not on PATH: install it, or set [runner] name in dira/config.toml"
+        )
     if fresh and is_run(root):
         load_pipeline(cfg)
         held = lock(root)

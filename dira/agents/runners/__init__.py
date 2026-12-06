@@ -92,19 +92,21 @@ def get(name: str) -> Runner:
     return registry[name]()
 
 
+def find(name: str) -> str | None:
+    # on Windows only a native .exe: a .cmd shim mangles a multi-line prompt argument
+    return shutil.which(get(name).exe + (".exe" if os.name == "nt" else ""))
+
+
 @functools.lru_cache(maxsize=1)
 def detect() -> tuple[dict, ...]:
     found = []
     for name in ORDER:
-        r = get(name)
-        # on Windows only a native .exe: a .cmd shim mangles a multi-line prompt argument
-        path = shutil.which(r.exe + (".exe" if os.name == "nt" else ""))
+        path = find(name)
         version = version_of(path) if path else None
         if version is None:
             continue
-        found.append(
-            {"name": name, "path": path, "version": version, "default_model": r.default_model}
-        )
+        model = get(name).default_model
+        found.append({"name": name, "path": path, "version": version, "default_model": model})
     return tuple(found)
 
 

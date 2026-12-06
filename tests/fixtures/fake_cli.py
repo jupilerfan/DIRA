@@ -80,7 +80,7 @@ if FLAVOR == "copilot":
 counter = Path(os.environ.get("FAKE_COUNTER", "/dev/null"))
 if str(counter) != "/dev/null":
     with counter.open("a") as f:
-        f.write("call\n")
+        f.write(f"{os.getpid()}\n")
 def bind(name):
     global rng, ROLE, CLASSES
     digest = hashlib.md5(name.encode()).hexdigest()[:8]

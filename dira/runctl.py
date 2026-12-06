@@ -3,15 +3,14 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from dira import proc
 from dira.config import Config
 from dira.core import write_atomic
 from dira.run import Run, is_run, load_pipeline
@@ -25,13 +24,7 @@ _HELD: list = []
 
 
 def lock(root: Path):
-    f = (root / LOCK).open("a")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
+    return proc.lock(root / LOCK)
 
 
 def locked(root: Path) -> bool:
@@ -60,20 +53,10 @@ def _wait(root: Path, seconds: float) -> bool:
     return not locked(root)
 
 
-def _signal(pid: int, sig: int) -> None:
-    try:
-        if os.getpgid(pid) == pid:
-            os.killpg(pid, sig)
-        else:
-            os.kill(pid, sig)
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
 def read_pid(root: Path) -> int | None:
     path = root / PID
     try:
-        return int(path.read_text().strip()) if path.exists() else None
+        return int(path.read_text(encoding="utf-8").strip()) if path.exists() else None
     except ValueError:
         return None
 
@@ -89,11 +72,36 @@ def live(root: Path) -> bool:
 
 def current(cfg: Config) -> tuple[str, Path]:
     runs = cfg.run_root.parent
-    name = ((runs / LAST).read_text().strip() if (runs / LAST).exists() else "") or cfg.name
+    name = (
+        (runs / LAST).read_text(encoding="utf-8").strip() if (runs / LAST).exists() else ""
+    ) or cfg.name
     return name, runs / name
 
 
+def _wait_for_worker(root: Path, worker: subprocess.Popen, timeout_s: float = 120) -> int:
+    end = time.time() + timeout_s
+    while time.time() < end:
+        if (pid := read_pid(root)) is not None:
+            return pid
+        if worker.poll() is not None:
+            break
+        time.sleep(0.05)
+    proc.kill_tree(worker.pid)
+    raise RuntimeError("the run did not start: " + " ".join(tail(root / LOG)))
+
+
+def gate(root: Path):
+    root.parent.mkdir(parents=True, exist_ok=True)
+    return proc.wait_lock(root.parent / "start.lock")
+
+
 def start(cfg: Config, iters: int | None = None, fresh: bool = False) -> dict:
+    # held until the worker owns the run, so a second start or a stop waits for it
+    with gate(cfg.run_root):
+        return _start(cfg, iters, fresh)
+
+
+def _start(cfg: Config, iters: int | None, fresh: bool) -> dict:
     root = cfg.run_root
     other, other_root = current(cfg)
     if other_root != root and live(other_root):
@@ -104,7 +112,9 @@ def start(cfg: Config, iters: int | None = None, fresh: bool = False) -> dict:
         if held is None:
             raise RuntimeError(f"run '{cfg.name}' is running; call status or stop")
         with held:
-            shutil.rmtree(root)
+            for p in root.iterdir():  # not the lock we hold: Windows cannot delete an open file
+                if p.name != LOCK:
+                    shutil.rmtree(p) if p.is_dir() else p.unlink()
             shutil.rmtree(cfg.out_dir, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True)
     held = lock(root)
@@ -124,24 +134,20 @@ def start(cfg: Config, iters: int | None = None, fresh: bool = False) -> dict:
             )
         n = int(iters or run.settings["max_iters"])
         cmd = [sys.executable, "-P", "-m", "dira.cli", "run", "--project", str(root)]
-        cmd += ["--iters", str(n), "--holds-lock"]
-        with (root / LOG).open("ab") as log:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=root,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                pass_fds=(held.fileno(),),
-            )
-        write_atomic(root / PID, str(proc.pid))
+        cmd += ["--iters", str(n)]
+        (root / PID).unlink(missing_ok=True)
         write_atomic(root.parent / LAST, cfg.name)
         run.progress(
             finished=False, stopped=False, error=None, stage="starting", started=time.time()
         )
+    # the worker takes the lock itself: Windows cannot hand a lock to a child process
+    with (root / LOG).open("ab") as log:
+        worker = proc.spawn(
+            cmd, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT
+        )
+    pid = _wait_for_worker(root, worker)
     return {
-        "pid": proc.pid,
+        "pid": pid,
         "log": str(root / LOG),
         "run_root": str(root),
         "out_dir": str(cfg.out_dir),
@@ -230,7 +236,7 @@ def status_reply(name: str, root: Path, prog: dict, running: bool, log: list[str
 def tail(path: Path, n: int = 10) -> list[str]:
     if not path.exists():
         return []
-    return path.read_text(errors="replace").splitlines()[-n:]
+    return path.read_text(errors="replace", encoding="utf-8").splitlines()[-n:]
 
 
 def status(cfg: Config, wait: bool = False, timeout_s: float = 110.0) -> dict:
@@ -253,14 +259,15 @@ def status(cfg: Config, wait: bool = False, timeout_s: float = 110.0) -> dict:
 
 def stop(cfg: Config, grace_s: float = 10.0) -> dict:
     root = current(cfg)[1]
-    pid = read_pid(root)
-    if pid is None or not locked(root):
-        return {"stopped": False, "note": "no live run"} | status(cfg)
-    _signal(pid, signal.SIGTERM)
-    if not _wait(root, grace_s):
-        _signal(pid, signal.SIGKILL)
-        _wait(root, 2)
-    (root / PID).unlink(missing_ok=True)
-    if is_run(root):
-        Run(root).progress(stopped=True, stage="stopped")
+    with gate(root):
+        pid = read_pid(root)
+        if pid is None or not locked(root):
+            return {"stopped": False, "note": "no live run"} | status(cfg)
+        proc.kill_tree(pid, force=False)
+        if not _wait(root, grace_s):
+            proc.kill_tree(pid)
+            _wait(root, 2)
+        (root / PID).unlink(missing_ok=True)
+        if is_run(root):
+            Run(root).progress(stopped=True, stage="stopped")
     return {"stopped": True, "pid": pid} | status(cfg)

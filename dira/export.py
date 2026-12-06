@@ -211,7 +211,7 @@ def write_report(run: Run, t: int, out: Path) -> Path:
         f"- run state: `{run.root}` (resume with `run`, halt with `stop`)",
         "",
     ]
-    out.write_text("\n".join(lines))
+    out.write_text("\n".join(lines), encoding="utf-8")
     return out
 
 

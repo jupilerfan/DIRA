@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -151,13 +152,25 @@ def palette(classes: list[str], colors: list[str] | None) -> np.ndarray:
 
 def read_json(path: Path, default=None):
     path = Path(path)
-    return json.loads(path.read_text()) if path.exists() else default
+    return json.loads(_settled(path.read_text, "utf-8")) if path.exists() else default
 
 
 def write_atomic(path: Path, text: str) -> None:
     tmp = part_path(path)
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    tmp.write_text(text, encoding="utf-8")
+    _settled(os.replace, tmp, path)
+
+
+def _settled(fn, *args):
+    # Windows refuses to open a file another process is replacing, and to replace an open one
+    for delay in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0):
+        try:
+            return fn(*args)
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            time.sleep(delay)
+    return fn(*args)
 
 
 def part_path(path: Path) -> Path:

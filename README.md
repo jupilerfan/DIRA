@@ -33,6 +33,12 @@ python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+On Windows, use PowerShell and the native Copilot CLI, `copilot.exe`. DIRA starts it for its
+sub-agents and ignores an npm `copilot.cmd`, which garbles multi-line prompts. Install it with
+`winget install GitHub.Copilot` or from the
+[releases](https://github.com/github/copilot-cli/releases). Run `uv tool update-shell` once if
+PowerShell cannot find `dira` afterward. Claude Code and Codex are untested on Windows.
+
 For coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 
 ```json

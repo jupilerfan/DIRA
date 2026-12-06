@@ -1,7 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-import os
 import subprocess
 import sys
 import time
@@ -28,18 +27,26 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
     spawned = []
     real_popen = subprocess.Popen
 
+    ex = ThreadPoolExecutor(1)
+    rival = []
+
     def tracked(cmd, *args, **kw):
+        if "dira.cli" in cmd and not rival:
+            # a second start between the parent's lock release and the worker's lock
+            rival.append(ex.submit(_start, cfg))
+            time.sleep(0.5)
         proc = real_popen(cmd, *args, **kw)
         if "dira.cli" in cmd:
             spawned.append(proc.pid)
         return proc
 
     monkeypatch.setattr(subprocess, "Popen", tracked)
-    with ThreadPoolExecutor(2) as ex:
-        outcomes = [f.result() for f in [ex.submit(_start, cfg) for _ in range(2)]]
+    outcomes = [_start(cfg), rival[0].result()]
+    ex.shutdown()
     started = next(o for o in outcomes if isinstance(o, dict))
     refused = next(o for o in outcomes if isinstance(o, RuntimeError))
-    assert "already running" in str(refused) and spawned == [started["pid"]]
+    # one worker; on Windows a venv python.exe is a launcher, so its pid is not the worker's
+    assert "already running" in str(refused) and len(spawned) == 1
     assert not started["resumed"]
     deadline = time.time() + 20
     while time.time() < deadline:
@@ -64,7 +71,6 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
         out = runctl.stop(cfg)
         assert not out["stopped"] and out["note"] == "no live run" and out["state"] == "stopped"
         assert proc.poll() is None
-        os.kill(proc.pid, 0)
     finally:
         proc.kill()
         proc.wait()

@@ -82,7 +82,7 @@ def user_home(environ: Mapping[str, str]) -> Path:
 
 def stored_token(config_json: Path) -> str | None:
     try:
-        text = config_json.read_text()
+        text = config_json.read_text(encoding="utf-8")
     except OSError:
         return None
     body = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("//"))
@@ -135,7 +135,7 @@ def mcp_failure(events: list[dict]) -> str:
 
 def read_usage(run_dir: Path, events: list[dict]) -> tuple[dict, int]:
     try:
-        u = json.loads((run_dir / "usage.json").read_text())
+        u = json.loads((run_dir / "usage.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         u = {}
     tokens = dict.fromkeys(TOKEN_KEYS, 0)

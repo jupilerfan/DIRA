@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 HEADER = "X-Dira-Session"
 _SERVERS: dict[str, UnitHttpServer] = {}
 _LOCK = threading.Lock()
+_LOG_LOCK = threading.Lock()  # appends from concurrent calls can overwrite each other on Windows
 
 
 def logged(fn, log_path: Path | None, name: str):
@@ -49,7 +50,7 @@ def logged(fn, log_path: Path | None, name: str):
             if log_path is not None:
                 rec = {"t": round(t0, 3), "tool": name, "args": kwargs, "ok": ok}
                 rec |= {"n_images": n_img, "dur_ms": math.ceil((time.time() - t0) * 1000)}
-                with log_path.open("a") as f:
+                with _LOG_LOCK, log_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(rec, default=str) + "\n")
 
     return wrapper

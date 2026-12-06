@@ -10,7 +10,12 @@ uv sync       # install DIRA and the dev tools
 make verify   # Ruff, ty, pytest, Bandit and pip-audit
 ```
 
-Run `make help` to see each check on its own.
+Run `make help` to see each check on its own. Each target runs `tools/checks.py`, which needs only
+Python, so you can also run the checks without make, for example on Windows:
+
+```sh
+uv run python tools/checks.py verify   # or lint, format, typecheck, test, security
+```
 
 ### On a laptop that blocks PyPI
 
@@ -26,6 +31,11 @@ make verify
 
 Run the first two lines again when `uv.lock` changes on `main`.
 
+### On Windows
+
+Use PowerShell on Windows 11 x64, not WSL. Run `uv run python tools/checks.py verify` instead of
+`make verify`, and set variables with `$env:NAME = "value"` instead of `export`.
+
 ## How the code fits together
 
 Where to start reading:
@@ -35,7 +45,7 @@ Where to start reading:
 | What the coding assistant calls | `dira/mcp_server.py` (MCP tools), `dira/cli.py` (the same steps as commands) |
 | Parts users write | `dira/core.py`, `dira/dataset.py`, `dira/samplers/__init__.py` |
 | The loop | `dira/loop.py` (sample, label, train), `dira/label.py` and `dira/agents/` (labeler jobs), `dira/read.py` and `dira/labels.py` (the labelers' read and draw tools), `dira/train.py` |
-| Runs and reports | `dira/run.py`, `dira/labels.py` (labels.parquet), `dira/runctl.py` (status), `dira/export.py` |
+| Runs and reports | `dira/run.py`, `dira/labels.py` (labels.parquet), `dira/runctl.py` (status), `dira/proc.py` (locks and processes on each OS), `dira/export.py` |
 | Examples and tests | `examples/` (copied by users, not installed), `tests/` (`tests/fixtures/fake_cli.py` stands in for every coding CLI), `e2e/` |
 
 ## Try your change on a real run
@@ -75,8 +85,15 @@ map macro-F1 falls under the case's `floors` in `e2e/cases.py`.
 - **Start design changes to the core contracts or the loop with an issue** or a draft PR with a
   Before/After sketch, so we agree on the direction before you write much code. After that, it's a
   normal review.
-- **GitHub runs no checks.** Run `make verify` before you push, and run the e2e cases when you
-  change labeling, the loop or the MCP tools.
+- **CI checks every PR on Ubuntu and Windows with Python 3.12.** macOS 3.12 also runs for changes to
+  `pyproject.toml`, `uv.lock`, `.github/workflows/`, `tools/`, `dira/proc.py`, `dira/runctl.py` or
+  `dira/agents/runner.py`. To request macOS on another PR, add `ci:macos`, then push a new commit.
+  Adding the label alone does not start CI. Pushes to `minimal-dira` check Ubuntu and Windows on
+  Python 3.12, 3.13 and 3.14, plus macOS on 3.12. Pushes to `main`, weekly runs (Monday 04:00 UTC)
+  and manual runs ("Run workflow" on any branch) check all three OSes on all three Python versions.
+  Each check job runs `tools/checks.py verify`, then tests the installed wheel outside the checkout
+  with `tools/wheel_smoke.py`. Run the e2e cases when you change labeling, the loop or the MCP
+  tools.
 - **Don't edit `CHANGELOG.md`.** Fill in "What users will notice" in the PR template instead.
   Maintainers write the changelog when they release.
 - **Changing dependencies?** Edit `pyproject.toml`, run `uv lock`, then run `make requirements` to

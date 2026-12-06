@@ -9,7 +9,6 @@ import os
 import random
 import re
 import shutil
-import signal
 import subprocess
 import time
 from dataclasses import asdict, dataclass, field
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dira.core import write_atomic
+from dira.proc import kill_tree, spawn
 
 if TYPE_CHECKING:
     from dira.agents.runners import Runner
@@ -94,7 +94,7 @@ def saved_result(run_dir: Path) -> AgentJobResult:
     path = Path(run_dir) / "result.json"
     if not path.exists():
         return AgentJobResult(False, None, note="interrupted: no result.json")
-    return AgentJobResult(**json.loads(path.read_text()))
+    return AgentJobResult(**json.loads(path.read_text(encoding="utf-8")))
 
 
 def sum_tokens(counts) -> dict[str, int]:
@@ -109,7 +109,7 @@ def read_jsonl(path: Path) -> list[dict]:
     out: list[dict] = []
     if not path.exists():
         return out
-    for line in path.read_text(errors="replace").splitlines():
+    for line in path.read_text(errors="replace", encoding="utf-8").splitlines():
         try:
             d = json.loads(line)
         except json.JSONDecodeError:
@@ -156,7 +156,7 @@ def scratch_home(run_dir: Path) -> Path:
 
 def tool_lines(run_dir: Path) -> int:
     path = run_dir / "tools.jsonl"
-    return len(path.read_text().splitlines()) if path.exists() else 0
+    return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
 
 
 def _run_once(
@@ -171,20 +171,12 @@ def _run_once(
     out = run_dir / f"cc{suffix}.jsonl"
     err = run_dir / f"cc{suffix}.err"
     with out.open("wb") as fo, err.open("wb") as fe:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=fo,
-            stderr=fe,
-            start_new_session=True,
-            env=env,
-        )
+        proc = spawn(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=fo, stderr=fe, env=env)
         LIVE.add(proc.pid)
         try:
             proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            kill_tree(proc.pid)
             proc.wait()
             return -9, "timeout"
         finally:
@@ -192,24 +184,18 @@ def _run_once(
     if proc.pid in KILLED:
         KILLED.discard(proc.pid)
         return proc.returncode, "killed"
-    return proc.returncode, err.read_text(errors="replace")
+    return proc.returncode, err.read_text(errors="replace", encoding="utf-8")
 
 
 def kill_live(grace_s: float = 5.0) -> None:
     for pgid in list(LIVE):
         KILLED.add(pgid)
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except ProcessLookupError:
-            LIVE.discard(pgid)
+        kill_tree(pgid, force=False)
     deadline = time.time() + grace_s
     while LIVE and time.time() < deadline:
         time.sleep(0.1)
     for pgid in list(LIVE):
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        kill_tree(pgid)
         LIVE.discard(pgid)
 
 
@@ -244,7 +230,7 @@ def run_job(
     if cached is not None:
         return cached
     job.run_dir.mkdir(parents=True, exist_ok=True)
-    (job.run_dir / "prompt.md").write_text(runner.prompt(job))
+    (job.run_dir / "prompt.md").write_text(runner.prompt(job), encoding="utf-8")
     runner.prepare(job)
     t0 = time.time()
     res = AgentJobResult(

@@ -46,7 +46,9 @@ def write_mcp_json(job: Job, **extra) -> None:
     if job.mcp is None:
         return
     spec = {"type": "http", "url": job.mcp.url, "headers": dict(job.mcp.headers), **extra}
-    (job.run_dir / "mcp.json").write_text(json.dumps({"mcpServers": {MCP_NAME: spec}}, indent=1))
+    (job.run_dir / "mcp.json").write_text(
+        json.dumps({"mcpServers": {MCP_NAME: spec}}, indent=1), encoding="utf-8"
+    )
 
 
 def version_of(path: str) -> str | None:
@@ -55,6 +57,7 @@ def version_of(path: str) -> str | None:
             [path, "--version"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=15,
             env={**os.environ, "COPILOT_AUTO_UPDATE": "false", "DISABLE_AUTOUPDATER": "1"},
         )
@@ -91,7 +94,8 @@ def detect() -> tuple[dict, ...]:
     found = []
     for name in ORDER:
         r = get(name)
-        path = shutil.which(r.exe)
+        # on Windows only a native .exe: a .cmd shim mangles a multi-line prompt argument
+        path = shutil.which(r.exe + (".exe" if os.name == "nt" else ""))
         version = version_of(path) if path else None
         if version is None:
             continue

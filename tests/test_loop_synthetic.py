@@ -218,3 +218,11 @@ def test_each_cli_runs_jobs_with_only_read_and_draw(tmp_path, world, monkeypatch
         assert res["tokens"]["input"] == 1000 and res["tokens"]["output"] == 500
         assert res["tokens"]["reasoning"] == want.reasoning
         assert (res["cost_usd"] is not None) == want.priced
+
+
+def test_a_copilot_prompt_past_the_command_line_limit_reaches_the_cli(tmp_path, world, monkeypatch):
+    install(tmp_path, monkeypatch.setenv, "copilot")
+    p = make_run(tmp_path, world, labelers=1)
+    (p.root / "BRIEF.md").write_text("Fields é. " * 20_000, encoding="utf-8")
+    log = loop.run(p, 1)
+    assert log[0]["label"]["committed"] == log[0]["label"]["n"] > 0

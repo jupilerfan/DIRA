@@ -30,6 +30,9 @@ class Runner:
     def prepare(self, job: Job) -> None:
         pass
 
+    def stdin(self, job: Job) -> bytes | None:
+        return None
+
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         raise NotImplementedError
 

@@ -37,7 +37,9 @@ class CopilotRunner(Runner):
 
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         run = job.run_dir
-        cmd = ["copilot", "-p", self.prompt(job)]
+        # the prompt goes on stdin: no command line limit (32K characters on Windows); `-p` would
+        # make the CLI ignore stdin
+        cmd = ["copilot"]
         if model:
             cmd += ["--model", model]
         cmd += ["--reasoning-effort", effort_level(effort)]
@@ -52,6 +54,9 @@ class CopilotRunner(Runner):
         if job.image is not None:
             cmd += ["--attachment", str(job.image)]
         return cmd
+
+    def stdin(self, job: Job) -> bytes:
+        return (job.run_dir / "prompt.md").read_bytes()
 
     def tool_list(self, tools: tuple[str, ...], web: bool) -> list[str]:
         return [self.prefix + t for t in tools] + (list(WEB_TOOLS) if web else [])

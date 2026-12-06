@@ -34,7 +34,7 @@ DEFAULT_CLASSES = ["water", "forest", "field", "built"]
 mode = os.environ.get("FAKE_MODE", "ok")
 schema = None; out_file = None; image = None; mcp_spec = None; wanted = None
 if FLAVOR == "copilot":
-    prompt = opt("-p")
+    prompt = sys.stdin.buffer.read().decode("utf-8")
     run_dir = Path(opt("--log-dir"))
     mcp_file = next((a[1:] for a in argv if a.startswith("@")), None)
     if mcp_file:

@@ -32,6 +32,8 @@ def opt(flag, default=None):
 DEFAULT_CLASSES = ["water", "forest", "field", "built"]
 
 mode = os.environ.get("FAKE_MODE", "ok")
+if mode == "dead":
+    sys.exit("not logged in")
 schema = None; out_file = None; image = None; mcp_spec = None; wanted = None
 if FLAVOR == "copilot":
     prompt = sys.stdin.buffer.read().decode("utf-8")

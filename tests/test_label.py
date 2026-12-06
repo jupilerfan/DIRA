@@ -108,9 +108,11 @@ def test_a_failed_job_commits_nothing_and_runs_again_from_scratch_on_resume(
     assert jobs == ["j0_00", "j0_00"]
 
 
-def test_labelers_that_never_reach_the_tool_server_stop_the_run(tmp_path, world, monkeypatch):
-    install(tmp_path, monkeypatch.setenv, FAKE_MODE="blind")
+@pytest.mark.parametrize("mode", ["blind", "dead"])
+def test_labelers_that_never_reach_the_tool_server_stop_the_run(tmp_path, world, monkeypatch, mode):
+    install(tmp_path, monkeypatch.setenv, FAKE_MODE=mode)
     p = make_run(tmp_path, world, labelers=2)
+    (p.root / "BRIEF.md").write_text("Fields. " * 20_000, encoding="utf-8")
     with pytest.raises(RuntimeError, match="reached the tool server"):
         loop.iterate(p)
     assert p.labels().empty and p.iteration == 0

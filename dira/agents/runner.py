@@ -292,12 +292,12 @@ def run_job(
         failed = p.tool_failure
         if not failed and job.tools and tool_lines(job.run_dir) == before:
             failed = "no call reached the tool server"
-        if unsent:  # an answer to part of the prompt is never accepted
-            res.note = unsent[:300]
-        elif failed:
+        if failed:
             res.note = f"tool server: {failed}"[:300]
             if not job.tools:
                 limit = max(limit, max_attempts + 1)
+        elif unsent:  # an answer to part of the prompt is never accepted
+            res.note = unsent[:300]
         elif data is not None and (code == 0 or not job.tools):
             try:
                 import jsonschema

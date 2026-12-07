@@ -44,10 +44,9 @@ class Encoder(ABC):
 
     Provide `encode(row0, col0, rows, cols)`, which returns a `float32` array of shape
     `(rows * cols, d)`: the features of one window of map pixels, row by row, computed from the
-    window plus whatever margin the encoder reads itself. NaN values are allowed; training
-    replaces them with median values. A pixel whose features are all NaN has no imagery: it gets
-    no class. The loop encodes windows of up to 256 x 256 pixels, each once per run, and a 1 x 1
-    window at a label that lies outside them.
+    window plus whatever margin the encoder reads itself. NaN values are allowed. A pixel whose
+    features are all NaN has no imagery: it gets no class. The loop encodes windows of up to
+    256 x 256 pixels, each once per run.
 
     Optionally override `windows(iteration, rng)`: the windows an iteration encodes and predicts,
     every window of the layout by default. DIRA maps only the ones that hold part of the run's

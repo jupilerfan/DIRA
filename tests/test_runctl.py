@@ -183,7 +183,7 @@ def test_ctrl_c_stops_a_foreground_run_and_its_labelers(project_dir, tmp_path, m
     try:
         deadline = time.time() + 20
         while (
-            time.time() < deadline and len(list(root.glob("iterations/*/runs/*/*/argv.json"))) < 2
+            time.time() < deadline and len(calls.read_text().split() if calls.exists() else []) < 2
         ):
             time.sleep(0.1)
         worker.send_signal(signal.SIGINT)

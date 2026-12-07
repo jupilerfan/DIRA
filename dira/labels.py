@@ -15,15 +15,16 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import shapely
 from mcp.server.mcpserver.exceptions import ToolError
+from shapely.geometry import Point, Polygon
 from shapely.geometry import box as rectangle
 from shapely.ops import transform
 
 from dira.core import part_path
-from dira.dataset import box_at
-from dira.layout import transformer
+from dira.layout import transformer, wgs84
 
 if TYPE_CHECKING:
-    from dira.read import JobView
+    from dira.job import Job
+    from dira.view import View
 
 FILE = "labels.parquet"
 COLUMNS = ["id", "geometry", "label", "note", "attributes", "job", "iteration", "made_at"]
@@ -75,8 +76,44 @@ def labeled(df: pd.DataFrame, classes: list[str]) -> pd.DataFrame:
     return out
 
 
-def draw_tool(view: JobView, classes: list[str], path: Path, job: str, iteration: int):
+def shape(view: View, shape):
+    to_wgs84 = transformer(view.crs, "EPSG:4326").transform
+    w, h = view.size()
+
+    def corner(xy) -> tuple[float, float]:
+        if not isinstance(xy, (list, tuple)) or len(xy) != 2:
+            raise ValueError(f"{xy!r} is not [x, y], pixels of your view")
+        if not (0 <= xy[0] <= w and 0 <= xy[1] <= h):
+            raise ValueError(f"{xy!r} is outside your view: x 0 to {w}, y 0 to {h}")
+        return view.ground(*xy)
+
+    if shape is None:
+        return transform(to_wgs84, rectangle(*view.box.bounds))
+    if isinstance(shape, (list, tuple)) and shape and not isinstance(shape[0], (list, tuple)):
+        return transform(to_wgs84, Point(corner(shape)))
+    if not isinstance(shape, (list, tuple)) or len(shape) < 3:
+        raise ValueError("a polygon is [[x, y], ...] with 3 corners or more")
+    poly = shapely.make_valid(Polygon([corner(c) for c in shape]))
+    parts = [g for g in getattr(poly, "geoms", [poly]) if g.geom_type == "Polygon" and g.area > 0]
+    if not parts:
+        raise ValueError("these corners make no polygon: give 3 or more in order")
+    return transform(to_wgs84, max(parts, key=lambda g: g.area))
+
+
+def in_view(job: Job) -> pd.DataFrame:
+    view = job.current()
+    frames = [f for f in (job.committed, load(job.own) if job.own else None) if f is not None]
+    df = pd.concat([f for f in frames if len(f)] or [empty()]).reset_index(drop=True)
+    hit = shapely.intersects(np.asarray(df["geometry"]), rectangle(*wgs84(view.box)))
+    return df[hit].reset_index(drop=True)
+
+
+def draw_tool(job: Job):
+    classes = job.pipeline.classes
     by_name = {c.lower(): c for c in classes}
+    path = job.own
+    if path is None:
+        raise ValueError("draw needs the job's labels file")
 
     def draw(labels: list[dict]) -> str:
         """Save points and polygons you see in your current view, or notes.
@@ -84,7 +121,7 @@ def draw_tool(view: JobView, classes: list[str], path: Path, job: str, iteration
         labels: a list of items, each {"shape": ..., "label": ..., "note": ..., "attributes": ...}:
         - shape: [x, y] is a point; [[x, y], ...] is a polygon, corners in order. x and y are
           pixels of your current view, from its top-left corner, as the caption gives them.
-          No shape: the box of your view, for a note about what you see there.
+          A label needs a shape. A note without one is about your whole view.
         - label: one of the classes. A point labels the square under it; a polygon labels
           everything inside it.
         - note: free text for the agents after you, e.g. a rule you learned here.
@@ -92,38 +129,41 @@ def draw_tool(view: JobView, classes: list[str], path: Path, job: str, iteration
         Give a label, a note or both. If one item is wrong, nothing is saved."""
         if not isinstance(labels, list) or not labels:
             raise ToolError('give at least one item, e.g. labels=[{"shape": [x, y], ...}]')
-        rows = []
-        old = load(path)
-        n = len(old)
-        for i, item in enumerate(labels, 1):
-            try:
-                if not isinstance(item, dict) or set(item) - KEYS:
-                    raise ValueError(f"the keys are {', '.join(sorted(KEYS))}")
-                label, note = item.get("label"), item.get("note")
-                if label is None and not (note or "").strip():
-                    raise ValueError("give a label, a note or both")
-                if label is not None:
-                    if str(label).strip().lower() not in by_name:
-                        raise ValueError(
-                            f"{label!r} is no class; the classes: {', '.join(classes)}"
-                        )
-                    label = by_name[str(label).strip().lower()]
-                geom = view.shape(item.get("shape"))
-            except (ValueError, TypeError) as exc:
-                raise ToolError(f"item {i}: {exc}. Nothing was saved.") from None
-            rows.append(
-                {
-                    "id": f"{job}/d{n + i}",
-                    "geometry": geom,
-                    "label": label,
-                    "note": (note or "").strip() or None,
-                    "attributes": json.dumps(item.get("attributes") or {}),
-                    "job": job,
-                    "iteration": int(iteration),
-                    "made_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                }
-            )
-        save(path, pd.concat([old, pd.DataFrame(rows, columns=COLUMNS)], ignore_index=True))
+        with job.lock:
+            rows = []
+            old = load(path)
+            n = len(old)
+            for i, item in enumerate(labels, 1):
+                try:
+                    if not isinstance(item, dict) or set(item) - KEYS:
+                        raise ValueError(f"the keys are {', '.join(sorted(KEYS))}")
+                    label, note = item.get("label"), item.get("note")
+                    if label is None and not (note or "").strip():
+                        raise ValueError("give a label, a note or both")
+                    if label is not None:
+                        if str(label).strip().lower() not in by_name:
+                            raise ValueError(
+                                f"{label!r} is no class; the classes: {', '.join(classes)}"
+                            )
+                        if item.get("shape") is None:
+                            raise ValueError("a label needs a shape: a point [x, y] or a polygon")
+                        label = by_name[str(label).strip().lower()]
+                    geom = shape(job.current(), item.get("shape"))
+                except (ValueError, TypeError) as exc:
+                    raise ToolError(f"item {i}: {exc}. Nothing was saved.") from None
+                rows.append(
+                    {
+                        "id": f"{job.name}/d{n + i}",
+                        "geometry": geom,
+                        "label": label,
+                        "note": (note or "").strip() or None,
+                        "attributes": json.dumps(item.get("attributes") or {}),
+                        "job": job.name,
+                        "iteration": int(job.iteration),
+                        "made_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    }
+                )
+            save(path, pd.concat([old, pd.DataFrame(rows, columns=COLUMNS)], ignore_index=True))
         return "saved " + ", ".join(str(r["id"]) for r in rows)
 
     return draw
@@ -133,11 +173,6 @@ def covers_pick(geom, pick_box: Any) -> bool:
     if geom.geom_type == "Point":
         return bool(pick_box.covers(geom))
     return bool(geom.covers(pick_box.centroid))
-
-
-def pick_square(lon: float, lat: float, unit_m: float, crs) -> Any:
-    square = rectangle(*box_at(crs, lon, lat, unit_m).bounds)
-    return transform(transformer(crs, "EPSG:4326").transform, square)
 
 
 def committed_jobs(path: Path) -> set[str]:

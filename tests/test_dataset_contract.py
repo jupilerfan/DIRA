@@ -12,6 +12,7 @@ import pytest
 from dira import check, loop, read
 from dira.core import Pipeline
 from dira.dataset import Dataset, box_at, has_data, select
+from dira.job import Job
 from dira.run import Run, load_pipeline
 from dira.samplers import Pick
 from tests.fixtures import is_red, labeler_read, png_array, rasters
@@ -57,7 +58,7 @@ def _steps(ds: Dataset) -> int:
 
 def _tool(pipeline, datasets=None, buffer=None):
     pick = Pick(*_site(pipeline.dataset), buffer or 4 * pipeline.unit_m)
-    return read.tool(read.JobView(pipeline, pick, []), datasets or pipeline.datasets)
+    return read.tool(Job(pipeline, pick), datasets or pipeline.datasets)
 
 
 CENTER = (read.OUT_PX // 2, read.OUT_PX // 2)
@@ -171,7 +172,7 @@ def test_reads_elsewhere_give_the_same_table_and_move_only_the_view(pipeline):
     ds, u = pipeline.dataset, pipeline.unit_m
     lon, lat = _other(ds, u)
     tool = _tool(pipeline)
-    plain = read.tool(read.JobView(pipeline, None, []), pipeline.datasets)
+    plain = read.tool(Job(pipeline, None), pipeline.datasets)
     assert tool(lon=lon, lat=lat) == plain(lon=lon, lat=lat)
     assert _pick_at(tool()[0]) == CENTER
     cap = tool(lon=lon, lat=lat, buffer=4 * u)[0]
@@ -210,7 +211,7 @@ def test_numeric_means_precede_expressions_and_date_reductions():
     crs, ll = "EPSG:5070", (-94.23, 41.575)
     region = box_at(crs, *ll, 1000)
     pipeline = Pipeline("t", CLASSES, [ds], samplers=[LeastSure()], unit_m=20, region=region)
-    tool = read.tool(read.JobView(pipeline, None, []), [ds])
+    tool = read.tool(Job(pipeline, None), [ds])
     expression = "(nir-red)/(nir+red)"
     table = tool(lon=ll[0], lat=ll[1], expression=expression).splitlines()
     assert table[2].split() == ["2024-06-01", "0.167", "2"]

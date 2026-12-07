@@ -137,6 +137,7 @@ def _ctx(pipeline: Pipeline, **kw):
 def _dataset(pipeline: Pipeline, out: dict) -> tuple[float, float]:
 
     from dira import read
+    from dira.job import Job
     from dira.samplers import Pick
 
     ds, u = pipeline.dataset, pipeline.unit_m
@@ -154,8 +155,7 @@ def _dataset(pipeline: Pipeline, out: dict) -> tuple[float, float]:
     reg, _ = _read(ds, view_box, None, first, width=64, height=64)
     if reg.shape != (1, b, 64, 64):
         raise ValueError(f"read(width=64, height=64) -> {reg.shape}, expected (1, {b}, 64, 64)")
-    view = read.JobView(pipeline, Pick(ll[0], ll[1], 4 * u), [])
-    read.image(view, ds, None, None, None, None)
+    read.image(Job(pipeline, Pick(ll[0], ll[1], 4 * u)), ds, None, None, None, None)
     out["dataset"] = {
         "bands": list(ds.bands),
         "n_dates": len(ds.dates()),

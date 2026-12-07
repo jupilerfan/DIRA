@@ -22,11 +22,11 @@ def is_red(arr: np.ndarray) -> np.ndarray:
 
 
 def labeler_read(run, pick=None) -> Any:
-    from dira import read
-    from dira.labels import FILE
+    from dira import labels, read
+    from dira.job import Job
 
-    view = read.JobView(run.pipeline, pick or center_pick(run), [run.root / FILE])
-    return read.tool(view, run.pipeline.datasets)
+    job = Job(run.pipeline, pick or center_pick(run), committed=labels.load(run.root / labels.FILE))
+    return read.tool(job, run.pipeline.datasets)
 
 
 def center_pick(run) -> Any:

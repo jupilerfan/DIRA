@@ -4,129 +4,24 @@
 from __future__ import annotations
 
 import inspect
-import threading
 from collections import Counter
 from collections.abc import Sequence
-from pathlib import Path
-from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
-import shapely
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
-from shapely.geometry import Point, Polygon
-from shapely.geometry import box as rectangle
-from shapely.ops import transform
 
 from dira import expr as ex
 from dira import labels as lab
 from dira import render
 from dira.core import colors_for
 from dira.dataset import IO_LOCK, Dataset, box_at
-from dira.layout import Box, transformer, wgs84
-
-if TYPE_CHECKING:
-    from dira.core import Pipeline
-    from dira.samplers import Pick
+from dira.job import Job
+from dira.layout import Box, wgs84
+from dira.view import View
 
 OUT_PX = render.OUT_PX
 LISTED = 60
-NO_VIEW = "no view yet: give lon, lat and buffer, or view"
-
-
-class JobView:
-    def __init__(
-        self,
-        pipeline: Pipeline,
-        pick: Pick | None,
-        labels: list[Path],
-        own: Path | None = None,
-        budget: int | None = None,
-    ):
-        self.pipeline, self.pick, self.own = pipeline, pick, own
-        self.crs, self.unit_m = pipeline.region.crs, pipeline.unit_m
-        frames = [f for f in (lab.load(p) for p in labels) if len(f)]
-        self.committed = pd.concat(frames, ignore_index=True) if frames else lab.empty()
-        self.box: Box | None = None
-        self.square = None
-        if pick is not None:
-            self.box = box_at(self.crs, pick.lon, pick.lat, 2 * float(pick.buffer or 0))
-            self.square = lab.pick_square(pick.lon, pick.lat, self.unit_m, self.crs)
-        self.data: Dataset = pipeline.dataset
-        self.exprs: tuple[str, ...] | None = None
-        self.dates: list[str] | None = None
-        self.images_left = budget
-        self.lock = threading.Lock()
-
-    def bounds(self) -> tuple[float, float, float, float]:
-        if self.box is None:
-            raise ValueError(NO_VIEW)
-        return self.box.bounds
-
-    def size(self) -> tuple[int, int]:
-        west, south, east, north = self.bounds()
-        return render.size_for(east - west, north - south)
-
-    def ground(self, x, y) -> tuple[float, float]:
-        west, south, east, north = self.bounds()
-        w, h = self.size()
-        return west + (east - west) * float(x) / w, north - (north - south) * float(y) / h
-
-    def point(self, x, y) -> tuple[float, float]:
-        lon, lat = transformer(self.crs, "EPSG:4326").transform(*self.ground(x, y))
-        return float(lon), float(lat)
-
-    def pixel(self, lon, lat):
-        west, south, east, north = self.bounds()
-        w, h = self.size()
-        gx, gy = transformer("EPSG:4326", self.crs).transform(lon, lat)
-        return (gx - west) * w / (east - west), (north - gy) * h / (north - south)
-
-    def zoom(self, z) -> None:
-        if not isinstance(z, (list, tuple)) or len(z) != 4 or not (z[0] < z[2] and z[1] < z[3]):
-            raise ValueError("zoom is [left, top, right, bottom] in pixels of your view")
-        self.box = Box(self.crs, (*self.ground(z[0], z[3]), *self.ground(z[2], z[1])))
-
-    def go(self, view) -> None:
-        if not isinstance(view, (list, tuple)) or len(view) != 4:
-            raise ValueError("view is [west, south, east, north] in degrees")
-        bounds = transformer("EPSG:4326", self.crs).transform_bounds(*[float(v) for v in view])
-        self.box = Box(self.crs, bounds)
-
-    def shape(self, shape):
-        to_wgs84 = transformer(self.crs, "EPSG:4326").transform
-        w, h = self.size()
-
-        def corner(xy) -> tuple[float, float]:
-            if not isinstance(xy, (list, tuple)) or len(xy) != 2:
-                raise ValueError(f"{xy!r} is not [x, y], pixels of your view")
-            if not (0 <= xy[0] <= w and 0 <= xy[1] <= h):
-                raise ValueError(f"{xy!r} is outside your view: x 0 to {w}, y 0 to {h}")
-            return self.ground(*xy)
-
-        if shape is None:
-            return transform(to_wgs84, rectangle(*self.bounds()))
-        if isinstance(shape, (list, tuple)) and shape and not isinstance(shape[0], (list, tuple)):
-            return transform(to_wgs84, Point(corner(shape)))
-        if not isinstance(shape, (list, tuple)) or len(shape) < 3:
-            raise ValueError("a polygon is [[x, y], ...] with 3 corners or more")
-        poly = shapely.make_valid(Polygon([corner(c) for c in shape]))
-        parts = [
-            g for g in getattr(poly, "geoms", [poly]) if g.geom_type == "Polygon" and g.area > 0
-        ]
-        if not parts:
-            raise ValueError("these corners make no polygon: give 3 or more in order")
-        return transform(to_wgs84, max(parts, key=lambda g: g.area))
-
-    def labels(self) -> pd.DataFrame:
-        if self.box is None:
-            raise ValueError(NO_VIEW)
-        own = lab.load(self.own) if self.own else lab.empty()
-        df = pd.concat([f for f in (self.committed, own) if len(f)] or [lab.empty()])
-        df = df.reset_index(drop=True)
-        hit = shapely.intersects(np.asarray(df["geometry"]), rectangle(*wgs84(self.box)))
-        return df[hit].reset_index(drop=True)
 
 
 def width(buffer) -> float:
@@ -272,15 +167,15 @@ def how(ds: Dataset, exprs: Sequence[str]) -> str:
     return f"RGB = {', '.join(exprs)}" if len(exprs) == 3 else f"gray = {exprs[0]}"
 
 
-def to_pixels(view: JobView, geom) -> list[tuple[float, float]]:
+def to_pixels(view: View, geom) -> list[tuple[float, float]]:
     coords = np.asarray(geom.exterior.coords[:-1] if geom.geom_type == "Polygon" else geom.coords)
     xs, ys = view.pixel(coords[:, 0], coords[:, 1])
     return list(zip(xs.tolist(), ys.tolist()))
 
 
-def overlay_shapes(view: JobView, df) -> list[tuple]:
-    classes = view.pipeline.classes
-    colors = dict(zip(classes, colors_for(classes, view.pipeline.colors)))
+def overlay_shapes(job: Job, view: View, df) -> list[tuple]:
+    classes = job.pipeline.classes
+    colors = dict(zip(classes, colors_for(classes, job.pipeline.colors)))
     out = []
     for r in df.to_dict("records"):
         geom = r["geometry"]
@@ -292,22 +187,21 @@ def overlay_shapes(view: JobView, df) -> list[tuple]:
     return out
 
 
-def image(view: JobView, d: Dataset, bands, expression, period, overlay) -> list:
+def image(job: Job, d: Dataset, bands, expression, period, overlay) -> list:
+    view = job.current()
     box = view.box
-    if box is None:
-        raise ValueError(NO_VIEW)
-    same = d is view.data
-    exprs = exprs_of(bands, expression) or (view.exprs if same and view.exprs else default_exprs(d))
+    same = d is job.data
+    exprs = exprs_of(bands, expression) or (job.exprs if same and job.exprs else default_exprs(d))
     if len(exprs) not in (1, 3):
         raise ValueError("bands must be one name (gray) or three (RGB)")
-    dates = period if period is not None else (view.dates if same else None)
+    dates = period if period is not None else (job.dates if same else None)
     west, south, east, north = box.bounds
     wm, hm = east - west, north - south
     w, h = view.size()
     layers, labels = planes(d, box, exprs, dates, w, h)
-    pick = to_pixels(view, view.square) if view.square is not None else None
-    shown = view.labels() if overlay else None
-    shapes = overlay_shapes(view, shown) if shown is not None else []
+    pick = to_pixels(view, job.square) if job.square is not None else None
+    shown = lab.in_view(job) if overlay else None
+    shapes = overlay_shapes(job, view, shown) if shown is not None else []
     stack = np.stack(layers)
     limits = render.limits(stack)
     tiles = []
@@ -315,7 +209,7 @@ def image(view: JobView, d: Dataset, bands, expression, period, overlay) -> list
         img = render.Image.fromarray(render.to_rgb(p, limits))
         render.paint(img, shapes, pick)
         tiles.append((label, np.asarray(img)))
-    view.data, view.exprs, view.dates = d, tuple(exprs), dates
+    job.data, job.exprs, job.dates = d, tuple(exprs), dates
     lon0, lat0, lon1, lat1 = wgs84(box)
     when = f" · {', '.join(labels)}" if any(labels) else ""
     cover = float(np.isfinite(stack).all(axis=1).mean())
@@ -327,8 +221,8 @@ def image(view: JobView, d: Dataset, bands, expression, period, overlay) -> list
         + (", in any panel" if len(labels) > 1 else "")
         + ".",
     ]
-    if view.pick is not None:
-        px, py = view.pixel(view.pick.lon, view.pick.lat)
+    if job.pick is not None:
+        px, py = view.pixel(job.pick.lon, job.pick.lat)
         cap.append(f"Your pick (red square) is at x {px:.0f}, y {py:.0f}.")
     if shown is not None:
         n = Counter(r or "note" for r in shown["label"])
@@ -336,8 +230,9 @@ def image(view: JobView, d: Dataset, bands, expression, period, overlay) -> list
     return ["\n".join(cap), Image(data=render.png(render.sheet(tiles)), format="png")]
 
 
-def listing(view: JobView) -> str:
-    df = view.labels()
+def listing(job: Job) -> str:
+    view = job.current()
+    df = lab.in_view(job)
     out = [f"labels: {len(df)} in your view"]
     for r in df.head(LISTED).to_dict("records"):
         g = r["geometry"]
@@ -352,7 +247,7 @@ def listing(view: JobView) -> str:
     return "\n".join(out)
 
 
-def tool(jv: JobView, datasets: Sequence[Dataset]):
+def tool(job: Job, datasets: Sequence[Dataset]):
     by_name = {d.name: d for d in datasets}
     if len(by_name) < len(datasets):
         raise ValueError(f"two datasets share a name: {[d.name for d in datasets]}")
@@ -375,7 +270,7 @@ def tool(jv: JobView, datasets: Sequence[Dataset]):
         stat: str | None = None,
         overlay: list[str] | None = None,
     ) -> str | list:
-        with jv.lock:
+        with job.lock:
             if (lon is None) != (lat is None):
                 raise ValueError("give both lon and lat")
             if (x is None) != (y is None):
@@ -384,44 +279,49 @@ def tool(jv: JobView, datasets: Sequence[Dataset]):
                 raise ValueError('overlay takes ["labels"]')
             stat = (stat or "").strip() or None
             if dataset == "labels":
-                if view is not None:
-                    jv.go(view)
-                if zoom is not None:
-                    jv.zoom(zoom)
-                return listing(jv)
-            d = by_name.get(dataset) if dataset else jv.data
+                before = job.view
+                try:
+                    if view is not None:
+                        job.view = View.of(job.crs, view)
+                    if zoom is not None:
+                        job.view = job.current().zoom(zoom)
+                    return listing(job)
+                except Exception:
+                    job.view = before
+                    raise
+            d = by_name.get(dataset) if dataset else job.data
             if d is None:
                 raise ValueError(f"dataset must be one of {[*by_name, 'labels']}")
             if stat and not dated[d.name]:
                 raise ValueError(f"{d.name} has no dates; omit stat")
             ll = point(lon, lat) if lon is not None and buffer is None else None
             if x is not None:
-                ll = jv.point(x, y)
+                ll = job.current().point(x, y)
             if ll is not None:
                 what = exprs_of(bands, expression) or tuple(d.bands)
-                return table(d, ll, jv.unit_m, jv.crs, what, period, stat)
+                return table(d, ll, job.unit_m, job.crs, what, period, stat)
             if stat:
                 raise ValueError("stat collapses a table: give lon and lat, or x and y")
-            if jv.images_left == 0:
+            if job.images_left == 0:
                 raise ToolError("Image budget used up. Finish with the evidence you have.")
-            before = jv.box
+            before = job.view
             try:
                 if lon is not None:
-                    jv.box = box_at(jv.crs, *point(lon, lat), width(buffer))
+                    job.view = View.at(job.crs, *point(lon, lat), width(buffer))
                 elif view is not None:
-                    jv.go(view)
+                    job.view = View.of(job.crs, view)
                 if zoom is not None:
-                    jv.zoom(zoom)
-                out = image(jv, d, bands, expression, period, overlay)
+                    job.view = job.current().zoom(zoom)
+                out = image(job, d, bands, expression, period, overlay)
             except Exception:
-                jv.box = before
+                job.view = before
                 raise
-            if jv.images_left is not None:
-                jv.images_left -= 1
-                out[0] += f"\nImages left: {jv.images_left}."
+            if job.images_left is not None:
+                job.images_left -= 1
+                out[0] += f"\nImages left: {job.images_left}."
             return out
 
-    read.__doc__ = describe(datasets, jv.unit_m, dated)
+    read.__doc__ = describe(datasets, job.unit_m, dated)
     drop = set() if any(dated.values()) else {"period", "stat"}
     sig = inspect.signature(read)
     params = [p for n, p in sig.parameters.items() if n not in drop]

@@ -13,7 +13,7 @@ from pathlib import Path
 from dira import proc
 from dira.agents import runners
 from dira.config import Config, settings_for
-from dira.core import write_atomic
+from dira.core import _settled, write_atomic
 from dira.run import Run, is_run, load_pipeline
 
 PID, LOG, LOCK = "run.pid", "run.log", "run.lock"
@@ -38,10 +38,12 @@ def locked(root: Path) -> bool:
     return False
 
 
-def hold(root: Path) -> bool:
-    f = lock(root)
-    if f is None:
-        return False
+def hold(root: Path, wait_s: float = 5.0) -> bool:
+    end = time.time() + wait_s
+    while (f := lock(root)) is None:
+        if time.time() > end:
+            return False
+        time.sleep(0.05)
     _HELD.append(f)
     write_atomic(root / PID, str(os.getpid()))
     return True
@@ -57,7 +59,7 @@ def _wait(root: Path, seconds: float) -> bool:
 def read_pid(root: Path) -> int | None:
     path = root / PID
     try:
-        return int(path.read_text(encoding="utf-8").strip()) if path.exists() else None
+        return int(_settled(path.read_text, "utf-8").strip()) if path.exists() else None
     except ValueError:
         return None
 
@@ -74,7 +76,7 @@ def live(root: Path) -> bool:
 def current(cfg: Config) -> tuple[str, Path]:
     runs = cfg.run_root.parent
     name = (
-        (runs / LAST).read_text(encoding="utf-8").strip() if (runs / LAST).exists() else ""
+        _settled((runs / LAST).read_text, "utf-8").strip() if (runs / LAST).exists() else ""
     ) or cfg.name
     return name, runs / name
 
@@ -113,9 +115,10 @@ def _start(cfg: Config, iters: int | None, fresh: bool) -> dict:
     name = Run(root).settings["runner"] if resume else settings_for(cfg)["runner"]
     if runners.find(name) is None:
         exe = name + (".exe" if os.name == "nt" else "")
-        raise RuntimeError(
-            f"the {exe} CLI is not on PATH: install it, or set [runner] name in dira/config.toml"
-        )
+        fix = "set [runner] name in dira/config.toml"
+        if resume:
+            fix = "start a new run with setup(name=...)"
+        raise RuntimeError(f"the {exe} CLI is not on PATH: install it, or {fix}")
     if fresh and is_run(root):
         load_pipeline(cfg)
         held = lock(root)

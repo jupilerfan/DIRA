@@ -12,15 +12,14 @@ Given the broad set of annotation tasks in Earth Observation, DIRA provides flex
 
 ## Install
 
-Since DIRA is configured through a coding agent, start by making sure you have
-a signed-in CLI available on your machine. On Linux and macOS, DIRA works with GitHub Copilot
-CLI, Claude Code, or Codex, whereas on Windows 11 x64 it runs in PowerShell with the native
-GitHub Copilot CLI (`copilot.exe`, installed via `winget install GitHub.Copilot` or from its
-GitHub releases, since an npm `copilot.cmd` installation alone is not sufficient for launching
-sub-agents), as Claude Code and Codex have not yet been tested on Windows.
+You set up DIRA through a coding agent, so you need a coding CLI that is signed in. On Linux
+and macOS, DIRA works with GitHub Copilot CLI, Claude Code or Codex. On Windows 11, use
+PowerShell and the native Copilot CLI, `copilot.exe`, from `winget install GitHub.Copilot` or
+its GitHub releases. An npm `copilot.cmd` garbles multi-line prompts, and Claude Code and Codex
+are untested on Windows.
 
-With Git, Python 3.12 to 3.14, and [uv](https://docs.astral.sh/uv/) available, you can
-install DIRA directly from GitHub using the same commands across Linux, macOS, and Windows:
+With Git, Python 3.12 to 3.14 and [uv](https://docs.astral.sh/uv/), install DIRA from GitHub
+with the same commands on Linux, macOS and Windows:
 
 ```console
 uv tool install --from git+https://github.com/microsoft/DIRA.git dira-mcp
@@ -77,8 +76,8 @@ For coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 { "mcpServers": { "dira": { "command": "dira", "args": ["serve"] } } }
 ```
 
-Before pointing DIRA at your own imagery, it is worth verifying that the agent can reach
-the server without starting a run. Open a new agent session in your project folder and ask:
+Check that your agent reaches the server before you start a run. Open a new agent session in
+your project folder and ask:
 
 > Read `dira://contracts` from the DIRA server and show me the Dataset's `read` signature.
 
@@ -129,10 +128,11 @@ accumulated labels on the left and the predicted map on the right.
 
 ## How it works
 
-The schematic below, adapted from the DIRA paper, shows the same workflow at two levels of
-detail: the upper panel traces how parallel labeling, model training, and active sampling
-interact across iterations, while the lower panel follows a single Labeler as it zooms in and
-checks a vegetation index before deciding whether a site is water.
+The figure below comes from the DIRA paper. The upper panel shows Labelers working in
+parallel, the Trainer learning a map from their labels, and Samplers picking the next places.
+The lower panel follows one Labeler as it zooms in and checks a vegetation index before it
+decides whether a site is water. The paper's version also has search tasks and lets a Labeler
+abstain. This version gives every Labeler a place and asks it to label that place.
 
 [![DIRA paper figure. Above: labelers inspect imagery in parallel, the trainer learns a map from their labels and encoded features, and samplers select the next batch of tasks. Below: one labeler zooms in and checks a vegetation index before deciding whether a site is water.](docs/assets/dira-loop.png)](docs/assets/dira-loop.png)
 
@@ -142,9 +142,9 @@ checks a vegetation index before deciding whether a site is water.
 Because the agent generates your workflow in `dira/pipeline.py`, you can inspect and
 modify any part of the loop directly rather than treating it as a black box. DIRA defines the
 interfaces for four interchangeable components and ships [reference examples](examples/README.md)
-that you can adapt to your own data and you can change any of the defaults. If you only want to
-collect georeferenced annotations without training a map, you can also omit the Encoder and
-Trainer altogether and set `unit_m` to the size of the square each Labeler should inspect.
+that you can adapt to your own data and you can change any of the defaults. To collect labels
+without training a map, leave out the Encoder and Trainer, set `unit_m` to the size of the
+square each Labeler inspects, and use a Sampler that picks places without a map.
 
 | Component | What it decides | Example |
 |---|---|---|
@@ -191,39 +191,41 @@ name = "copilot"                # copilot | claude | codex
 labeler_model = "gpt-6-astra"
 
 [labeler]
-capabilities = ["web"]          # web search and fetch
+capabilities = ["web"]          # the default: web search and fetch; [] turns it off
 image_budget = 40               # the most images a labeler may view per task
 ```
 
 Without `image_budget`, labelers can view any number of images. With it, each labeler's prompt
 states the budget, every image `read` returns counts toward it, and `read` refuses further images
-once it's used up. Tables and `draw` don't count.
+once it's used up. Tables, the labels listing and `draw` don't count. `setup` doesn't save
+`image_budget`: add it to `dira/config.toml` yourself.
 
 By default, a mapping run stops once less than 1% of the map changes for three consecutive
 iterations, when the Samplers return no further locations, or when `max_iters` is reached.
-DIRA keeps each run's frozen settings, labels, and job transcripts under `dira/runs/<name>/`
-and writes its exported products to `dira/out/<name>/`, so giving a new experiment its own
-`name` keeps its outputs separate from earlier runs. Any defaults you want to share across
-projects can be placed in `~/.config/dira/config.toml` (or `$XDG_CONFIG_HOME/dira/config.toml`
-when set; on Windows, `~` resolves to `%USERPROFILE%`).
+`[advanced]` overrides loop settings such as `timeout_s` and `eps`. DIRA keeps each run's
+settings, labels and job transcripts under `dira/runs/<name>/` and writes its outputs to
+`dira/out/<name>/`. A run keeps the settings it was created with, so give a new experiment its
+own `name`. Put defaults you share across projects in `~/.config/dira/config.toml` (or
+`$XDG_CONFIG_HOME/dira/config.toml` when set; on Windows, `~` is `%USERPROFILE%`).
 
 ## Security
 
-Because Labelers run unattended under your signed-in account, DIRA restricts their tool access
-so that they cannot run shell commands or edit local files, though they can still read the
-imagery, briefs, and notes provided to the run. Moreover, when web access is enabled, an
-agent's search or fetch requests to external sites can expose coordinates or text from your
-brief, so you should not use DIRA with imagery or instructions that must remain private.
+Labeler and Sampler agents run unattended under your signed-in account. DIRA gives them only
+its own tools: they cannot run shell commands or edit files, but they read the imagery, the
+brief and the notes of the run. Web search and fetch are on by default, and a search or fetch
+can reveal a site's coordinates or your brief's text. Turn them off with `capabilities = []`
+under `[labeler]` and `[sampler]`, and don't use DIRA on imagery or briefs that must stay
+private.
 
-In addition, `dira/pipeline.py` executes as local Python code on your machine and saved run
-folders can contain pickled models, so always review pipelines and only open runs from
-sources you trust.
+`dira/pipeline.py` runs as Python on your machine, a brief goes into every agent's prompt, and
+run folders hold pickled models. Open only pipelines, briefs and runs you trust.
 
 Copilot jobs use a scratch `COPILOT_HOME` when DIRA can carry over your sign-in: an explicit
 `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, otherwise the selected account's token in
 your Copilot `config.json`, passed only through the environment. Codespaces' injected
 `GITHUB_TOKEN` ranks below your stored sign-in. If neither is available, jobs keep your
-configured Copilot home, which can load your personal hooks, plugins and MCP servers. Set
+configured Copilot home, which can load your personal hooks, plugins and MCP servers. On macOS,
+Copilot keeps its sign-in in the keychain, so this is the usual case there. Set
 `COPILOT_GITHUB_TOKEN` to keep jobs isolated. DIRA deletes scratch homes after each job.
 
 ## Contributing

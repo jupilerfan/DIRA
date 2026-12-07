@@ -31,6 +31,9 @@ BACKOFF_S = 3.0
 RETRY_SLEEP_S = 2.0
 LIVE: set[int] = set()
 KILLED: set[int] = set()
+SCRATCH: set[Path] = set()
+STOPPING = threading.Event()
+_SPAWN = threading.Lock()
 _FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
 _DECODER = json.JSONDecoder()
 
@@ -176,8 +179,11 @@ def _run_once(
     feeder, failed = None, [""]
     with out.open("wb") as fo, err.open("wb") as fe:
         stdin = subprocess.DEVNULL if input is None else subprocess.PIPE
-        proc = spawn(cmd, cwd=cwd, stdin=stdin, stdout=fo, stderr=fe, env=env)
-        LIVE.add(proc.pid)
+        with _SPAWN:
+            if STOPPING.is_set():
+                return -15, "killed", ""
+            proc = spawn(cmd, cwd=cwd, stdin=stdin, stdout=fo, stderr=fe, env=env)
+            LIVE.add(proc.pid)
         try:
             if input is not None:  # a thread, so the timeout counts while the CLI reads
                 feeder = _feed(proc.stdin, input, failed)
@@ -217,6 +223,8 @@ def _feed(pipe, data: bytes, failed: list[str]) -> threading.Thread:
 
 
 def kill_live(grace_s: float = 5.0) -> None:
+    with _SPAWN:
+        STOPPING.set()
     for pgid in list(LIVE):
         KILLED.add(pgid)
         kill_tree(pgid, force=False)
@@ -226,6 +234,9 @@ def kill_live(grace_s: float = 5.0) -> None:
     for pgid in list(LIVE):
         kill_tree(pgid)
         LIVE.discard(pgid)
+    for run_dir in list(SCRATCH):
+        shutil.rmtree(scratch_cwd(run_dir), ignore_errors=True)
+        shutil.rmtree(scratch_home(run_dir), ignore_errors=True)
 
 
 def cli_attempt(
@@ -233,6 +244,7 @@ def cli_attempt(
 ) -> tuple[int, str, str]:
     cwd = scratch_cwd(job.run_dir)
     cwd.mkdir(parents=True, exist_ok=True)
+    SCRATCH.add(job.run_dir)
     cmd = runner.command(job, model, effort, cwd)
     env = {**os.environ, **runner.env(job)}
     try:
@@ -240,6 +252,7 @@ def cli_attempt(
             cmd, job.run_dir, timeout_s, suffix, cwd=cwd, env=env, input=runner.stdin(job)
         )
     finally:
+        SCRATCH.discard(job.run_dir)
         shutil.rmtree(cwd, ignore_errors=True)
         shutil.rmtree(scratch_home(job.run_dir), ignore_errors=True)
 
@@ -296,9 +309,9 @@ def run_job(
             res.note = f"tool server: {failed}"[:300]
             if not job.tools:
                 limit = max(limit, max_attempts + 1)
-        elif unsent:  # an answer to part of the prompt is never accepted
+        elif unsent and code == 0:  # an answer to part of the prompt is never accepted
             res.note = unsent[:300]
-        elif data is not None and (code == 0 or not job.tools):
+        elif data is not None and not unsent and (code == 0 or not job.tools):
             try:
                 import jsonschema
 

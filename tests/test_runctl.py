@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from dira import config, loop, proc, runctl
+from dira.agents import runner
 from dira.run import Run
 from tests.fixtures.fake_cli import install
 
@@ -173,20 +174,29 @@ def test_a_run_outlives_a_caller_whose_job_kills_its_processes(project_dir, tmp_
 
 @pytest.mark.skipif(os.name == "nt", reason="a test cannot send Ctrl+C to one Windows process")
 def test_ctrl_c_stops_a_foreground_run_and_its_labelers(project_dir, tmp_path, monkeypatch):
-    install(tmp_path, monkeypatch.setenv, FAKE_MODE="sleep", FAKE_SLEEP="60")
+    install(tmp_path, monkeypatch.setenv, FAKE_MODE="sleep", FAKE_SLEEP="60", FAKE_IGNORE_TERM="1")
     root = project_dir.run_root
     loop.create(root, project_dir)
     cmd = [sys.executable, "-m", "dira.cli", "run", "--project", str(root), "--iters", "1"]
     worker = subprocess.Popen(cmd, cwd=root)
-    deadline = time.time() + 20
-    while time.time() < deadline and len(list(root.glob("iterations/*/runs/*/*/argv.json"))) < 2:
-        time.sleep(0.1)
-    pids = (tmp_path / "calls.txt").read_text().split()
-    worker.send_signal(signal.SIGINT)
-    assert worker.wait(timeout=10) == 130
+    calls = tmp_path / "calls.txt"
+    try:
+        deadline = time.time() + 20
+        while (
+            time.time() < deadline and len(list(root.glob("iterations/*/runs/*/*/argv.json"))) < 2
+        ):
+            time.sleep(0.1)
+        worker.send_signal(signal.SIGINT)
+        assert worker.wait(timeout=10) == 130
+    finally:
+        if worker.poll() is None:
+            proc.kill_tree(worker.pid)
     assert Run(root).read_progress()["stopped"] is True
     assert runctl.status(project_dir)["state"] == "stopped"
-    assert pids
+    pids = calls.read_text().split()
+    jobs = [p.parent for p in root.glob("iterations/*/runs/*/*/argv.json")]
+    assert len(pids) >= 2 and jobs
     for pid in pids:
         ps = subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True)
         assert ps.stdout.strip()[:1] in ("", "Z")
+    assert not any(runner.scratch_cwd(j).exists() or runner.scratch_home(j).exists() for j in jobs)

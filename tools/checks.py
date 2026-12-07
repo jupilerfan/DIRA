@@ -76,7 +76,8 @@ def check_lock(text: str) -> int:
 
 def check_headers() -> int:
     files = output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.py"])
-    bad = [f for f in files.splitlines() if HEADER not in (ROOT / f).read_text(encoding="utf-8")]
+    paths = [ROOT / f for f in files.splitlines() if (ROOT / f).exists()]
+    bad = [str(p.relative_to(ROOT)) for p in paths if HEADER not in p.read_text(encoding="utf-8")]
     return fail(bad, "these files lack the license header")
 
 

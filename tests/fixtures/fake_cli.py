@@ -288,7 +288,10 @@ if flaky and take_429(flaky):
 def dispatch():
     start()
     if mode == "sleep":
-        import time; time.sleep(float(os.environ.get("FAKE_SLEEP", "5")))
+        import signal, time
+        if os.environ.get("FAKE_IGNORE_TERM"):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        time.sleep(float(os.environ.get("FAKE_SLEEP", "5")))
         sys.exit(0)
     if mode == "error":
         fail_rate_limit()

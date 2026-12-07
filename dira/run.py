@@ -21,7 +21,7 @@ import numpy as np
 from dira import config, proc
 from dira import labels as lab
 from dira.agents import runner
-from dira.core import Pipeline, read_json, write_atomic
+from dira.core import Pipeline, _settled, read_json, write_atomic
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -70,7 +70,7 @@ def load_pipeline(cfg: config.Config, path: Path | None = None) -> Pipeline:
 class Run:
     def __init__(self, root: Path):
         self.root = Path(root)
-        self.meta = json.loads((self.root / META).read_text(encoding="utf-8"))
+        self.meta = json.loads(_settled((self.root / META).read_text, "utf-8"))
         if self.meta.get("format") != FORMAT:
             raise ValueError(f"{self.root} uses an older run format: start a new run")
         self._asks: dict[int, int] = {}

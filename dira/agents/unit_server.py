@@ -20,6 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira import labels, read
 from dira.agents.runner import MCP_NAME
 from dira.core import read_json
+from dira.job import Job
 from dira.samplers import Pick
 
 if TYPE_CHECKING:
@@ -63,10 +64,19 @@ def job_tools(run, run_dir: Path) -> dict:
     pipeline = run.pipeline
     pick = Pick(**read_json(run_dir / PICK)) if (run_dir / PICK).exists() else None
     own = run_dir / labels.FILE
-    view = read.JobView(pipeline, pick, [run.root / labels.FILE], own, run.settings["image_budget"])
+    committed = labels.load(run.root / labels.FILE)
+    job = Job(
+        pipeline,
+        pick,
+        name=run_dir.name,
+        iteration=run.iteration,
+        committed=committed,
+        own=own,
+        images_left=run.settings["image_budget"],
+    )
     fns = {
-        "read": read.tool(view, pipeline.datasets),
-        "draw": labels.draw_tool(view, pipeline.classes, own, run_dir.name, run.iteration),
+        "read": read.tool(job, pipeline.datasets),
+        "draw": labels.draw_tool(job),
     }
     return {name: logged(fn, run_dir / "tools.jsonl", name) for name, fn in fns.items()}
 

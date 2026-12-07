@@ -15,6 +15,7 @@ from dira import labels as lab
 from dira import read, render
 from dira.agents.runner import read_jsonl
 from dira.dataset import Dataset, select
+from dira.job import Job
 from dira.layout import Box, transformer
 from dira.samplers import Pick
 from tests.fixtures import call, center_pick, is_red, job_dir, png_array, serve
@@ -120,6 +121,7 @@ def test_a_job_reads_its_pick_and_draws_labels_into_its_own_file(synthetic_run):
     for bad, why in (
         ([{"shape": [224, 224], "label": "unknown"}], "'unknown' is no class"),
         ([{"shape": [224, 224]}], "give a label, a note or both"),
+        ([{"label": "water", "note": "all of it"}], "a label needs a shape"),
         ([{"shape": [500, 40], "label": "water"}], "outside your view: x 0 to 448"),
         ([{"shape": [[1, 1], [2, 2]], "label": "water"}], "3 corners or more"),
         ([{"shape": [180, 180], "label": "water"}, {"label": "water", "color": "red"}], "the keys"),
@@ -152,9 +154,9 @@ def test_a_job_reads_its_pick_and_draws_labels_into_its_own_file(synthetic_run):
     assert list(lab.load(d2 / lab.FILE)["id"]) == ["j0_01/d1"] and len(lab.load(d / lab.FILE)) == 3
 
     log = read_jsonl(d / "tools.jsonl")
-    assert [r["tool"] for r in log] == ["read"] * 3 + ["draw"] * 6 + ["read"] * 2
-    assert [r["ok"] for r in log if r["tool"] == "draw"] == [True] + [False] * 5
-    assert [r["n_images"] for r in log] == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    assert [r["tool"] for r in log] == ["read"] * 3 + ["draw"] * 7 + ["read"] * 2
+    assert [r["ok"] for r in log if r["tool"] == "draw"] == [True] + [False] * 6
+    assert [r["n_images"] for r in log] == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
     url, _ = env
     unbound = call((url, "nobody"), lambda s: s.call_tool("read", {}))
     assert unbound.is_error and "bound to no job" in _text(unbound)
@@ -217,6 +219,10 @@ def test_the_view_follows_each_read_and_draw_places_shapes_in_it(synthetic_run):
         ({"zoom": [0, 0, 50, 50], "period": ["1999-01-01"]}, "no image on 1999-01-01"),
         ({"bands": ["x", "y"]}, "one name (gray) or three (RGB)"),
         ({"view": [1, 2, 3]}, "view is [west, south, east, north] in degrees"),
+        (
+            {"dataset": "labels", "view": [lon, lat, lon + 0.01, lat + 0.01], "zoom": [5, 5, 1, 1]},
+            "zoom is [left, top",
+        ),
     ):
         res = use("read", **args)
         assert res.is_error and message in _text(res), args
@@ -249,6 +255,13 @@ def test_an_image_budget_counts_images_only_and_holds_under_concurrent_reads(syn
 
     async def race(s):
         return await asyncio.gather(*(s.call_tool("read", {}) for _ in range(2)))
+
+    async def draws(s):
+        item = {"shape": [224, 224], "label": "water"}
+        return await asyncio.gather(*(s.call_tool("draw", {"labels": [item]}) for _ in range(4)))
+
+    assert not any(r.is_error for r in call(env, draws))
+    assert list(lab.load(d / lab.FILE)["id"]) == [f"j0_00/d{i}" for i in range(1, 6)]
 
     replies = [_text(r) for r in call(env, race)]
     assert sum("Images left: 0." in r for r in replies) == 1
@@ -310,21 +323,18 @@ def test_projected_imagery_lands_where_the_labeler_draws(
     datasets[0].name = "primary" if len(datasets) > 1 else data.name
     pipeline = synthetic_run.pipeline
     pipeline.region, pipeline.datasets, pipeline.unit_m = region, datasets, 20
-    view = read.JobView(pipeline, Pick(lon, lat, 3000), [])
-    tool = read.tool(view, datasets)
+    job = Job(pipeline, Pick(lon, lat, 3000), "j0_00", own=tmp_path / lab.FILE)
+    tool = read.tool(job, datasets)
     tool()
     tool(zoom=[224, 0, 448, 224], dataset=data.name, bands=["col"])
-    w, h = view.size()
-    assert view.box is not None
-    arr, labels = read.pixels(data, view.box, None, ["col", "row"], w, h)
+    w, h = job.current().size()
+    arr, labels = read.pixels(data, job.current().box, None, ["col", "row"], w, h)
     assert labels == [""]
     with rasterio.open(data.path) as src:
         to_source = ~src.transform
     for row, col in ((100, 120), (300, 330)):
         x, y = col + 0.5, row + 0.5
-        lab.draw_tool(view, pipeline.classes, tmp_path / lab.FILE, "j0_00", 0)(
-            labels=[{"shape": [x, y], "label": "water"}]
-        )
+        lab.draw_tool(job)(labels=[{"shape": [x, y], "label": "water"}])
         drawn = lab.load(tmp_path / lab.FILE)["geometry"].iloc[-1]
         (sx,), (sy,) = warp("EPSG:4326", data.crs, [drawn.x], [drawn.y])
         source_col, source_row = to_source * (sx, sy)

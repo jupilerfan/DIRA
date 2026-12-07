@@ -15,6 +15,8 @@ os.environ["DIRA_CACHE"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-
 os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tests-{USER}")
 os.environ["COPILOT_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-copilot-tests-{USER}")
 os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{USER}")
+for _var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "CODESPACES"):
+    os.environ.pop(_var, None)
 # parallel workers on a loaded machine draw slowly; that is not a failure
 settings.register_profile("dira", suppress_health_check=[HealthCheck.too_slow])
 settings.load_profile("dira")

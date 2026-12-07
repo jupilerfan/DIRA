@@ -220,6 +220,39 @@ def test_each_cli_runs_jobs_with_only_read_and_draw(tmp_path, world, monkeypatch
         assert (res["cost_usd"] is not None) == want.priced
 
 
+@pytest.mark.parametrize(
+    "env, tokens, scratch, token",
+    [
+        pytest.param({}, {"octo": "mine"}, True, "mine", id="selected-account"),
+        pytest.param({}, {"other": "theirs"}, False, None, id="other-account"),
+        pytest.param(
+            {"CODESPACES": "true", "GITHUB_TOKEN": "injected"}, {}, False, None, id="codespaces"
+        ),
+    ],
+)
+def test_copilot_jobs_sign_in_only_as_the_selected_account(
+    tmp_path, world, monkeypatch, env, tokens, scratch, token
+):
+    install(tmp_path, monkeypatch.setenv, "copilot")
+    mine = tmp_path / "copilot-home"
+    mine.mkdir()
+    (mine / "config.json").write_text(
+        json.dumps(
+            {
+                "lastLoggedInUser": {"host": "https://github.com", "login": "octo"},
+                "copilotTokens": {f"https://github.com:{k}": v for k, v in tokens.items()},
+            }
+        )
+    )
+    for key, value in {"COPILOT_HOME": str(mine), **env}.items():
+        monkeypatch.setenv(key, value)
+    p = make_run(tmp_path, world, runner={"name": "copilot"}, labelers=1)
+    loop.run(p, 1)
+    (job,) = jobs_of(p, 0)
+    seen = json.loads((job / "home.json").read_text())
+    assert (seen["COPILOT_HOME"] != str(mine), seen["COPILOT_GITHUB_TOKEN"]) == (scratch, token)
+
+
 def test_a_copilot_prompt_past_the_command_line_limit_reaches_the_cli(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv, "copilot")
     p = make_run(tmp_path, world, labelers=1)

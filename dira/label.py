@@ -16,6 +16,7 @@ from dira.config import workers
 from dira.core import read_json
 from dira.run import Run
 from dira.samplers import Pick
+from dira.view import pick_square
 
 PICKS = "picks.json"
 TOOLS = ("read", "draw")
@@ -34,7 +35,7 @@ def commit(run: Run, job_dir: Path, ok: bool, pick: Pick) -> str:
     if not ok:
         return "failed"
     rows = lab.load(job_dir / lab.FILE)
-    square = lab.pick_square(pick.lon, pick.lat, run.pipeline.unit_m, run.pipeline.region.crs)
+    square = pick_square(pick.lon, pick.lat, run.pipeline.unit_m, run.pipeline.region.crs)
     hit = [lab.covers_pick(g, square) for g, c in zip(rows["geometry"], rows["label"]) if c]
     if not any(hit):
         return "no pick label"

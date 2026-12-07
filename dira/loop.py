@@ -24,17 +24,17 @@ def create(root: Path, cfg: Config) -> None:
     p = Run.create(root, cfg)
     brief = cfg.project_dir / "BRIEF.md"
     if brief.exists():
-        text = brief.read_text()
+        text = brief.read_text(encoding="utf-8")
     else:
         desc = str(cfg.project.get("description", "")).strip()
         text = f"{desc}\n\nClasses: {'; '.join(p.meta['classes'])}.".strip()
-    (p.root / "BRIEF.md").write_text(text)
+    (p.root / "BRIEF.md").write_text(text, encoding="utf-8")
     prior = cfg.project.get("continue_from")
     if prior:
         try:
             import_run(p, Path(str(prior)).expanduser())
         except Exception:
-            shutil.rmtree(p.root)
+            shutil.rmtree(p.root, ignore_errors=True)  # Windows keeps the run.lock start holds
             raise
 
 
@@ -91,7 +91,7 @@ def iterate(run: Run) -> dict:
         if not picks_of(run):
             out["stop"] |= {"stop": True, "reason": "the samplers picked nothing"}
     if out["stop"]["stop"]:
-        (run.it_dir() / "stop.json").write_text(json.dumps(out["stop"], indent=1))
+        (run.it_dir() / "stop.json").write_text(json.dumps(out["stop"], indent=1), encoding="utf-8")
         return out
     stage(run, "label")
     out["label"] = label(run)
@@ -100,7 +100,9 @@ def iterate(run: Run) -> dict:
         out["train"] = train(run)
     run.progress(iteration=t, stage="export", started=time.time(), mapped=None)
     out["export"] = _export.export(run, t)
-    (run.it_dir() / DONE).write_text(json.dumps({"iteration": t, "t": time.time()}))
+    (run.it_dir() / DONE).write_text(
+        json.dumps({"iteration": t, "t": time.time()}), encoding="utf-8"
+    )
     run.meta["iteration"] = t + 1
     run.save()
     return out

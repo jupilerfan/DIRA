@@ -25,7 +25,7 @@ class CodexRunner(Runner):
     prefix = f"mcp__{MCP_NAME}__"
 
     def prepare(self, job: Job) -> None:
-        (job.run_dir / "schema.json").write_text(json.dumps(job.schema))
+        (job.run_dir / "schema.json").write_text(json.dumps(job.schema), encoding="utf-8")
 
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         run = job.run_dir
@@ -73,13 +73,13 @@ class CodexRunner(Runner):
         last = job.run_dir / "last.json"
         if last.exists():
             try:
-                obj = json.loads(last.read_text())
+                obj = json.loads(last.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
                 obj = None
             if isinstance(obj, dict):
                 p.data = obj
             elif not p.text:
-                p.text = last.read_text()
+                p.text = last.read_text(encoding="utf-8")
         turns = [d for d in events if d.get("type") == "turn.completed"]
         if turns:
             u = turns[-1].get("usage") or {}

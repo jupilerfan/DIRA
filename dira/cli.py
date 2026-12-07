@@ -119,10 +119,7 @@ def check(home: str | None) -> None:
 @click.option("--home")
 @click.option("--iters", type=int)
 @click.option("--detach", is_flag=True, help="Start in the background and return immediately.")
-@click.option("--holds-lock", is_flag=True, hidden=True)
-def run(
-    root: str | None, home: str | None, iters: int | None, detach: bool, holds_lock: bool
-) -> None:
+def run(root: str | None, home: str | None, iters: int | None, detach: bool) -> None:
     """Start or resume the mapping loop.
 
     Use --project without --detach to run a saved run folder in the foreground. Otherwise, run
@@ -139,17 +136,17 @@ def run(
     from dira.run import Run
 
     run = Run(Path(root))
-    if not holds_lock:
-        if not runctl.hold(run.root):
-            raise click.ClickException(f"already running (pid {runctl.read_pid(run.root)})")
-        write_atomic(run.root.parent / runctl.LAST, run.root.name)
+    if not runctl.hold(run.root):
+        raise click.ClickException(f"already running (pid {runctl.read_pid(run.root)})")
+    write_atomic(run.root.parent / runctl.LAST, run.root.name)
 
     def on_term(signum, frame) -> None:
         runner.kill_live()
         run.progress(stopped=True, stage="stopped")
-        os._exit(143)
+        os._exit(128 + signum)
 
     signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
     try:
         log = loop.run(run, int(iters or run.settings["max_iters"]))
     except Exception as exc:

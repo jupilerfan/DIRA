@@ -25,6 +25,7 @@ install DIRA directly from GitHub using the same commands across Linux, macOS, a
 ```console
 uv tool install --from git+https://github.com/microsoft/DIRA.git dira-mcp
 dira --help
+uv tool upgrade dira-mcp   # later, to update
 ```
 
 If your shell (especially PowerShell on Windows) cannot find `dira` right after installation,
@@ -69,6 +70,12 @@ its tools:
 | GitHub Copilot CLI | `copilot mcp add dira -- dira serve` |
 | Claude Code | `claude mcp add --scope user dira -- dira serve` |
 | Codex | `codex mcp add dira -- dira serve` |
+
+For coding CLIs that have no `mcp add`, paste this into its MCP configuration:
+
+```json
+{ "mcpServers": { "dira": { "command": "dira", "args": ["serve"] } } }
+```
 
 Before pointing DIRA at your own imagery, it is worth verifying that the agent can reach
 the server without starting a run. Open a new agent session in your project folder and ask:
@@ -185,7 +192,12 @@ labeler_model = "gpt-6-astra"
 
 [labeler]
 capabilities = ["web"]          # web search and fetch
+image_budget = 40               # the most images a labeler may view per task
 ```
+
+Without `image_budget`, labelers can view any number of images. With it, each labeler's prompt
+states the budget, every image `read` returns counts toward it, and `read` refuses further images
+once it's used up. Tables and `draw` don't count.
 
 By default, a mapping run stops once less than 1% of the map changes for three consecutive
 iterations, when the Samplers return no further locations, or when `max_iters` is reached.
@@ -206,6 +218,13 @@ brief, so you should not use DIRA with imagery or instructions that must remain 
 In addition, `dira/pipeline.py` executes as local Python code on your machine and saved run
 folders can contain pickled models, so always review pipelines and only open runs from
 sources you trust.
+
+Copilot jobs use a scratch `COPILOT_HOME` when DIRA can carry over your sign-in: an explicit
+`COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, otherwise the selected account's token in
+your Copilot `config.json`, passed only through the environment. Codespaces' injected
+`GITHUB_TOKEN` ranks below your stored sign-in. If neither is available, jobs keep your
+configured Copilot home, which can load your personal hooks, plugins and MCP servers. Set
+`COPILOT_GITHUB_TOKEN` to keep jobs isolated. DIRA deletes scratch homes after each job.
 
 ## Contributing
 

@@ -16,6 +16,7 @@ from dira.config import workers
 from dira.core import read_json
 from dira.run import Run
 from dira.samplers import Pick
+from dira.view import pick_square
 
 PICKS = "picks.json"
 TOOLS = ("read", "draw")
@@ -27,14 +28,14 @@ def picks_of(run: Run, t: int | None = None) -> list[Pick]:
 
 def brief(run: Run) -> str:
     path = run.root / "BRIEF.md"
-    return path.read_text() if path.exists() else ""
+    return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 def commit(run: Run, job_dir: Path, ok: bool, pick: Pick) -> str:
     if not ok:
         return "failed"
     rows = lab.load(job_dir / lab.FILE)
-    square = lab.pick_square(pick.lon, pick.lat, run.pipeline.unit_m, run.pipeline.region.crs)
+    square = pick_square(pick.lon, pick.lat, run.pipeline.unit_m, run.pipeline.region.crs)
     hit = [lab.covers_pick(g, square) for g, c in zip(rows["geometry"], rows["label"]) if c]
     if not any(hit):
         return "no pick label"
@@ -61,7 +62,7 @@ def label(run: Run) -> dict:
         else:
             cached.add(name)
         job_dir.mkdir(parents=True, exist_ok=True)
-        (job_dir / PICK).write_text(json.dumps(asdict(pick)))
+        (job_dir / PICK).write_text(json.dumps(asdict(pick)), encoding="utf-8")
         prompt = prompts.labeler(pipeline, pick, text, caps, run.settings["image_budget"])
         jobs.append(run.unit_job(prompt, job_dir, prompts.SCHEMA, TOOLS, web="web" in caps))
         picks[name] = pick
@@ -97,5 +98,5 @@ def label(run: Run) -> dict:
         "total_labels": int(rows["label"].notna().sum()),
         "jobs": dict(sorted(outcome.items())),
     }
-    (it / "label_summary.json").write_text(json.dumps(summary, indent=1))
+    (it / "label_summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary

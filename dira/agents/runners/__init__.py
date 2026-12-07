@@ -30,6 +30,9 @@ class Runner:
     def prepare(self, job: Job) -> None:
         pass
 
+    def stdin(self, job: Job) -> bytes | None:
+        return None
+
     def command(self, job: Job, model: str | None, effort: str, cwd: Path) -> list[str]:
         raise NotImplementedError
 
@@ -46,7 +49,9 @@ def write_mcp_json(job: Job, **extra) -> None:
     if job.mcp is None:
         return
     spec = {"type": "http", "url": job.mcp.url, "headers": dict(job.mcp.headers), **extra}
-    (job.run_dir / "mcp.json").write_text(json.dumps({"mcpServers": {MCP_NAME: spec}}, indent=1))
+    (job.run_dir / "mcp.json").write_text(
+        json.dumps({"mcpServers": {MCP_NAME: spec}}, indent=1), encoding="utf-8"
+    )
 
 
 def version_of(path: str) -> str | None:
@@ -55,6 +60,7 @@ def version_of(path: str) -> str | None:
             [path, "--version"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=15,
             env={**os.environ, "COPILOT_AUTO_UPDATE": "false", "DISABLE_AUTOUPDATER": "1"},
         )
@@ -86,18 +92,21 @@ def get(name: str) -> Runner:
     return registry[name]()
 
 
+def find(name: str) -> str | None:
+    # on Windows only a native .exe: a .cmd shim mangles a multi-line prompt argument
+    return shutil.which(get(name).exe + (".exe" if os.name == "nt" else ""))
+
+
 @functools.lru_cache(maxsize=1)
 def detect() -> tuple[dict, ...]:
     found = []
     for name in ORDER:
-        r = get(name)
-        path = shutil.which(r.exe)
+        path = find(name)
         version = version_of(path) if path else None
         if version is None:
             continue
-        found.append(
-            {"name": name, "path": path, "version": version, "default_model": r.default_model}
-        )
+        model = get(name).default_model
+        found.append({"name": name, "path": path, "version": version, "default_model": model})
     return tuple(found)
 
 

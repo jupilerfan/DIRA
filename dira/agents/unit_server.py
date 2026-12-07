@@ -20,6 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from dira import labels, read
 from dira.agents.runner import MCP_NAME
 from dira.core import read_json
+from dira.job import Job
 from dira.samplers import Pick
 
 if TYPE_CHECKING:
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 HEADER = "X-Dira-Session"
 _SERVERS: dict[str, UnitHttpServer] = {}
 _LOCK = threading.Lock()
+_LOG_LOCK = threading.Lock()  # appends from concurrent calls can overwrite each other on Windows
 
 
 def logged(fn, log_path: Path | None, name: str):
@@ -49,7 +51,7 @@ def logged(fn, log_path: Path | None, name: str):
             if log_path is not None:
                 rec = {"t": round(t0, 3), "tool": name, "args": kwargs, "ok": ok}
                 rec |= {"n_images": n_img, "dur_ms": math.ceil((time.time() - t0) * 1000)}
-                with log_path.open("a") as f:
+                with _LOG_LOCK, log_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(rec, default=str) + "\n")
 
     return wrapper
@@ -62,10 +64,19 @@ def job_tools(run, run_dir: Path) -> dict:
     pipeline = run.pipeline
     pick = Pick(**read_json(run_dir / PICK)) if (run_dir / PICK).exists() else None
     own = run_dir / labels.FILE
-    view = read.JobView(pipeline, pick, [run.root / labels.FILE], own, run.settings["image_budget"])
+    committed = labels.load(run.root / labels.FILE)
+    job = Job(
+        pipeline,
+        pick,
+        name=run_dir.name,
+        iteration=run.iteration,
+        committed=committed,
+        own=own,
+        images_left=run.settings["image_budget"],
+    )
     fns = {
-        "read": read.tool(view, pipeline.datasets),
-        "draw": labels.draw_tool(view, pipeline.classes, own, run_dir.name, run.iteration),
+        "read": read.tool(job, pipeline.datasets),
+        "draw": labels.draw_tool(job),
     }
     return {name: logged(fn, run_dir / "tools.jsonl", name) for name, fn in fns.items()}
 

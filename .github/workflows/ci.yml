@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [minimal-dira, main]
+  schedule:
+    - cron: "0 4 * * 1"  # weekly, every OS on every Python
+  workflow_dispatch:  # "Run workflow" checks a branch on every OS and Python
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels that PR's older run. Every other run gets its own group, because a
+# shared group would still replace a pending run, so each push to minimal-dira and main finishes
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    # macOS runners are scarce: tools/ci_matrix.py decides which OS and Python jobs to run
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: plan
+        env:
+          MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
+        run: python3 tools/ci_matrix.py >> "$GITHUB_OUTPUT"
+
+  checks:
+    # One job per OS and Python, each named, so a failure shows exactly where
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # Finish every job even when one fails, so each OS and Python reports its own result
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: uv sync --locked
+      - name: Verify (Ruff, ty, pytest, Bandit, pip-audit)
+        run: uv run python tools/checks.py verify
+      - name: Install the wheel outside the checkout and run it
+        run: uv run python tools/wheel_smoke.py
+
+  result:
+    # The one check branch protection requires: the job list differs between events
+    name: CI result
+    if: always()
+    needs: [plan, checks]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          CHECKS: ${{ needs.checks.result }}
+        run: test "$PLAN" = success && test "$CHECKS" = success

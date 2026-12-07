@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 REFERENCE = dict(
-    seed=1, labelers=12, iters=3, model="claude-haiku-5.5", effort="medium", job_timeout_s=90.0
+    seed=1, labelers=12, iters=3, model="claude-sonnet-5.5", effort="medium", job_timeout_s=90.0
 )
 
 

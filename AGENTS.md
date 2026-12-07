@@ -31,7 +31,7 @@
 ## Verification
 
 - Run checks for the changes you are making as you work. Run `make verify` before handing
-  over the work.
+  over the work, or `uv run python tools/checks.py verify` where make is missing.
 - Do not make checks pass by weakening them, skipping them, replacing what they check with
   mocks, or adding special cases.
 - Investigate every test failure, including timeouts.

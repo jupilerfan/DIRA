@@ -36,7 +36,11 @@ def jobs(run_root: Path) -> list[dict]:
         it, kind = int(job.parents[2].name), job.parent.name
         d = read_json(job / "result.json", {})
         calls = read_jsonl(job / "tools.jsonl")
-        err = (job / "cc.err").read_text(errors="replace") if (job / "cc.err").exists() else ""
+        err = (
+            (job / "cc.err").read_text(errors="replace", encoding="utf-8")
+            if (job / "cc.err").exists()
+            else ""
+        )
         out.append(
             {
                 "iteration": it,
@@ -258,10 +262,10 @@ def write(
         errors.append(f"the SAS appears in {', '.join(leaks)}")
         for f in leaks:
             p = folder / f
-            p.write_bytes(redact(p.read_text(errors="replace")).encode())
+            p.write_bytes(redact(p.read_text(errors="replace", encoding="utf-8")).encode())
     summary["ok"] = not errors
-    (rep / "summary.md").write_text(markdown(summary, case))
-    (rep / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
+    (rep / "summary.md").write_text(markdown(summary, case), encoding="utf-8")
+    (rep / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
     return summary
 
 

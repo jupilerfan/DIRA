@@ -48,12 +48,12 @@ def write_project(case: Case, args, home: Path, name: str, imagery: Path) -> Non
             "\n# How to label\n\nLabel your pick with a polygon: outline the patch of one class "
             "that holds the red square, a few map pixels across. Draw no points.\n"
         )
-    (home / config.BRIEF).write_text(brief)
+    (home / config.BRIEF).write_text(brief, encoding="utf-8")
     shutil.copyfile(ROOT / case.pipeline, home / "pipeline.py")
 
 
 def dira(*argv: str, env: dict, log: Path) -> subprocess.CompletedProcess:
-    with log.open("a") as f:
+    with log.open("a", encoding="utf-8") as f:
         f.write(f"$ dira {' '.join(argv)}\n")
         p = subprocess.run(
             [sys.executable, "-m", "dira.cli", *argv],

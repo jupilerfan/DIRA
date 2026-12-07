@@ -1,0 +1,105 @@
+name: E2E
+
+# Real loop runs on real imagery (e2e/). Each case cuts a fixed box from the staged research
+# cases, labels it with Copilot and scores the map against truth. A run fails under the case's
+# quality floors (e2e/cases.py).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  copilot-requests: write # Copilot CLI on the built-in token, billed to the org
+
+jobs:
+  case:
+    name: E2E ${{ matrix.case }}
+    # forks get no secrets, drafts and Dependabot are skipped; a skipped job passes the check
+    if: >-
+      github.event_name != 'pull_request' || (!github.event.pull_request.draft &&
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [chesapeake, cdl]
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22"
+      - run: uv sync --locked
+      - run: npm install -g @github/copilot
+      - name: Run ${{ matrix.case }}
+        env:
+          DIRA_E2E_BLOB: ${{ secrets.DIRA_E2E_BLOB }}
+          DIRA_E2E_SAS: ${{ secrets.DIRA_E2E_SAS }}
+          # job summaries drop data: images and block artifact links, so the images job below
+          # commits the PNGs to the e2e-images branch and the summary links them there
+          E2E_IMAGES_URL: https://github.com/${{ github.repository }}/raw/e2e-images/${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          : "${DIRA_E2E_BLOB:?set the repo secret}" "${DIRA_E2E_SAS:?set the repo secret (a read SAS)}"
+          uv run python -m e2e.run ${{ matrix.case }} --out e2e-out/${{ matrix.case }}
+      - name: Report
+        if: always()
+        run: cat e2e-out/${{ matrix.case }}/report/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: e2e-${{ matrix.case }}
+          path: |
+            e2e-out/${{ matrix.case }}/report/
+            e2e-out/${{ matrix.case }}/dira/out/
+            e2e-out/${{ matrix.case }}/dira/runs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  images:
+    needs: case
+    if: always() && needs.case.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the e2e-images branch only; this job runs no pull request code
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: e2e-*
+          path: in
+      - name: Commit the images to e2e-images, keeping the last 50 runs
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DIR: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          shopt -s nullglob
+          pngs=("$PWD"/in/*/report/*.png)
+          [ ${#pngs[@]} -gt 0 ] || exit 0
+          git init -q out && cd out
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          url="https://x-access-token:$TOKEN@github.com/$REPO.git"
+          for try in 1 2 3; do  # another pull request may push at the same time
+            rm -rf ./* && git read-tree --empty
+            old=$(git ls-remote "$url" refs/heads/e2e-images | cut -f1)
+            if [ -n "$old" ]; then
+              git fetch -q --depth 1 "$url" "$old" && git read-tree "$old" && git checkout-index -af
+            fi
+            ls | sort -rn | tail -n +50 | xargs rm -rf
+            mkdir "$DIR" && cp "${pngs[@]}" "$DIR"/ && git add -A
+            new=$(git commit-tree "$(git write-tree)" -m "E2E images of the last 50 runs")
+            git push -q --force-with-lease="refs/heads/e2e-images:$old" "$url" "$new:refs/heads/e2e-images" && exit 0
+            sleep 5
+          done
+          exit 1

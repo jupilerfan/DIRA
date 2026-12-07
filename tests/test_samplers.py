@@ -79,7 +79,7 @@ def test_a_sampler_sees_no_map_before_the_first_and_every_label_after(synthetic_
     ctx = seen[1]
     assert len(ctx.places) == len(ctx.predicted_probs) == len(ctx.features) > 0
     got = ctx.labels
-    codes = p.pipeline.codes()
+    codes = {c.lower(): i for i, c in enumerate(p.pipeline.classes)}
     assert len(got) == len(df) + 1 and list(got["iteration"]) == [0] * len(df) + [1]
     assert list(got["code"]) == [codes[c.lower()] for c in got["label"]]
     poly = got.iloc[-1]
@@ -101,7 +101,7 @@ def test_a_round_past_the_cap_asks_no_sampler_and_one_without_usable_picks_stops
     p.settings["max_iters"] = 0
     out = loop.iterate(p)
     assert out["stop"]["stop"] and out["stop"]["reason"] == "0 iterations reached"
-    assert "sample" not in out and (p.it_dir(0) / "stop.json").exists()
+    assert "sample" not in out
 
     class Outside(Sampler):
         def pick(self, ctx, n):

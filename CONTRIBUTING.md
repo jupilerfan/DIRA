@@ -94,8 +94,6 @@ map macro-F1 falls under the case's `floors` in `e2e/cases.py`.
   Each check job runs `tools/checks.py verify`, then tests the installed wheel outside the checkout
   with `tools/wheel_smoke.py`. Run the e2e cases when you change labeling, the loop or the MCP
   tools.
-- **Don't edit `CHANGELOG.md`.** Fill in "What users will notice" in the PR template instead.
-  Maintainers write the changelog when they release.
 - **Changing dependencies?** Edit `pyproject.toml`, run `uv lock`, then run `make requirements` to
   update `requirements.txt` and `THIRD_PARTY_NOTICES.md`. If your machine can't reach PyPI, say so
   in the PR and a maintainer will relock. `uv.lock` must point at public PyPI only.

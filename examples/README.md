@@ -8,10 +8,10 @@ keep your parts in it.
 | Part | Example | What it does |
 |---|---|---|
 | Dataset | `dira_examples/raster.py` | One GeoTIFF, static or a time-major stack, read from a tiled COG copy. |
-| Dataset | `dira_examples/datasets/` | Sentinel-2, Sentinel-1 and Landsat 8: band names, physical units, true color. |
+| Dataset | `dira_examples/datasets/` | Sentinel-2, Sentinel-1 and Landsat 8: band names, physical units, true color. See [datasets.md](datasets.md). |
 | Encoder | `dira_examples/encoders/pixels.py` | Each band's mean and standard deviation in a map pixel, and the mean over its 3 x 3 neighbors. |
 | Trainer | `dira_examples/trainers.py` | A scikit-learn random forest. |
-| Samplers | `dira_examples/samplers/judge.py` | Every few iterations a VLM (`ctx.ask`) reviews views of the map and posts regions to search, with hints. |
+| Samplers | `dira_examples/samplers/judge.py` | Every few iterations a VLM (`ctx.ask`) reviews views of the map and picks cells to label next. |
 | Samplers | `dira_examples/samplers/disagreement.py` | Labeled places the map disagrees with, sent back once as plain label tasks. |
 | Samplers | `dira_examples/samplers/uncertainty.py` | The mapped places the map is least sure of. |
 

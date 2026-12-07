@@ -88,6 +88,6 @@ def fabricate(p: Run, n_disagreements: int, places=None) -> pd.DataFrame:
     predicted[:n_disagreements] = (labels[:n_disagreements] + 1) % k
     probs = rng.dirichlet(np.ones(k), len(pixels))
     probs[rows] = np.eye(k)[predicted] * 0.7 + 0.3 / k
-    domain.save(it, pixels, probs.argmax(1), 1 - probs.max(1), probs)
+    domain.save(it, pixels, probs)
     (it / "train.json").write_text(json.dumps({"iteration": 0, "n_labels": n}))
     return df

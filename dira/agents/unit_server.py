@@ -125,7 +125,6 @@ class UnitHttpServer:
         self._lock = threading.Lock()
         self._server = None
         self._thread: threading.Thread | None = None
-        self.names: tuple[str, ...] = ()
 
     @property
     def url(self) -> str:
@@ -149,10 +148,7 @@ class UnitHttpServer:
 
     def _dispatcher(self, name: str, template):
         def tool(ctx: Context, **kwargs):
-            fns = self._tools_for(ctx.headers)
-            if name not in fns:
-                raise ToolError(f"this job has no {name} tool")
-            return fns[name](**kwargs)
+            return self._tools_for(ctx.headers)[name](**kwargs)
 
         sig = inspect.signature(template)
         hints = parameter_hints(template)
@@ -177,7 +173,6 @@ class UnitHttpServer:
         import uvicorn
 
         template = job_tools(self.run, self.run.root / "tool-template")
-        self.names = tuple(template)
         fns = {name: self._dispatcher(name, template[name]) for name in template}
         server = make_server(self.run.pipeline.name, fns)
         app = server.streamable_http_app(stateless_http=True, json_response=True)

@@ -65,7 +65,6 @@ def iterate(run: Run) -> dict:
         if not picks_of(run):
             out["stop"] |= {"stop": True, "reason": "the samplers picked nothing"}
     if out["stop"]["stop"]:
-        (run.it_dir() / "stop.json").write_text(json.dumps(out["stop"], indent=1), encoding="utf-8")
         return out
     stage(run, "label")
     out["label"] = label(run)

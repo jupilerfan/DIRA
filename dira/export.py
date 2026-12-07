@@ -162,7 +162,7 @@ def write_report(run: Run, t: int, out: Path) -> Path:
     rows = run.history("n", "committed", "failed", "no_pick_label", "usd")
     it = run.it_dir(t)
     summary = read_json(it / SUMMARY, {})
-    has_map = (it / domain.MAP).exists()
+    has_map = (it / domain.PROBS).exists()
     spent = run.spent_usd()
     tokens = run.tokens()
     used = f"{tokens['input'] + tokens['cache_read']:,} in, {tokens['output']:,} out"
@@ -218,7 +218,7 @@ def write_report(run: Run, t: int, out: Path) -> Path:
 def export(run: Run, t: int | None = None, out: Path | None = None, full: bool = False) -> dict:
     t = run.iteration if t is None else int(t)
     done = run.mapped()
-    if done and not (run.it_dir(t) / domain.MAP).exists():
+    if done and not (run.it_dir(t) / domain.PROBS).exists():
         t = done[-1][0]
     has_map = bool(done)
     out = Path(out) if out is not None else Path(run.meta["out_dir"])

@@ -23,7 +23,7 @@ def empty_map(run: Run) -> dict:
     it = run.it_dir()
     k = len(run.pipeline.classes)
     z = np.zeros(0)
-    domain.save(it, z.astype(np.int64), z.astype(np.int16), z, np.zeros((0, k)))
+    domain.save(it, z.astype(np.int64), np.zeros((0, k)))
     return summarize(run, 0, np.full(1, -1), np.full(1, np.nan), 0, {})
 
 
@@ -69,9 +69,9 @@ def train(run: Run) -> dict:
     run.progress(mapped=[len(windows), len(windows)], map_windows=len(windows))
     order = np.argsort(pixels, kind="stable")
     pixels, P = pixels[order], P[order]
-    map_class = P.argmax(1).astype(np.int16)
-    unc = (1.0 - P.max(1).astype(np.float32)).astype(np.float32)
-    domain.save(it, pixels, map_class, unc, P)
+    P = P.astype(np.float16)
+    map_class, unc = domain.classes_of(P), domain.uncertainty_of(P)
+    domain.save(it, pixels, P)
     extra = {"windows": len(windows), "pixels": int(len(pixels))}
     return summarize(run, len(df), map_class, unc, len(pixels), extra)
 

@@ -111,7 +111,7 @@ def test_the_trainer_gets_the_labeled_rows_and_must_give_one_column_per_class(sy
     assert list(df["label"]) == [classes[k - 1], *classes[:3]]
     assert list(df["code"]) == [k - 1, 0, 1, 2] and list(df["iteration"]) == [0, 1, 1, 1]
     assert [g.geom_type for g in df["geometry"]] == ["Polygon", "Point", "Point", "Point"]
-    assert not (p.it_dir(0) / domain.MAP).exists()
+    assert not (p.it_dir(0) / domain.PROBS).exists()
 
 
 @pytest.mark.parametrize("kind", ["projected", "rotated", "wrapped"])

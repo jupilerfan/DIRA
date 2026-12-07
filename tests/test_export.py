@@ -8,7 +8,7 @@ import numpy as np
 import pyarrow.parquet as pq
 import rasterio
 
-from dira import export
+from dira import domain, export
 from dira import labels as lab
 from tests.fixtures.synthetic_run import fabricate
 
@@ -30,7 +30,7 @@ def test_export_writes_the_map_the_labels_and_a_report(synthetic_run):
         assert src.colormap(1)[0][:3] and "class code" in src.descriptions[0]
         assert json.loads(src.tags()["classes"]) == p.pipeline.classes
     assert code.max() < 4 and conf.max() <= 100
-    assert (code.reshape(-1) == np.load(p.it_dir(0) / "map_class.npy")).all()
+    assert (code.reshape(-1) == domain.classes_of(np.load(p.it_dir(0) / "probs.npy"))).all()
     got = lab.load(res["labels"])
     assert list(got["label"]) == list(df["label"]) and list(got["job"]) == list(df["job"])
     assert [g.wkt for g in got["geometry"]] == [g.wkt for g in df["geometry"]]

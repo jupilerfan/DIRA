@@ -92,8 +92,6 @@ class Run:
             "iteration": 0,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "format": FORMAT,
-            "unit_m": float(c.unit_m),
-            "region": c.region.as_dict(),
             "classes": c.classes,
         }
         write_atomic(root / META, json.dumps(meta, indent=1))
@@ -241,9 +239,9 @@ class Run:
         self.ledger(entry | {"jobs": sorted(results)})
 
     def mapped(self) -> list[tuple[int, Path]]:
-        from dira.domain import MAP
+        from dira.domain import PROBS
 
-        return [(t, d) for t, d in self.iterations() if (d / MAP).exists()]
+        return [(t, d) for t, d in self.iterations() if (d / PROBS).exists()]
 
     def run_job(self, job: runner.Job, model: str | None = None) -> runner.AgentJobResult:
         from contextlib import nullcontext
@@ -257,9 +255,7 @@ class Run:
             job.mcp = replace(job.mcp, url=srv.url)
             token = dict(job.mcp.headers)[unit_server.HEADER]
             bound = srv.bound(token, Path(job.run_dir).resolve())
-        with bound as available_tools:
-            if available_tools is not None:
-                job.tools = tuple(name for name in job.tools if name in available_tools)
+        with bound:
             return runner.run_job(
                 job,
                 runners.get(settings["runner"]),

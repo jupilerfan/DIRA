@@ -131,9 +131,6 @@ class Pipeline:
     def makes_map(self) -> bool:
         return self.trainer is not None
 
-    def codes(self) -> dict[str, int]:
-        return {c.lower(): i for i, c in enumerate(self.classes)}
-
     @property
     def dataset(self) -> Dataset:
         return self.datasets[0]

@@ -26,11 +26,6 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 }
 ASKED = ("imagery", "classes", "region")
 BRIEF = "BRIEF.md"
-MAX_WORKERS = 48
-
-
-def workers(settings: dict) -> int:
-    return min(int(settings["batch_size"]), MAX_WORKERS)
 
 
 @dataclass
@@ -65,10 +60,6 @@ class Config:
         if n in (".", "..") or "/" in n or "\\" in n:
             raise ValueError(f"name {n!r} must be a plain folder name: it becomes dira/runs/{n}")
         return n
-
-    @property
-    def classes(self) -> list[str]:
-        return [str(c) for c in self.project["classes"]]
 
     @property
     def region(self) -> Box:
@@ -300,8 +291,7 @@ def settings_for(cfg: Config) -> dict[str, Any]:
         raise ValueError(f"effort must be one of {', '.join(EFFORTS)}: {settings['effort']}")
     unknown = sorted(set(cfg["advanced"]) - set(settings))
     if unknown:
-        gone = " (n_max was removed)" if "n_max" in unknown else ""
-        raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}{gone}")
+        raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}")
     settings |= dict(cfg["advanced"])
     budget = settings["image_budget"]
     if budget is not None and (type(budget) is not int or budget < 0):
@@ -309,9 +299,6 @@ def settings_for(cfg: Config) -> dict[str, Any]:
     for role, known in ROLES.items():
         caps = settings[f"{role}_capabilities"]
         if not isinstance(caps, list) or not all(isinstance(c, str) and c in known for c in caps):
-            gone = " (memory and notes were removed)" if {"memory", "notes"} & set(caps) else ""
-            raise ValueError(
-                f"[{role}] capabilities must list some of {', '.join(known)}: {caps}{gone}"
-            )
+            raise ValueError(f"[{role}] capabilities must list some of {', '.join(known)}: {caps}")
         settings[f"{role}_capabilities"] = [c for c in known if c in caps]
     return settings

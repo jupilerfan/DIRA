@@ -232,7 +232,7 @@ Copilot keeps its sign-in in the keychain, so this is the usual case there. Set
 
 This project welcomes contributions and suggestions. [CONTRIBUTING.md](CONTRIBUTING.md) covers
 setup, the code map, real test runs, the Contributor License Agreement and pull requests.
-Changes are listed in [CHANGELOG.md](CHANGELOG.md). DIRA is available under the
+DIRA is available under the
 [MIT license](LICENSE), and [NOTICE.md](NOTICE.md) credits the third-party imagery and map data
 in this README's images.
 

@@ -154,7 +154,7 @@ def main() -> int:
     else:
         print(f"check  ok                                  {times['check']:5.0f} s")
         t = time.time()
-        p = dira("run", "--detach", env=env, log=log)
+        p = dira("run", env=env, log=log)
         if p.returncode:
             prog = {"error": f"dira run failed to start: {p.stdout.strip()[-500:]}"}
         else:

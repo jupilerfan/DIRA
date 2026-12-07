@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import rasterio
 
-from dira import check, config, export, loop
+from dira import check, config, domain, export, loop
 from dira.agents.runner import read_jsonl
 from dira.label import label
 from dira.run import Run
@@ -60,7 +60,7 @@ def test_two_iterations_label_their_picks_train_a_map_and_resume(tmp_path, world
     asker = [d for d in jobs_of(p, 1) if "find water" in (d / "prompt.md").read_text()]
     assert len(asker) == 1
     truth = np.load(Path(p.meta["image"]).with_name("truth.npy")).reshape(-1)
-    mc = np.load(p.root / "iterations" / "001" / "map_class.npy")
+    mc = domain.classes_of(np.load(p.root / "iterations" / "001" / "probs.npy"))
     assert (mc == truth).mean() > 0.6
     out_dir = Path(p.meta["out_dir"])
     assert {f.name for f in out_dir.iterdir()} == {"map.tif", "labels.parquet", "report.md"}
@@ -85,7 +85,7 @@ def test_polygon_labels_train_a_map(tmp_path, world, monkeypatch):
     assert all(r["label"]["committed"] == 6 for r in log)
     assert {g.geom_type for g in p.labels()["geometry"]} == {"Polygon"}
     truth = np.load(Path(p.meta["image"]).with_name("truth.npy")).reshape(-1)
-    mc = np.load(p.root / "iterations" / "001" / "map_class.npy")
+    mc = domain.classes_of(np.load(p.root / "iterations" / "001" / "probs.npy"))
     assert (mc == truth).mean() > 0.6
 
 

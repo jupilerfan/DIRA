@@ -12,7 +12,6 @@ from pathlib import Path
 from dira import labels as lab
 from dira.agents import prompts, runner
 from dira.agents.unit_server import PICK
-from dira.config import workers
 from dira.core import read_json
 from dira.run import Run
 from dira.samplers import Pick
@@ -20,6 +19,7 @@ from dira.view import pick_square
 
 PICKS = "picks.json"
 TOOLS = ("read", "draw")
+MAX_WORKERS = 48
 
 
 def picks_of(run: Run, t: int | None = None) -> list[Pick]:
@@ -68,7 +68,9 @@ def label(run: Run) -> dict:
         picks[name] = pick
     results: dict[str, runner.AgentJobResult] = {}
     if jobs:
-        with ThreadPoolExecutor(max_workers=workers(run.settings)) as pool:
+        with ThreadPoolExecutor(
+            max_workers=min(int(run.settings["batch_size"]), MAX_WORKERS)
+        ) as pool:
             results = dict(zip(picks, pool.map(run.run_job, jobs)))
     accounted = run.accounted_jobs()
     outcome = {j: "committed" for j in names if j in done}

@@ -118,16 +118,15 @@ def check(home: str | None) -> None:
 )
 @click.option("--home")
 @click.option("--iters", type=int)
-@click.option("--detach", is_flag=True, help="Start in the background and return immediately.")
-def run(root: str | None, home: str | None, iters: int | None, detach: bool) -> None:
+def run(root: str | None, home: str | None, iters: int | None) -> None:
     """Start or resume the mapping loop.
 
-    Use --project without --detach to run a saved run folder in the foreground. Otherwise, run
-    the configured project in the background. The detached process uses the foreground command.
+    With --project, run a saved run folder in the foreground. Otherwise, start the configured
+    project in the background.
     """
     from dira import runctl
 
-    if detach or root is None:
+    if root is None:
         _echo(runctl.start(config.load(_home(home)), iters))
         return
     from dira import loop

@@ -12,8 +12,6 @@ from dira.layout import WINDOW, Layout
 
 FEATURES = "features"
 PIXELS = "pixels.npy"
-MAP = "map_class.npy"
-UNC = "uncertainty.npy"
 PROBS = "probs.npy"
 
 
@@ -49,20 +47,26 @@ def window_features(root: Path, encoder, window) -> tuple[np.ndarray, np.ndarray
     return valid(F, window, encoder.layout.width)
 
 
-def save(it: Path, pixels: np.ndarray, map_class: np.ndarray, unc, probs) -> None:
+def save(it: Path, pixels: np.ndarray, probs: np.ndarray) -> None:
     _put(it / PIXELS, np.asarray(pixels, dtype=np.int64))
     _put(it / PROBS, np.asarray(probs, dtype=np.float16))
-    _put(it / UNC, np.asarray(unc, dtype=np.float32))
-    _put(it / MAP, np.asarray(map_class, dtype=np.int16))
+
+
+def classes_of(probs: np.ndarray) -> np.ndarray:
+    return np.asarray(probs).argmax(1).astype(np.int16)
+
+
+def uncertainty_of(probs: np.ndarray) -> np.ndarray:
+    return 1.0 - np.asarray(probs).max(1).astype(np.float32)
 
 
 class Map:
     def __init__(self, it: Path, layout: Layout):
         self.layout = layout
         self.pixels = np.load(it / PIXELS)
-        self.map_class = np.load(it / MAP)
-        self.uncertainty = np.load(it / UNC)
-        self.probs = np.load(it / PROBS, mmap_mode="r")
+        self.probs = np.load(it / PROBS)
+        self.map_class = classes_of(self.probs)
+        self.uncertainty = uncertainty_of(self.probs)
         self._places: np.ndarray | None = None
 
     def __len__(self) -> int:
@@ -87,11 +91,12 @@ def rows_of(pixels: np.ndarray, flat) -> np.ndarray:
 
 
 def changed(prev: Path, cur: Path) -> float | None:
-    if not (prev / MAP).exists() or not (cur / MAP).exists():
+    if not (prev / PROBS).exists() or not (cur / PROBS).exists():
         return None
     pa, pb = np.load(prev / PIXELS), np.load(cur / PIXELS)
     common, ia, ib = np.intersect1d(pa, pb, assume_unique=True, return_indices=True)
-    a, b = np.load(prev / MAP)[ia], np.load(cur / MAP)[ib]
+    a = classes_of(np.load(prev / PROBS)[ia])
+    b = classes_of(np.load(cur / PROBS)[ib])
     both = (a >= 0) & (b >= 0)
     return float((a[both] != b[both]).mean()) if both.any() else None
 

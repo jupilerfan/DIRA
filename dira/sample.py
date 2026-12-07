@@ -73,5 +73,4 @@ def sample(run: Run) -> dict:
             run.pipeline.classes[c]: int(n)
             for c, n in zip(*np.unique(got[got >= 0], return_counts=True))
         }
-    (it / "sample.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out

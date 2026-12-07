@@ -251,3 +251,11 @@ def test_copilot_jobs_sign_in_only_as_the_selected_account(
     (job,) = jobs_of(p, 0)
     seen = json.loads((job / "home.json").read_text())
     assert (seen["COPILOT_HOME"] != str(mine), seen["COPILOT_GITHUB_TOKEN"]) == (scratch, token)
+
+
+def test_a_copilot_prompt_past_the_command_line_limit_reaches_the_cli(tmp_path, world, monkeypatch):
+    install(tmp_path, monkeypatch.setenv, "copilot")
+    p = make_run(tmp_path, world, labelers=1)
+    (p.root / "BRIEF.md").write_text("Fields é. " * 20_000, encoding="utf-8")
+    log = loop.run(p, 1)
+    assert log[0]["label"]["committed"] == log[0]["label"]["n"] > 0

@@ -94,7 +94,7 @@ class Config:
 
 
 def _read(path: Path) -> dict:
-    return tomllib.loads(path.read_text()) if path.exists() else {}
+    return tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def merge(base: dict, over: dict) -> dict:
@@ -178,7 +178,7 @@ def setup(
         raise ValueError(f"run '{cfg.name}' is live: stop() before changing its setup")
     save(h, **given)
     if brief_text:
-        (h / BRIEF).write_text(brief_text.strip() + "\n")
+        (h / BRIEF).write_text(brief_text.strip() + "\n", encoding="utf-8")
     warnings = [f"{p} matches no file" for p in cfg.imagery if next(facts.files(p), None) is None]
     if is_run(cfg.run_root):
         warnings.append(
@@ -230,7 +230,7 @@ def save(config_dir: Path, **sections: dict) -> Path:
     data = merge(
         _read(path), {k: {a: b for a, b in v.items() if b is not None} for k, v in sections.items()}
     )
-    path.write_text(dumps(data))
+    path.write_text(dumps(data), encoding="utf-8")
     return path
 
 

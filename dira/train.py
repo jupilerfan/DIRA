@@ -89,5 +89,5 @@ def summarize(run: Run, n_labels: int, map_class, unc, n_valid: int, extra: dict
             for i, c in enumerate(classes)
         },
     } | extra
-    (run.it_dir() / SUMMARY).write_text(json.dumps(summary, indent=1))
+    (run.it_dir() / SUMMARY).write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return summary

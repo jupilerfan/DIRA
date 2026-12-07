@@ -56,7 +56,7 @@ def sample(run: Run) -> dict:
     ctx = context(run, m)
     returned: dict[str, int] = {}
     picks = fill(run.pipeline.samplers, ctx, int(run.settings["batch_size"]), returned)
-    (it / PICKS).write_text(json.dumps([asdict(p) for _, p in picks], indent=1))
+    (it / PICKS).write_text(json.dumps([asdict(p) for _, p in picks], indent=1), encoding="utf-8")
     labeled = {place(a, b) for a, b in zip(ctx.labels["lon"], ctx.labels["lat"])}
     out = {
         "iteration": t,
@@ -73,5 +73,5 @@ def sample(run: Run) -> dict:
             run.pipeline.classes[c]: int(n)
             for c, n in zip(*np.unique(got[got >= 0], return_counts=True))
         }
-    (it / "sample.json").write_text(json.dumps(out, indent=1))
+    (it / "sample.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
     return out

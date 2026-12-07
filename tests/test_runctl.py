@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from dira import config, runctl
+from dira import config, proc, runctl
 from dira.run import Run
 from tests.fixtures.fake_cli import install
 
@@ -27,19 +27,26 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
     assert runctl.status(cfg) == {"run": "demo", "state": "not_started", "next": "run(trial=true)"}
     spawned = []
     real_popen = subprocess.Popen
+    real_detach = proc.detach
 
-    def tracked(cmd, *args, **kw):
-        proc = real_popen(cmd, *args, **kw)
-        if "dira.cli" in cmd:
-            spawned.append(proc.pid)
-        return proc
+    ex = ThreadPoolExecutor(1)
+    rival = []
 
-    monkeypatch.setattr(subprocess, "Popen", tracked)
-    with ThreadPoolExecutor(2) as ex:
-        outcomes = [f.result() for f in [ex.submit(_start, cfg) for _ in range(2)]]
+    def tracked(cmd, *args):
+        if not rival:
+            # a second start between the parent's lock release and the worker's lock
+            rival.append(ex.submit(_start, cfg))
+            time.sleep(0.5)
+        spawned.append(cmd)
+        return real_detach(cmd, *args)
+
+    monkeypatch.setattr(proc, "detach", tracked)
+    outcomes = [_start(cfg), rival[0].result()]
+    ex.shutdown()
     started = next(o for o in outcomes if isinstance(o, dict))
     refused = next(o for o in outcomes if isinstance(o, RuntimeError))
-    assert "already running" in str(refused) and spawned == [started["pid"]]
+    # one worker
+    assert "already running" in str(refused) and len(spawned) == 1
     assert not started["resumed"]
     deadline = time.time() + 20
     while time.time() < deadline:
@@ -57,17 +64,16 @@ def test_start_status_stop(project_dir, tmp_path, monkeypatch):
     (cfg.run_root / runctl.PID).write_text("999999")
     assert runctl.status(cfg)["state"] == "stopped"
     assert not runctl.stop(cfg)["stopped"]
-    proc = real_popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    sleeper = real_popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        (cfg.run_root / runctl.PID).write_text(str(proc.pid))
+        (cfg.run_root / runctl.PID).write_text(str(sleeper.pid))
         assert runctl.status(cfg)["state"] == "stopped"
         out = runctl.stop(cfg)
         assert not out["stopped"] and out["note"] == "no live run" and out["state"] == "stopped"
-        assert proc.poll() is None
-        os.kill(proc.pid, 0)
+        assert sleeper.poll() is None
     finally:
-        proc.kill()
-        proc.wait()
+        sleeper.kill()
+        sleeper.wait()
 
 
 def test_a_run_without_an_end_mark_crashed_and_status_follows_the_last_start(
@@ -107,3 +113,48 @@ def test_a_start_waits_for_the_live_run_and_a_trial_keeps_its_last_run_on_a_bad_
     with pytest.raises(RuntimeError, match="broken"):
         runctl.start(trial, fresh=True)
     assert old.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows job objects")
+def test_a_run_outlives_a_caller_whose_job_kills_its_processes(project_dir, tmp_path, monkeypatch):
+    import ctypes
+    from ctypes import wintypes
+
+    assert sys.platform == "win32"
+
+    class Limits(ctypes.Structure):
+        _fields_ = [
+            ("times", ctypes.c_int64 * 2),
+            ("flags", wintypes.DWORD),
+            ("sizes", ctypes.c_size_t * 2),
+            ("active", wintypes.DWORD),
+            ("affinity", ctypes.c_size_t),
+            ("classes", wintypes.DWORD * 2),
+        ]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [("basic", Limits), ("io", ctypes.c_uint64 * 6), ("mem", ctypes.c_size_t * 4)]
+
+    install(tmp_path, monkeypatch.setenv, FAKE_MODE="sleep", FAKE_SLEEP="30")
+    k32 = ctypes.WinDLL("kernel32")
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    job = k32.CreateJobObjectW(None, None)
+    limits = ExtendedLimits()
+    limits.basic.flags = 0x2000  # kill on close, and no breakaway: Copilot CLI's job
+    assert k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+    code = "import sys; from dira import config, runctl; runctl.start(config.load(sys.argv[1]), 1)"
+    caller = subprocess.Popen(
+        [sys.executable, "-c", code, str(project_dir.project_dir)], creationflags=0x4
+    )
+    k32.OpenProcess.restype = wintypes.HANDLE
+    handle = k32.OpenProcess(0x1F0FFF, False, caller.pid)
+    assert k32.AssignProcessToJobObject(job, handle)
+    ctypes.WinDLL("ntdll").NtResumeProcess(wintypes.HANDLE(handle))
+    assert caller.wait(60) == 0
+    k32.CloseHandle(handle)
+    k32.CloseHandle(job)
+    time.sleep(1)
+    assert runctl.status(project_dir)["state"] == "running"
+    assert runctl.stop(project_dir)["state"] == "stopped"

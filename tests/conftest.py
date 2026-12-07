@@ -1,18 +1,25 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
+import getpass
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, settings
 
-os.environ["DIRA_CACHE"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
-os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tests-{os.getuid()}")
-os.environ["COPILOT_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-copilot-tests-{os.getuid()}")
-os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
+USER = getpass.getuser()
+os.environ["DIRA_CACHE"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{USER}")
+os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tests-{USER}")
+os.environ["COPILOT_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-copilot-tests-{USER}")
+os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{USER}")
 for _var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "CODESPACES"):
     os.environ.pop(_var, None)
+# parallel workers on a loaded machine draw slowly; that is not a failure
+settings.register_profile("dira", suppress_health_check=[HealthCheck.too_slow])
+settings.load_profile("dira")
 THREADS = 2
 for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, str(THREADS))
@@ -30,9 +37,9 @@ HEAVY = (
 )
 TESTS = Path(__file__).parent
 CLIS = ("copilot", "claude", "codex")
-GUARD = r"""#!/bin/sh
-echo "test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}" >&2
-exit 3
+GUARD = r"""#!python
+import sys
+sys.exit("test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}")
 """
 
 
@@ -64,12 +71,17 @@ def close_servers():
 def no_real_cli(tmp_path_factory, monkeypatch):
     bindir = tmp_path_factory.getbasetemp() / "no-cli"
     bindir.mkdir(exist_ok=True)
+    from tests.fixtures.fake_cli import native_exe
+
     for name in CLIS:
         exe = bindir / name
-        if not exe.exists():
-            exe.write_text(GUARD.format(name=name))
+        if os.name == "nt":
+            if not exe.with_suffix(".exe").exists():
+                native_exe(bindir, name, GUARD.format(name=name))
+        elif not exe.exists():
+            exe.write_text(GUARD.format(name=name).replace("python", sys.executable, 1))
             exe.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.delenv("DIRA_HOME", raising=False)
     monkeypatch.setattr("dira.agents.runner.RETRY_SLEEP_S", 0.0)
 

@@ -20,7 +20,7 @@ SCRIPT = r"""#!{python}
 import base64, hashlib, io, json, os, random, re, sys, tomllib, urllib.request
 from pathlib import Path
 
-FLAVOR = Path(sys.argv[0]).name
+FLAVOR = "{flavor}"
 VERSIONS = {versions}
 argv = sys.argv[1:]
 if argv[:1] == ["--version"]:
@@ -32,9 +32,11 @@ def opt(flag, default=None):
 DEFAULT_CLASSES = ["water", "forest", "field", "built"]
 
 mode = os.environ.get("FAKE_MODE", "ok")
+if mode == "dead":
+    sys.exit("not logged in")
 schema = None; out_file = None; image = None; mcp_spec = None; wanted = None
 if FLAVOR == "copilot":
-    prompt = opt("-p")
+    prompt = sys.stdin.buffer.read().decode("utf-8")
     run_dir = Path(opt("--log-dir"))
     mcp_file = next((a[1:] for a in argv if a.startswith("@")), None)
     if mcp_file:
@@ -324,15 +326,32 @@ def install(
         raise ValueError(f"unknown cli {cli!r}")
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    exe = bindir / cli
-    script = SCRIPT.replace("{python}", sys.executable).replace("{versions}", repr(VERSIONS))
-    exe.write_text(script)
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    script = SCRIPT.replace("{versions}", repr(VERSIONS)).replace("{flavor}", cli)
+    if os.name == "nt":
+        exe = native_exe(bindir, cli, script.replace("{python}", "python"))
+    else:
+        exe = bindir / cli
+        exe.write_text(script.replace("{python}", sys.executable), encoding="utf-8")
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     setenv("FAKE_COUNTER", str(tmp_path / "calls.txt"))
     for k, v in env.items():
         setenv(k, v)
     return exe
+
+
+def native_exe(bindir: Path, name: str, script: str) -> Path:
+    # a .cmd shim would mangle newlines, % and quotes in the arguments
+    from distlib.scripts import ScriptMaker
+
+    src = bindir / ".src"
+    src.mkdir(exist_ok=True)
+    (src / f"{name}.py").write_text(script, encoding="utf-8")
+    maker = ScriptMaker(str(src), str(bindir))
+    maker.executable = sys.executable
+    maker.clobber = True
+    (made,) = maker.make(f"{name}.py")
+    return Path(made)
 
 
 def calls(tmp_path: Path, role: str = "") -> int:

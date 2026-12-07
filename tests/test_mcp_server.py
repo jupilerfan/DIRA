@@ -38,7 +38,7 @@ def test_setup_requires_a_complete_region_without_saving_partial_changes(
 
 
 def test_tools_end_to_end(tmp_path, world, monkeypatch):
-    install(tmp_path, monkeypatch.setenv, "claude")
+    claude = install(tmp_path, monkeypatch.setenv, "claude")
     install(tmp_path, monkeypatch.setenv)
     from dira import config
 
@@ -113,7 +113,7 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     found = out["inspect"]["runners"]
     assert [r["name"] for r in found] == ["copilot", "claude"]
     assert found[0]["version"] == "0.0.1-2" and found[0]["default_model"] == "gpt-6-astra"
-    assert found[1]["path"] == str(tmp_path / "bin" / "claude")
+    assert os.path.normcase(found[1]["path"]) == os.path.normcase(claude)
     assert out["setup"]["next"].startswith("write dira/pipeline.py")
     assert "estimate_usd" not in out["setup"] and not out["setup"]["warnings"]
     assert (home / "BRIEF.md").read_text().startswith("# Area")
@@ -121,7 +121,8 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert c["ok"] and c["pipeline"]["unit_m"] == 10.0, c["errors"]
     assert c["encoder"]["layout"] == [64, 64] and c["encoder"]["windows"] == 1
     assert c["failed"] is None and "labelers" in c["untested"]
-    assert out["trial"]["pid"] and out["trial"]["run_root"].endswith("runs/demo-trial")
+    assert out["trial"]["pid"]
+    assert Path(out["trial"]["run_root"]).parts[-2:] == ("runs", "demo-trial")
     st = out["trial_status"]
     assert st["run"] == "demo-trial" and st["state"] == "done", st
     assert (st["iteration"], st["of"]) == (2, 2) and st["latest"]["n_labels"] >= 2

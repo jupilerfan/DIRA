@@ -3,20 +3,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import random
 import re
 import shutil
-import signal
 import subprocess
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dira.core import write_atomic
+from dira.proc import kill_tree, spawn
 
 if TYPE_CHECKING:
     from dira.agents.runners import Runner
@@ -94,7 +96,7 @@ def saved_result(run_dir: Path) -> AgentJobResult:
     path = Path(run_dir) / "result.json"
     if not path.exists():
         return AgentJobResult(False, None, note="interrupted: no result.json")
-    return AgentJobResult(**json.loads(path.read_text()))
+    return AgentJobResult(**json.loads(path.read_text(encoding="utf-8")))
 
 
 def sum_tokens(counts) -> dict[str, int]:
@@ -109,7 +111,7 @@ def read_jsonl(path: Path) -> list[dict]:
     out: list[dict] = []
     if not path.exists():
         return out
-    for line in path.read_text(errors="replace").splitlines():
+    for line in path.read_text(errors="replace", encoding="utf-8").splitlines():
         try:
             d = json.loads(line)
         except json.JSONDecodeError:
@@ -156,7 +158,7 @@ def scratch_home(run_dir: Path) -> Path:
 
 def tool_lines(run_dir: Path) -> int:
     path = run_dir / "tools.jsonl"
-    return len(path.read_text().splitlines()) if path.exists() else 0
+    return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
 
 
 def _run_once(
@@ -167,61 +169,76 @@ def _run_once(
     *,
     cwd: Path,
     env: dict[str, str],
-) -> tuple[int, str]:
+    input: bytes | None = None,
+) -> tuple[int, str, str]:
     out = run_dir / f"cc{suffix}.jsonl"
     err = run_dir / f"cc{suffix}.err"
+    feeder, failed = None, [""]
     with out.open("wb") as fo, err.open("wb") as fe:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=fo,
-            stderr=fe,
-            start_new_session=True,
-            env=env,
-        )
+        stdin = subprocess.DEVNULL if input is None else subprocess.PIPE
+        proc = spawn(cmd, cwd=cwd, stdin=stdin, stdout=fo, stderr=fe, env=env)
         LIVE.add(proc.pid)
         try:
+            if input is not None:  # a thread, so the timeout counts while the CLI reads
+                feeder = _feed(proc.stdin, input, failed)
             proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            kill_tree(proc.pid)
             proc.wait()
-            return -9, "timeout"
+            return -9, "timeout", ""
         finally:
             LIVE.discard(proc.pid)
+    unsent = ""
+    if feeder is not None:
+        feeder.join(timeout=5)
+        if feeder.is_alive():
+            unsent = "stdin: the CLI exited before it read the whole prompt"
+        elif failed[0]:
+            unsent = f"stdin: {failed[0]}"
     if proc.pid in KILLED:
         KILLED.discard(proc.pid)
-        return proc.returncode, "killed"
-    return proc.returncode, err.read_text(errors="replace")
+        return proc.returncode, "killed", ""
+    return proc.returncode, err.read_text(errors="replace", encoding="utf-8"), unsent
+
+
+def _feed(pipe, data: bytes, failed: list[str]) -> threading.Thread:
+    def run() -> None:
+        try:
+            pipe.write(data)
+            pipe.close()
+        except OSError as exc:
+            failed[0] = f"{type(exc).__name__}: {exc}"
+            with contextlib.suppress(OSError):
+                pipe.close()
+
+    feeder = threading.Thread(target=run, daemon=True)
+    feeder.start()
+    return feeder
 
 
 def kill_live(grace_s: float = 5.0) -> None:
     for pgid in list(LIVE):
         KILLED.add(pgid)
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except ProcessLookupError:
-            LIVE.discard(pgid)
+        kill_tree(pgid, force=False)
     deadline = time.time() + grace_s
     while LIVE and time.time() < deadline:
         time.sleep(0.1)
     for pgid in list(LIVE):
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        kill_tree(pgid)
         LIVE.discard(pgid)
 
 
 def cli_attempt(
     job: Job, runner: Runner, model: str | None, effort: str, timeout_s: float, suffix: str
-) -> tuple[int, str]:
+) -> tuple[int, str, str]:
     cwd = scratch_cwd(job.run_dir)
     cwd.mkdir(parents=True, exist_ok=True)
     cmd = runner.command(job, model, effort, cwd)
     env = {**os.environ, **runner.env(job)}
     try:
-        return _run_once(cmd, job.run_dir, timeout_s, suffix, cwd=cwd, env=env)
+        return _run_once(
+            cmd, job.run_dir, timeout_s, suffix, cwd=cwd, env=env, input=runner.stdin(job)
+        )
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
         shutil.rmtree(scratch_home(job.run_dir), ignore_errors=True)
@@ -244,7 +261,7 @@ def run_job(
     if cached is not None:
         return cached
     job.run_dir.mkdir(parents=True, exist_ok=True)
-    (job.run_dir / "prompt.md").write_text(runner.prompt(job))
+    (job.run_dir / "prompt.md").write_text(runner.prompt(job), encoding="utf-8")
     runner.prepare(job)
     t0 = time.time()
     res = AgentJobResult(
@@ -257,7 +274,7 @@ def run_job(
         res.attempts = attempt
         suffix = "" if attempt == 1 else f".attempt{attempt}"
         before = tool_lines(job.run_dir)
-        code, stderr = cli_attempt(job, runner, model, effort, timeout_s, suffix)
+        code, stderr, unsent = cli_attempt(job, runner, model, effort, timeout_s, suffix)
         if stderr == "killed":
             res.note = "stopped"
             break
@@ -279,6 +296,8 @@ def run_job(
             res.note = f"tool server: {failed}"[:300]
             if not job.tools:
                 limit = max(limit, max_attempts + 1)
+        elif unsent:  # an answer to part of the prompt is never accepted
+            res.note = unsent[:300]
         elif data is not None and (code == 0 or not job.tools):
             try:
                 import jsonschema

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import atexit
-import fcntl
 import importlib.util
 import json
 import shutil
@@ -19,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from dira import config
+from dira import config, proc
 from dira import labels as lab
 from dira.agents import runner
 from dira.core import Pipeline, read_json, write_atomic
@@ -50,7 +49,7 @@ def import_module(path: Path):
         raise ImportError(f"cannot load {path}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["dira_pipeline"] = mod
-    exec(compile(path.read_text(), str(path), "exec"), mod.__dict__)  # nosec B102
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), mod.__dict__)  # nosec B102
     return mod
 
 
@@ -71,7 +70,7 @@ def load_pipeline(cfg: config.Config, path: Path | None = None) -> Pipeline:
 class Run:
     def __init__(self, root: Path):
         self.root = Path(root)
-        self.meta = json.loads((self.root / META).read_text())
+        self.meta = json.loads((self.root / META).read_text(encoding="utf-8"))
         if self.meta.get("format") != FORMAT:
             raise ValueError(f"{self.root} uses an older run format: start a new run")
         self._asks: dict[int, int] = {}
@@ -185,12 +184,11 @@ class Run:
 
     @contextmanager
     def labels_lock(self) -> Iterator[None]:
-        with (self.root / "labels.lock").open("a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with proc.wait_lock(self.root / "labels.lock"):
             yield
 
     def ledger(self, entry: dict) -> None:
-        with (self.root / "ledger.jsonl").open("a") as f:
+        with (self.root / "ledger.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.time(), "iteration": self.iteration} | entry) + "\n")
 
     def progress(self, **fields: Any) -> dict:

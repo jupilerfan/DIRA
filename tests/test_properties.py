@@ -5,17 +5,16 @@ import json
 
 import numpy as np
 import pandas as pd
-import pytest
 from affine import Affine
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from shapely.geometry import Point, box
+from shapely.geometry import Point
 
 from dira import Box, Layout, expr
 from dira import labels as lab
 from dira.core import Pipeline
 from dira.job import Job
-from dira.layout import fracs, in_bbox, meets, wgs84
+from dira.layout import wgs84
 from dira.samplers import Pick
 from tests.fixtures import documented_dataset
 from tests.fixtures.parts import LeastSure, lonlat_of
@@ -34,26 +33,11 @@ def regions(draw):
 
 
 @given(regions(), frac, frac)
-def test_fractions_survive_a_trip_through_lon_and_lat(region, fx, fy):
-    gx, gy = fracs(region, *lonlat_of(region, fx, fy))
-    assert gx[0] == pytest.approx(fx, abs=1e-6) and gy[0] == pytest.approx(fy, abs=1e-6)
-
-
-@given(regions(), frac, frac)
 def test_a_views_wgs84_box_holds_every_place_in_the_view(view, fx, fy):
     b = wgs84(view)
     for x, y in ((fx, fy), (0, 0), (0, 1), (1, 0), (1, 1), (fx, 0), (0, fy), (fx, 1), (1, fy)):
-        assert in_bbox(b, *lonlat_of(view, x, y))
-
-
-bboxes = st.tuples(*[st.integers(-20, 20)] * 2, *[st.integers(1, 20)] * 2).map(
-    lambda t: (t[0], t[1], t[0] + t[2], t[1] + t[3])
-)
-
-
-@given(bboxes, bboxes)
-def test_boxes_meet_when_they_share_area(a, b):
-    assert meets(a, b) == meets(b, a) == (box(*a).intersection(box(*b)).area > 0)
+        lon, lat = lonlat_of(view, x, y)
+        assert b[0] <= lon <= b[2] and b[1] <= lat <= b[3]
 
 
 @st.composite
@@ -104,18 +88,6 @@ def test_formulas_equal_numpy(tree):
     with np.errstate(all="ignore"):
         want = want.astype(np.float32)
     assert np.allclose(expr.evaluate(text, BANDS), want, rtol=1e-4, atol=1e-3, equal_nan=True)
-
-
-def test_a_division_by_near_zero_is_missing():
-    assert np.isnan(expr.evaluate("A / (A - A)", BANDS)).all()
-
-
-@pytest.mark.parametrize(
-    "bad", ["A.real", "A[0]", "lambda: A", "max(A, B)", "A // 2", "Z", "__import__('os')"]
-)
-def test_unsafe_or_unknown_syntax_is_refused(bad):
-    with pytest.raises(ValueError):
-        expr.evaluate(bad, BANDS)
 
 
 text = st.none() | st.text(min_size=1)

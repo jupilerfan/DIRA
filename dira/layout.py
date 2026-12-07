@@ -187,14 +187,6 @@ def wgs84(box: Box) -> BBox:
     return math.floor(w) / 1e7, math.floor(s) / 1e7, math.ceil(e) / 1e7, math.ceil(n) / 1e7
 
 
-def in_bbox(b: BBox, lon: float, lat: float) -> bool:
-    return b[0] <= lon <= b[2] and b[1] <= lat <= b[3]
-
-
-def meets(a: BBox, b: BBox) -> bool:
-    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
-
-
 def clipped(region: Box, box: Box) -> BBox | None:
     bw, bs, be, bn = transformer(box.crs, region.crs).transform_bounds(*box.bounds)
     w, s, e, n = region.bounds
@@ -206,16 +198,6 @@ def inside(region: Box, lon: float, lat: float) -> bool:
     x, y = transformer("EPSG:4326", region.crs).transform(float(lon), float(lat))
     west, south, east, north = region.bounds
     return west <= x <= east and south <= y <= north
-
-
-def fracs(region: Box, lon, lat) -> tuple[np.ndarray, np.ndarray]:
-    lon = np.atleast_1d(np.asarray(lon, dtype=np.float64))
-    lat = np.atleast_1d(np.asarray(lat, dtype=np.float64))
-    if not len(lon):
-        return np.zeros(0), np.zeros(0)
-    west, south, east, north = region.bounds
-    xs, ys = transformer("EPSG:4326", region.crs).transform(lon, lat)
-    return (np.asarray(xs) - west) / (east - west), (north - np.asarray(ys)) / (north - south)
 
 
 def overlaps(span, window) -> bool:

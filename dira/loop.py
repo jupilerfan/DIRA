@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import json
-import shutil
 import time
 from pathlib import Path
 
 from dira import export as _export
-from dira import labels as lab
 from dira.agents import unit_server
 from dira.config import Config
 from dira.label import PICKS, label, picks_of
@@ -29,30 +27,6 @@ def create(root: Path, cfg: Config) -> None:
         desc = str(cfg.project.get("description", "")).strip()
         text = f"{desc}\n\nClasses: {'; '.join(p.meta['classes'])}.".strip()
     (p.root / "BRIEF.md").write_text(text, encoding="utf-8")
-    prior = cfg.project.get("continue_from")
-    if prior:
-        try:
-            import_run(p, Path(str(prior)).expanduser())
-        except Exception:
-            shutil.rmtree(p.root, ignore_errors=True)  # Windows keeps the run.lock start holds
-            raise
-
-
-def import_run(run: Run, donor: Path) -> dict:
-    from dira.run import is_run
-
-    if not is_run(donor):
-        raise ValueError(f"continue_from {donor}: not a run")
-    d = Run(donor)
-    if run.meta["classes"] != d.meta["classes"]:
-        raise ValueError(f"continue_from {donor}: classes differ from this run's")
-    rows = d.labels()
-    if not rows["label"].notna().any():
-        raise ValueError(f"continue_from {donor}: no labels")
-    rows = rows.assign(iteration=0, job=[f"{donor.name}:{j}" for j in rows["job"]])
-    rows["id"] = [f"{donor.name}:{i}" for i in rows["id"]]
-    lab.append(run.root / lab.FILE, rows)
-    return {"donor": str(donor), "n": int(rows["label"].notna().sum())}
 
 
 def stop_check(run: Run) -> dict:

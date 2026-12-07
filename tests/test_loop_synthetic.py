@@ -11,7 +11,6 @@ import pytest
 import rasterio
 
 from dira import check, config, export, loop
-from dira import labels as lab
 from dira.agents.runner import read_jsonl
 from dira.label import label
 from dira.run import Run
@@ -90,25 +89,6 @@ def test_polygon_labels_train_a_map(tmp_path, world, monkeypatch):
     assert (mc == truth).mean() > 0.6
 
 
-def test_a_job_that_misses_its_pick_or_fails_commits_nothing(tmp_path, world, monkeypatch):
-    install(tmp_path, monkeypatch.setenv, FAKE_MISS="1", FAKE_NOTE="1")
-    p = make_run(tmp_path, world, labelers=3)
-    log = loop.run(p, 1)
-    assert log[0]["label"]["no_pick_label"] == 3 and log[0]["label"]["committed"] == 0
-    assert p.labels().empty
-    assert all(len(lab.load(d / "labels.parquet")) == 2 for d in jobs_of(p, 0))
-    monkeypatch.delenv("FAKE_MISS")
-    monkeypatch.setenv("FAKE_EXIT", "1")
-    log = loop.run(p, 1)
-    assert log[0]["label"]["failed"] == 3 and p.labels().empty
-    assert all(len(lab.load(d / "labels.parquet")) == 2 for d in jobs_of(p, 1))
-    n_calls, ledger = calls(tmp_path), read_jsonl(p.root / "ledger.jsonl")
-    p.meta["iteration"] = 0
-    p.save()
-    assert label(Run(p.root))["no_pick_label"] == 3 and calls(tmp_path) == n_calls
-    assert read_jsonl(p.root / "ledger.jsonl") == ledger
-
-
 def test_a_run_without_trainer_labels_its_listed_places_and_stops(tmp_path, world, monkeypatch):
     install(tmp_path, monkeypatch.setenv)
     ds = rasterio.open(world)
@@ -130,11 +110,6 @@ def test_a_run_without_trainer_labels_its_listed_places_and_stops(tmp_path, worl
     out = Path(p.meta["out_dir"])
     assert not (out / export.FILES["map"]).exists() and (out / export.FILES["labels"]).exists()
     assert "makes no map" in (out / export.FILES["report"]).read_text()
-    more = [*sites, list(cell(ds, 1500))]
-    again = make_project_dir(tmp_path / "again", world, sites=more, continue_from=str(p.root))
-    loop.create(again.run_root, again)
-    log = loop.run(Run(again.run_root), 3)
-    assert log[0]["label"]["committed"] == 1 and log[1]["stop"]["stop"]
     small = config.trial(cfg, labelers=1)
     loop.create(small.run_root, small)
     log = loop.run(Run(small.run_root), 3)

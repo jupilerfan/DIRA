@@ -35,7 +35,7 @@ _ASKS_LOCK = threading.Lock()
 atexit.register(_PIPELINES.clear)
 
 
-RESUMABLE = ("labelers", "max_iters", "name", "continue_from")
+RESUMABLE = ("labelers", "max_iters", "name")
 HISTORY = ("iteration", "n_labels", "changed", "mean_uncertainty")
 
 

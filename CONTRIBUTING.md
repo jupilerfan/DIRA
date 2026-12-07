@@ -1,7 +1,5 @@
 # Contributing
 
-Thanks for helping with DIRA! This guide gets you from a fresh clone to a merged pull request.
-
 ## Set up
 
 You need Python 3.12, 3.13 or 3.14 and [uv](https://docs.astral.sh/uv/):
@@ -12,7 +10,12 @@ uv sync       # install DIRA and the dev tools
 make verify   # Ruff, ty, pytest, Bandit and pip-audit
 ```
 
-Run `make help` to see each check on its own.
+Run `make help` to see each check on its own. Each target runs `tools/checks.py`, which needs only
+Python, so you can also run the checks without make, for example on Windows:
+
+```sh
+uv run python tools/checks.py verify   # or lint, format, typecheck, test, security
+```
 
 ### On a laptop that blocks PyPI
 
@@ -28,23 +31,22 @@ make verify
 
 Run the first two lines again when `uv.lock` changes on `main`.
 
+### On Windows
+
+Use PowerShell on Windows 11 x64, not WSL. Run `uv run python tools/checks.py verify` instead of
+`make verify`, and set variables with `$env:NAME = "value"` instead of `export`.
+
 ## How the code fits together
 
-The [README](README.md) explains what DIRA does. Here is where to start reading:
+Where to start reading:
 
-| Area | Files |
+| Area | Start with |
 |---|---|
-| Contracts users implement | `dira/core.py` (Encoder, Trainer, Pipeline), `dira/dataset.py`, `dira/samplers/__init__.py`, `dira/annotator.py` |
 | What the coding assistant calls | `dira/mcp_server.py` (MCP tools), `dira/cli.py` (the same steps as commands) |
-| The loop | `dira/loop.py` runs label, train and sample; `dira/runctl.py` starts and stops runs |
-| Labeling | `dira/label.py`, `dira/agents/` (one runner per CLI, the tool server labelers use, prompts) |
-| What labelers see | `dira/read.py`, `dira/chips.py`, `dira/render.py`, `dira/quadtree.py` |
-| Training and the map | `dira/train.py`, `dira/domain.py`, `dira/layout.py`, `dira/predict.py`, `dira/export.py` |
-| Picking the next tasks | `dira/sample.py`, `dira/stop.py` |
-| Run state | `dira/run.py`, `dira/memory.py` (labels, notes, tasks), `dira/config.py` |
-| Reports | `dira/summary.py`, `dira/diagnostics.py` |
-| Example parts | `examples/` (copied by users, not installed) |
-| Tests | `tests/`; `tests/fixtures/fake_cli.py` stands in for every coding CLI |
+| Parts users write | `dira/core.py`, `dira/dataset.py`, `dira/samplers/__init__.py` |
+| The loop | `dira/loop.py` (sample, label, train), `dira/label.py` and `dira/agents/` (labeler jobs), `dira/read.py` and `dira/labels.py` (the labelers' read and draw tools), `dira/train.py` |
+| Runs and reports | `dira/run.py`, `dira/labels.py` (labels.parquet), `dira/runctl.py` (status), `dira/proc.py` (locks and processes on each OS), `dira/export.py` |
+| Examples and tests | `examples/` (copied by users, not installed), `tests/` (`tests/fixtures/fake_cli.py` stands in for every coding CLI), `e2e/` |
 
 ## Try your change on a real run
 
@@ -59,22 +61,6 @@ claude mcp add --scope user dira -e PYTHONPATH=/path/to/DIRA/examples -- /path/t
 
 Use `copilot mcp add` or `codex mcp add` the same way. Then ask your assistant to map some
 imagery.
-
-For a quick run from the shell, use the synthetic demo world. Two labelers for two iterations
-take about two minutes and cost little. DIRA uses the CLI set in `~/.config/dira/config.toml`
-or the first one it finds.
-
-```sh
-mkdir -p ~/dira-demo && cd ~/dira-demo
-export PYTHONPATH=/path/to/DIRA/examples
-BIN=/path/to/DIRA/.venv/bin
-$BIN/python -c "from dira_examples.demo import make_world, write_project; write_project('dira', make_world('demo.tif'), labelers=2, max_iters=2)"
-$BIN/dira check
-$BIN/dira run
-$BIN/dira status --wait   # reports each iteration; repeat until "done"
-ls dira/out/demo/         # map.tif, labels.geojson, report.md, diagnostics.html
-```
-
 ### End-to-end cases on real imagery
 
 `e2e/` runs the whole loop on a fixed box of real imagery and scores the map against truth the
@@ -84,42 +70,36 @@ own data from the research team's staged cases, so it needs the blob folder and 
 
 ```sh
 export DIRA_E2E_BLOB=<staged cases folder URL> DIRA_E2E_SAS=<read SAS>
-.venv/bin/python -m e2e.run chesapeake                  # Copilot, Sonnet 5.5 at medium effort
+.venv/bin/python -m e2e.run chesapeake                  # Copilot, Haiku 5.5 at medium effort
 .venv/bin/python -m e2e.run cdl --fake                  # the tests' fake CLI: free, checks plumbing
 ```
 
 Each run has 12 labelers for 3 iterations, takes about 2 minutes, and writes
-`e2e-out/<case>-<seed>/report/`: `summary.md` (labeling accuracy, map F1, latency, jobs, tool
-calls, errors), `<case>-map.png` and `<case>-overlay.png`. It exits 1 when the run crashes, a job
-fails, an output is missing or the loop runs over `--budget-s`. With the default settings (`REFERENCE`),
-it also exits 1 when labeling accuracy or map macro-F1 falls under the case's `floors` in
-`e2e/cases.py`, the mean minus 3 standard deviations of 6 reference runs. Any other setting, such as
-`--seed`, `--labelers` or `--model`, turns the floors off.
-
-The `E2E` workflow runs both cases on every pull request, and both are required checks on `main`.
-It shows `summary.md` with both images in the job summary and uploads the report and the run's
-logs as artifacts. Pull requests from forks, drafts and Dependabot skip it, since they get no
-secrets.
-
+`e2e-out/<case>-<seed>/report/`: `summary.md` (labeling accuracy, map F1, latency, errors),
+`summary.json` (also every job and tool call) and `<case>-overlay.png`. It fails when the run
+crashes, a job fails, an output is missing, or, with the default settings, labeling accuracy or
+map macro-F1 falls under the case's `floors` in `e2e/cases.py`.
 ## Pull requests
 
 - **Keep each PR small, one idea per PR.** Small PRs get reviewed and merged quickly.
 - **Start design changes to the core contracts or the loop with an issue** or a draft PR with a
   Before/After sketch, so we agree on the direction before you write much code. After that, it's a
   normal review.
-- **CI checks every PR in about two minutes:** Ruff, ty, tests, Bandit and pip-audit on Python
-  3.12. After merge, `main` is checked on Python 3.12, 3.13 and 3.14.
-- **Don't edit `CHANGELOG.md`.** Fill in "What users will notice" in the PR template instead.
-  Maintainers write the changelog when they release.
-- **Changing dependencies?** Edit `pyproject.toml` and run `uv lock`. If your machine can't reach
-  PyPI, say so in the PR and a maintainer will relock. `uv.lock` must point at public PyPI only.
+- **CI checks every PR on Ubuntu and Windows with Python 3.12.** macOS 3.12 also runs for changes to
+  `pyproject.toml`, `uv.lock`, `.github/workflows/`, `tools/`, `dira/proc.py`, `dira/runctl.py` or
+  `dira/agents/runner.py`. To request macOS on another PR, add `ci:macos`, then push a new commit.
+  Adding the label alone does not start CI. Pushes to `minimal-dira` check Ubuntu and Windows on
+  Python 3.12, 3.13 and 3.14, plus macOS on 3.12. Pushes to `main`, weekly runs (Monday 04:00 UTC)
+  and manual runs ("Run workflow" on any branch) check all three OSes on all three Python versions.
+  Each check job runs `tools/checks.py verify`, then tests the installed wheel outside the checkout
+  with `tools/wheel_smoke.py`. Run the e2e cases when you change labeling, the loop or the MCP
+  tools.
+- **Changing dependencies?** Edit `pyproject.toml`, run `uv lock`, then run `make requirements` to
+  update `requirements.txt` and `THIRD_PARTY_NOTICES.md`. If your machine can't reach PyPI, say so
+  in the PR and a maintainer will relock. `uv.lock` must point at public PyPI only.
 
-What every PR needs:
-
-- `make verify` passes. Don't make a check pass by weakening or skipping it.
-- Bug fixes and behavior users can see come with a test. The whole suite stays under 30 seconds.
-- Tests never call a real coding CLI. Use the fakes in `tests/fixtures/`.
-- New source files start with the Microsoft copyright and MIT license header the other files use.
+Follow the rules in `AGENTS.md`, and start new source files with the Microsoft copyright and MIT
+license header the other files use.
 
 How we review and merge:
 
@@ -127,7 +107,7 @@ How we review and merge:
   reviewer.
 - **Approve when the PR is good to go, even with small comments.** The author fixes them and
   merges without another round.
-- **The author merges once the PR is approved and CI is green.** Or turn on auto-merge, and the PR
+- **The author merges once the PR is approved and `make verify` passes.** Or turn on auto-merge, and the PR
   merges on its own when both happen.
 - **Keep `main` green.** If a merge breaks something, revert it first and fix it after.
 
@@ -147,7 +127,3 @@ When you submit a pull request, a CLA bot will automatically determine whether y
 a CLA and decorate the PR appropriately (e.g., status check, comment). Simply follow the
 instructions provided by the bot. You will only need to do this once across all repos using our
 CLA.
-
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
-For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or
-contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.

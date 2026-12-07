@@ -1,14 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""An example Dataset: one GeoTIFF, read at any place from a tiled and overviewed
-copy.
-
-The GeoTIFF is static (one plane per band) or a time-major stack: T time steps x B bands, plane
-`t * B + b + 1`, named "{time}_{band}" in the band descriptions or listed in the tags `time_labels`
-(or `biweeks`, or `windows`) and `bands`. A stack gives the dataset a `time_labels` axis, so the
-`read` tool serves per-step tables, statistics over time, and images at chosen steps."""
-
 from __future__ import annotations
 
 import hashlib
@@ -16,22 +8,19 @@ import json
 import math
 import os
 import re
-import warnings
 from collections.abc import Sequence
-from contextlib import nullcontext
-from functools import cached_property
 from pathlib import Path
 
 import numpy as np
 import rasterio
-from rasterio.enums import Resampling
-from rasterio.transform import Affine
-from rasterio.warp import transform as reproject_points
+from rasterio.enums import MaskFlags, Resampling
+from rasterio.transform import from_bounds
 from rasterio.windows import Window
 
 from dira.core import part_path
-from dira.dataset import Dataset, span
-from dira.layout import Layout
+from dira.dataset import IO_LOCK, Dataset, select, span
+from dira.facts import res_m
+from dira.layout import Box, Layout
 
 COG = {
     "driver": "COG",
@@ -39,22 +28,14 @@ COG = {
     "NUM_THREADS": "ALL_CPUS",
     "BIGTIFF": "IF_SAFER",
     "OVERVIEW_RESAMPLING": "AVERAGE",
+    "COMPRESS": "ZSTD",
+    "LEVEL": 9,
+    "PREDICTOR": 2,
 }
-CODECS = ({"COMPRESS": "ZSTD", "LEVEL": 9, "PREDICTOR": 2}, {"COMPRESS": "DEFLATE", "PREDICTOR": 2})
 MAP_PX_MIN, MAP_PX_MAX = 1, 64
-STRETCH_PX = 512
 ROWS_PER_WRITE = 1024
-PIXEL_STATS = 3  # features per plane from the pixel encoder: mean, std, neighbour mean
+PIXEL_STATS = 3
 DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "dira" / "cog"
-
-
-def utm_epsg(lon: float, lat: float) -> int:
-    zone = int((lon + 180) // 6) + 1
-    return (32600 if lat >= 0 else 32700) + zone
-
-
-def is_geographic(src) -> bool:
-    return src.crs is not None and src.crs.is_geographic
 
 
 def is_tiled(src) -> bool:
@@ -62,86 +43,65 @@ def is_tiled(src) -> bool:
 
 
 def needs_prepare(src) -> bool:
-    return is_geographic(src) or not is_tiled(src) or not src.overviews(1)
-
-
-def res_m(src) -> float:
-    if src.crs is None:
-        return 1.0
-    if not is_geographic(src):
-        return float(abs(src.res[0]))
-    lat = (src.bounds.bottom + src.bounds.top) / 2
-    return float((abs(src.res[0]) * math.cos(math.radians(lat)) + abs(src.res[1])) / 2 * 111_320)
-
-
-def center_lonlat(src) -> tuple[float, float]:
-    from rasterio.warp import transform
-
-    x, y = (src.bounds.left + src.bounds.right) / 2, (src.bounds.bottom + src.bounds.top) / 2
-    lon, lat = transform(src.crs, "EPSG:4326", [x], [y])
-    return float(lon[0]), float(lat[0])
+    return not is_tiled(src) or not src.overviews(1)
 
 
 def _write_cog(src, out: Path) -> None:
-    from rasterio.vrt import WarpedVRT
-
-    geo = is_geographic(src)
-    nodata = src.nodata
-    if geo and nodata is None:
-        nodata = 0
-        warnings.warn(f"{out.name}: reprojected corners take nodata 0", stacklevel=2)
-    ctx = (
-        WarpedVRT(src, crs=f"EPSG:{utm_epsg(*center_lonlat(src))}", resampling=Resampling.bilinear)
-        if geo
-        else nullcontext(src)
-    )
     tmp = part_path(out)
-    with ctx as v:
-        profile = COG | {
-            "crs": v.crs,
-            "transform": v.transform,
-            "width": v.width,
-            "height": v.height,
-            "count": v.count,
-            "dtype": v.dtypes[0],
-            "nodata": nodata,
-        }
-        for codec in CODECS:
-            try:
-                with rasterio.open(tmp, "w", **profile, **codec) as dst:
-                    for r0 in range(0, v.height, ROWS_PER_WRITE):
-                        r1 = min(r0 + ROWS_PER_WRITE, v.height)
-                        win = Window.from_slices((r0, r1), (0, v.width))
-                        dst.write(v.read(window=win), window=win)
-                    for i, d in enumerate(src.descriptions):
-                        if d:
-                            dst.set_band_description(i + 1, d)
-                    dst.update_tags(**user_tags(src))
-                break
-            except Exception as exc:  # noqa: BLE001
-                tmp.unlink(missing_ok=True)
-                last = exc
-        else:
-            raise RuntimeError(f"could not write {out}: {last}")
+    band_masks = any(not flags for flags in src.mask_flag_enums)
+    profile = COG | {
+        "crs": src.crs,
+        "transform": src.transform,
+        "width": src.width,
+        "height": src.height,
+        "count": src.count,
+        "dtype": src.dtypes[0],
+        "nodata": src.nodata,
+        "OVERVIEWS": "IGNORE_EXISTING",
+    }
+    if band_masks and profile["nodata"] is None:
+        profile["dtype"] = np.result_type(np.dtype(src.dtypes[0]), np.float32).name
+        profile["nodata"] = np.nan
+    with rasterio.open(tmp, "w", **profile) as dst:
+        for r0 in range(0, src.height, ROWS_PER_WRITE):
+            r1 = min(r0 + ROWS_PER_WRITE, src.height)
+            for c0 in range(0, src.width, ROWS_PER_WRITE):
+                c1 = min(c0 + ROWS_PER_WRITE, src.width)
+                win = Window.from_slices((r0, r1), (c0, c1))
+                for index in src.indexes:
+                    raw = src.read(index, window=win, masked=band_masks)
+                    if band_masks:
+                        raw = raw.astype(profile["dtype"]).filled(profile["nodata"])
+                    dst.write(raw, index, window=win)
+                if not band_masks and any(
+                    MaskFlags.per_dataset in flags for flags in src.mask_flag_enums
+                ):
+                    dst.write_mask(src.dataset_mask(window=win), window=win)
+        for i, d in enumerate(src.descriptions):
+            if d:
+                dst.set_band_description(i + 1, d)
+        dst.update_tags(**user_tags(src))
     os.replace(tmp, out)
 
 
 def source_id(image: Path) -> str:
-    """A short fingerprint of the file at `image`: its resolved path, size and mtime, so two
-    sources with one basename, or a replaced source, never share a prepared copy."""
     st = image.stat()
     key = f"{image.resolve()}|{st.st_size}|{st.st_mtime_ns}"
     return hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def prepare(image: Path, cache_dir: Path | None = None) -> Path:
-    """The path to read: `image` when it is already tiled with overviews in a projected CRS,
-    else a COG copy under `cache_dir`, written once per source version."""
     image = Path(image)
     with rasterio.open(image) as src:
-        if not needs_prepare(src):
+        if src.crs is None:
+            raise ValueError(f"{image}: raster has no CRS; assign its source CRS before reading")
+        band_masks = any(not flags for flags in src.mask_flag_enums)
+        if not needs_prepare(src) and not band_masks:
             return image
-        out = Path(cache_dir or DEFAULT_CACHE) / f"{image.stem}-{source_id(image)}.tif"
+        policy = "native"
+        if band_masks:
+            policy += "-band-masks"
+        out = Path(cache_dir or DEFAULT_CACHE) / f"{image.stem}-{source_id(image)}-{policy}.tif"
         if out.exists():
             return out
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -150,55 +110,12 @@ def prepare(image: Path, cache_dir: Path | None = None) -> Path:
 
 
 def map_px_for(res: float, pixel_m: float | None) -> int:
-    """Input pixels per side of a map pixel about `pixel_m` wide; `None` means one, the input's
-    own resolution."""
     if pixel_m is None:
         return 1
     return int(min(MAP_PX_MAX, max(MAP_PX_MIN, round(float(pixel_m) / res))))
 
 
-def read_box(
-    src, row0: int, col0: int, h: int, w: int, indexes: Sequence[int] | None = None, fill=0
-) -> np.ndarray:
-    """(bands, h, w) of `indexes` (default: all) from the top-left (row0, col0), `fill`
-    outside the raster. A clipped plain window read is about ten times faster than rasterio's
-    boundless read on big sparse files."""
-    n = len(indexes) if indexes is not None else src.count
-    r0, c0 = max(row0, 0), max(col0, 0)
-    r1, c1 = min(row0 + h, src.height), min(col0 + w, src.width)
-    out = np.full((n, h, w), fill, dtype=src.dtypes[0])
-    if r1 > r0 and c1 > c0:
-        win = Window.from_slices((r0, r1), (c0, c1))
-        out[:, r0 - row0 : r1 - row0, c0 - col0 : c1 - col0] = src.read(indexes, window=win)
-    return out
-
-
-def thumb_shape(src, n: int) -> tuple[int, int, int]:
-    """`n` planes decimated to at most STRETCH_PX per side."""
-    return (n, min(STRETCH_PX, src.height), min(STRETCH_PX, src.width))
-
-
-def auto_stretch(src, indexes: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
-    shape = thumb_shape(src, len(indexes))
-    arr = src.read(list(indexes), out_shape=shape, resampling=Resampling.nearest, masked=True)
-    return percentile_stretch(_nan_where_masked(arr))
-
-
-def percentile_stretch(vals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(lo, hi) per plane of (C, H, W) values with NaN: the 2nd and 98th percentiles."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        lo = np.nanpercentile(vals, 2, axis=(1, 2))
-        hi = np.nanpercentile(vals, 98, axis=(1, 2))
-    lo = np.nan_to_num(lo, nan=0.0)
-    hi = np.nan_to_num(hi, nan=1.0)
-    hi = np.where(hi > lo, hi, lo + 1.0)
-    return lo.astype(np.float32), hi.astype(np.float32)
-
-
 def slugs(descriptions: Sequence[str | None]) -> list[str]:
-    """Band names from descriptions: letters, digits and underscores, lower case; `b{i}` when a
-    description is empty or does not start with a letter, or for all when they collide."""
     names = []
     for i, d in enumerate(descriptions):
         n = re.sub(r"[^0-9a-zA-Z_]+", "_", str(d or "")).strip("_").lower()
@@ -210,16 +127,9 @@ def slugs(descriptions: Sequence[str | None]) -> list[str]:
     return names
 
 
-def band_names(src) -> list[str]:
-    return slugs(src.descriptions)
-
-
 def canonical(
     names: list[str], descs: list[str], cls: type[RasterDataset], given: bool
 ) -> list[str]:
-    """`names` as keys of `cls.all_bands`. A plain RasterDataset keeps them. A source class maps
-    each through `cls.aliases`; a file without descriptions and exactly the declared bands takes
-    the declared order; anything else names the strangers and the accepted names."""
     if cls.all_bands is None:
         return names
     known = list(cls.all_bands)
@@ -243,7 +153,6 @@ def canonical(
 
 
 def per_band(value, names: list[str], default: float) -> np.ndarray:
-    """(B,) float32 of a scalar or a name -> value mapping, `default` for names it lacks."""
     if isinstance(value, dict):
         vals = [float(value.get(n, default)) for n in names]
     else:
@@ -252,27 +161,20 @@ def per_band(value, names: list[str], default: float) -> np.ndarray:
 
 
 def user_tags(src) -> dict[str, str]:
-    """The dataset-level tags a writer set, without GDAL's own TIFFTAG_* entries."""
     return {k: str(v) for k, v in src.tags().items() if not str(k).startswith("TIFFTAG_")}
 
 
 def stack_layout(
     descriptions: Sequence[str | None], tags: dict | None = None
 ) -> tuple[list[str], list[str]] | None:
-    """`(time_labels, bands)` of a time-major stack, or None for a static image. Tags
-    `time_labels` (or `biweeks`, or `windows`) and `bands`, JSON or comma-separated, decide when
-    they multiply to the plane count; else the descriptions must read "{time}_{band}": for some B
-    dividing the count into T >= 2 blocks, each block of B shares a time prefix and the band
-    parts left over repeat block after block."""
-    n = len(descriptions)
-    for key in ("time_labels", "biweeks", "windows"):
-        try:
-            time_labels, bands = names_tag((tags or {})[key]), names_tag((tags or {})["bands"])
-        except (KeyError, TypeError):
-            continue
-        ok = isinstance(time_labels, list) and isinstance(bands, list) and len(time_labels) >= 2
-        if ok and len(time_labels) * len(bands) == n and len(set(map(str, bands))) == len(bands):
-            return [str(t) for t in time_labels], [str(b) for b in bands]
+    n, tags = len(descriptions), tags or {}
+    try:
+        time_labels, bands = names_tag(tags["time_labels"]), names_tag(tags["bands"])
+    except (KeyError, TypeError):
+        time_labels, bands = None, None
+    ok = isinstance(time_labels, list) and isinstance(bands, list) and len(time_labels) >= 2
+    if ok and len(time_labels) * len(bands) == n and len(set(map(str, bands))) == len(bands):
+        return [str(t) for t in time_labels], [str(b) for b in bands]
     parts = [str(d or "").split("_") for d in descriptions]
     if n < 2 or any(not all(p) for p in parts):
         return None
@@ -283,7 +185,6 @@ def stack_layout(
 
 
 def names_tag(value: str):
-    """A tag listing names: a JSON list, or comma-separated."""
     try:
         return json.loads(value)
     except ValueError:
@@ -291,31 +192,8 @@ def names_tag(value: str):
 
 
 def iso_time(label) -> str:
-    """An ISO date or interval as it is; a ValueError for anything else."""
     span(str(label))
     return str(label).strip()
-
-
-def dated(label) -> str | None:
-    """`iso_time(label)`, or None when the label is no date."""
-    try:
-        return iso_time(label)
-    except ValueError:
-        return None
-
-
-def qc_windows(value: str) -> dict:
-    """A `qc` tag as {date: {...}}: a stack builder's own, or {"windows": {...}, ...}, keyed by
-    the dates of the file's time labels."""
-    try:
-        out = json.loads(value)
-    except ValueError:
-        return {}
-    if isinstance(out, dict) and isinstance(out.get("windows"), dict):
-        out = out["windows"]
-    if not isinstance(out, dict):
-        return {}
-    return {d: v for k, v in out.items() if (d := dated(k)) is not None}
 
 
 def _common_prefix(parts: list[list[str]]) -> int:
@@ -326,8 +204,6 @@ def _common_prefix(parts: list[list[str]]) -> int:
 
 
 def _split_layout(parts: list[list[str]], b: int) -> tuple[list[str], list[str]] | None:
-    """`parts` as T blocks of B names: the time is each block's common prefix (for B = 1, what
-    is left after the suffix all names share) and the bands must repeat in every block."""
     if b == 1:
         k = _common_prefix([p[::-1] for p in parts])
         return (["_".join(p[:-k]) for p in parts], ["_".join(parts[0][-k:])]) if k else None
@@ -346,23 +222,16 @@ def _split_layout(parts: list[list[str]], b: int) -> tuple[list[str], list[str]]
     return (time_labels, bands) if bands and len(set(bands)) == b else None
 
 
-def valid_shares(src, indexes: Sequence[int]) -> np.ndarray:
-    """The imaged share of the raster in each of the `indexes` planes, from a decimated mask."""
-    idx = list(indexes)
-    m = src.read_masks(idx, out_shape=thumb_shape(src, len(idx)), resampling=Resampling.nearest)
-    return (m > 0).mean(axis=(1, 2)).astype(np.float32)
-
-
 def describe(
     src,
     names: list[str],
-    true_color,
+    color,
     user: str,
     time_labels: Sequence[str] | None = None,
 ) -> str:
     res = res_m(src)
     w, h = src.width, src.height
-    where = str(src.crs) if src.crs is not None else "no coordinate system, 1 m per pixel assumed"
+    where = str(src.crs)
     parts = [user.strip()] if user and user.strip() else []
     nb = len(names)
     what = f"{nb} band{'s' if nb != 1 else ''} ({', '.join(names)})"
@@ -372,23 +241,16 @@ def describe(
         f"{what}, {res:g} m pixels, "
         f"{w} x {h} px ({w * res / 1000:.1f} x {h * res / 1000:.1f} km), {where}."
     )
-    if true_color:
-        parts.append(f"The default image is true color ({', '.join(true_color)}).")
+    if len(color) == 3:
+        parts.append(f"The default image is true color ({', '.join(color)}).")
     else:
         parts.append(f"The default image is grayscale ({names[0]}).")
     return " ".join(parts)
 
 
-def _nan_where_masked(arr) -> np.ndarray:
-    return np.ma.filled(arr.astype(np.float32), np.nan)
-
-
 def resolve_layout(
     src, time_labels: Sequence[str] | None, bands: Sequence[str] | None
 ) -> tuple[list[str] | None, list[str], list[str]]:
-    """`(time_labels, names, descriptions)` of the planes: `time_labels` given (B = count / T)
-    or detected, else static; band names given (B of them) or slugs of the first step's
-    descriptions."""
     n = src.count
     found = stack_layout(src.descriptions, src.tags())
     if time_labels:
@@ -415,20 +277,15 @@ def resolve_layout(
 
 
 class RasterDataset(Dataset):
-    """One GeoTIFF as the dataset. A source class (`Sentinel2`, say) subclasses this and
-    declares what its bands mean; the constructor's keyword arguments override the declaration."""
-
     name = "image"
-    all_bands: dict[str, str] | None = None  # canonical band -> one-line description
-    aliases: dict[str, str] = {}  # slug of a file's band description -> canonical band
-    true_color: tuple[str, str, str] | None = None  # default image; None: the first three bands
-    stretch: tuple | str = "auto"  # (lo, hi) in `planes()` units, or "auto": percentiles
-    scale: float | dict[str, float] = 1.0  # planes() = raw * scale + offset, per band or all
+    all_bands: dict[str, str] | None = None
+    aliases: dict[str, str] = {}
+    color: tuple[str, ...] = ()
+    scale: float | dict[str, float] = 1.0
     offset: float | dict[str, float] = 0.0
-    nodata: float | None = None  # None: the file's own
-    blurb: str = ""  # the first sentence of the description when the user gives none
-    res: float  # meters per input pixel
-    fill: int  # raw value read outside the raster
+    nodata: float | None = None
+    blurb: str = ""
+    res: float
 
     def __init__(
         self,
@@ -436,39 +293,40 @@ class RasterDataset(Dataset):
         *,
         bands: Sequence[str] | None = None,
         time_labels: Sequence[str] | None = None,
-        true_color: Sequence[str] | None = None,
+        color: Sequence[str] | None = None,
         description: str = "",
-        stretch=None,
         cache_dir: Path | None = None,
         nodata: float | None = None,
     ):
         self.source = Path(image)
         self.path = prepare(self.source, cache_dir)
         self._src = None
+        self._overviews: dict[int, rasterio.DatasetReader] = {}
         src = self.src
         self.crs, self.transform = src.crs, src.transform
         b = src.bounds
         self.bounds = (float(b.left), float(b.bottom), float(b.right), float(b.top))
         self.width, self.height = int(src.width), int(src.height)
+        self._native_layout = Layout(self.crs, self.transform, self.height, self.width)
         self.res = res_m(src)
-        names = self._layout(src, bands, time_labels, true_color, nodata)
-        self._view_t = int(self.choose_view())
-        self._set_stretch(stretch)
+        names = self._layout(src, bands, time_labels, color, nodata)
+        self._native_masked = any(
+            flags != [MaskFlags.all_valid]
+            and not (flags == [MaskFlags.nodata] and value == self.nodata)
+            for flags, value in zip(src.mask_flag_enums, src.nodatavals)
+        )
         self.description = describe(
             src,
             names,
-            self.true_color,
+            self.color,
             description or self.blurb,
-            self.time_labels,
+            self._dates,
         )
 
-    def _layout(self, src, bands, time_labels, true_color, nodata) -> list[str]:
-        """Nodata, the time axis, band names and meanings, scaling and true color of `src`;
-        returns the band names."""
+    def _layout(self, src, bands, time_labels, color, nodata) -> list[str]:
         nodata = type(self).nodata if nodata is None else nodata
         self.nodata = src.nodata if nodata is None else nodata
-        self.fill = 0 if self.nodata is None or not np.isfinite(self.nodata) else int(self.nodata)
-        self.time_labels, names, descs = resolve_layout(src, time_labels, bands)
+        self._dates, names, descs = resolve_layout(src, time_labels, bands)
         names = canonical(names, descs, type(self), bands is not None)
         self.n_bands = len(names)
         known = self.all_bands or {}
@@ -476,78 +334,23 @@ class RasterDataset(Dataset):
         self._scale = per_band(self.scale, names, 1.0)
         self._offset = per_band(self.offset, names, 0.0)
         self._scaled = bool((self._scale != 1).any() or (self._offset != 0).any())
-        if true_color:
-            rgb = [str(b) for b in true_color]
+        if color:
+            rgb = [str(b) for b in color]
         else:
-            rgb = list(type(self).true_color or (names[:3] if self.all_bands is None else ()))
-        if len(rgb) != 3 or not set(rgb) <= set(names):
-            if true_color:
-                raise ValueError(f"true_color must name three of {names}")
-            self.true_color = None
+            rgb = list(type(self).color or (names[:3] if self.all_bands is None else ()))
+        if len(rgb) not in (1, 3) or not set(rgb) <= set(names):
+            if color:
+                raise ValueError(f"color must name one or three of {names}")
+            self.color = ()
         else:
-            self.true_color = (rgb[0], rgb[1], rgb[2])
+            self.color = tuple(rgb)
         return names
 
-    def _set_stretch(self, stretch) -> None:
-        stretch = type(self).stretch if stretch is None else stretch
-        if isinstance(stretch, str):
-            self.stretch = self.stretch_for()
-        else:
-            self.stretch = (np.float32(stretch[0]), np.float32(stretch[1]))
-
-    # ---- the time axis
     def plane_index(self, t: int, b: int) -> int:
-        """The 1-based plane of band `b` at time step `t`; time-major by default."""
         return t * self.n_bands + b + 1
 
-    def _indexes(self, t: int) -> list[int]:
-        return [self.plane_index(t, b) for b in range(self.n_bands)]
-
-    @cached_property
-    def qc(self) -> dict:
-        """Per-step quality a stack builder wrote as the JSON tag `qc`: {time: {"valid_frac":
-        share of the box imaged, "n_scenes": scenes in the composite, ...}}, or
-        {"windows": {time: ...}, ...}."""
-        return qc_windows(user_tags(self.src).get("qc", "{}"))
-
-    def _qc(self, key: str) -> list | None:
-        vals = [self.qc.get(t, {}).get(key) for t in self.time_labels or []]
-        return None if not vals or any(v is None for v in vals) else vals
-
-    def step_shares(self) -> Sequence[float]:
-        """How much of the image each time step holds, 0 to 1: the `qc` tag's `valid_frac`,
-        else the imaged share of the step's first band."""
-        tagged = self._qc("valid_frac")
-        if tagged is not None:
-            return [float(v) for v in tagged]
-        planes = [self.plane_index(t, 0) for t in self._steps(None)]
-        return valid_shares(self.src, planes).tolist()
-
-    def stretch_for(self) -> tuple[np.ndarray, np.ndarray]:
-        """(lo, hi) of the true-color bands (or the first band) in `planes()` units: the 2nd
-        and 98th percentiles of a decimated read of the view step."""
-        src, idx = self.src, self._indexes(self._view_t)
-        shape = thumb_shape(src, len(idx))
-        vals = self.planes_masked(
-            src.read(idx, out_shape=shape, resampling=Resampling.nearest, masked=True)
-        )
-        names = list(self.bands)
-        pos = [names.index(b) for b in self.true_color] if self.true_color else [0]
-        return percentile_stretch(vals[pos])
-
-    def choose_view(self) -> int:
-        """The step images default to: the step a `view` dataset tag names, else the one with
-        the highest share, the latest among ties."""
-        view = dated(user_tags(self.src).get("view"))
-        if view and self.time_labels and view in self.time_labels:
-            return self.time_labels.index(view)
-        shares = np.asarray(self.step_shares(), dtype=np.float32)
-        return int(np.flatnonzero(shares == shares.max())[-1])
-
-    def _steps(self, time_indices: Sequence[int] | None) -> list[int]:
-        if time_indices is not None:
-            return [int(t) for t in time_indices]
-        return list(range(len(self.time_labels))) if self.time_labels else [0]
+    def dates(self) -> list[str]:
+        return list(self._dates or [])
 
     @property
     def src(self):
@@ -559,58 +362,206 @@ class RasterDataset(Dataset):
         if self._src is not None:
             self._src.close()
             self._src = None
+        for src in self._overviews.values():
+            src.close()
+        self._overviews.clear()
 
-    def planes(self, arr: np.ndarray) -> np.ndarray:
-        """Raw planes (a multiple of B, time-major) to float32 in physical units: nodata to NaN,
-        then `scale` and `offset` per band."""
+    def planes(self, arr: np.ndarray, positions: Sequence[int] | None = None) -> np.ndarray:
         out = arr.astype(np.float32)
         if self.nodata is not None and np.isfinite(self.nodata):
             out[arr == self.nodata] = np.nan
-        if self._scaled:
+        if positions is None:
             k, rem = divmod(arr.shape[0], self.n_bands)
             if rem:
                 raise ValueError(f"{arr.shape[0]} planes are not a multiple of {self.n_bands}")
-            shape = (1, self.n_bands) + (1,) * (arr.ndim - 1)
-            view = out.reshape((k, self.n_bands) + arr.shape[1:])
-            view *= self._scale.reshape(shape)
-            view += self._offset.reshape(shape)
+            positions = list(range(self.n_bands)) * k
+        if len(positions) != arr.shape[0]:
+            raise ValueError("one band position is required per plane")
+        if self._scaled:
+            shape = (-1,) + (1,) * (arr.ndim - 1)
+            out *= self._scale[list(positions)].reshape(shape)
+            out += self._offset[list(positions)].reshape(shape)
         return out
 
-    def planes_masked(self, arr: np.ma.MaskedArray) -> np.ndarray:
-        """`planes` of a masked read, NaN where the mask is set."""
-        out = self.planes(np.ma.getdata(arr))
+    def planes_masked(
+        self, arr: np.ma.MaskedArray, positions: Sequence[int] | None = None
+    ) -> np.ndarray:
+        out = self.planes(np.ma.getdata(arr), positions)
         out[np.ma.getmaskarray(arr)] = np.nan
         return out
 
     def read(
         self,
-        lon: float,
-        lat: float,
-        width_m: float,
+        box: Box,
         bands: Sequence[str] | None = None,
-        time_indices: Sequence[int] | None = None,
-        px: int | None = None,
-    ) -> np.ndarray:
+        dates: Sequence[str] | None = None,
+        *,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> tuple[np.ndarray, list[str]]:
+        if (width is None) != (height is None):
+            raise ValueError("give both width and height")
+        if width is not None and (
+            not isinstance(width, (int, np.integer))
+            or not isinstance(height, (int, np.integer))
+            or width < 1
+            or height < 1
+        ):
+            raise ValueError("width and height must be positive integers")
         pos = self._band_positions(bands)
-        steps = self._steps(time_indices)
-        xs, ys = reproject_points("EPSG:4326", self.crs, [float(lon)], [float(lat)])
-        cx, cy = ~self.transform * (xs[0], ys[0])
-        size = width_m / self.res
-        if px is None:
-            n = max(1, int(round(size)))  # a square smaller than a pixel reads that pixel
-            # at a pixel center the square's rows and columns line up with the image's pixels
-            row0, col0 = (math.floor(c - n / 2 + 0.5 + 1e-6) for c in (cy, cx))
-            out = self.window_planes(row0, col0, n, steps)
-        else:
-            r0, r1, c0, c1 = (int(round(c + d * size / 2)) for c in (cy, cx) for d in (-1, 1))
-            if r1 <= r0:
-                r0 = math.floor(cy)
-                r1 = r0 + 1
-            if c1 <= c0:
-                c0 = math.floor(cx)
-                c1 = c0 + 1
-            out = self.resampled(r0, c0, r1, c1, int(px), steps)
-        return out if pos is None else out[:, pos]
+        pos = list(range(self.n_bands)) if pos is None else pos
+        steps = select(self._dates or [], dates)
+        labels = [self._dates[t] for t in steps] if self._dates else [""]
+        return self._read(box, pos, steps, width, height), labels
+
+    def _read(self, box: Box, pos: list[int], steps: list[int], width, height) -> np.ndarray:
+        with IO_LOCK:
+            indexes = [self.plane_index(t, b) for t in steps for b in pos]
+            positions = pos * len(steps)
+            if width is not None and height is not None:
+                if not indexes:
+                    return np.full((len(steps), len(pos), height, width), np.nan, np.float32)
+                return self._grid_read(box, width, height, indexes, positions).reshape(
+                    len(steps), len(pos), height, width
+                )
+            windows = self._native_windows(box)
+            height = max(h for _, _, h, _, _ in windows)
+            width = sum(w for _, _, _, w, _ in windows)
+            out = np.full((len(steps), len(pos), height, width), np.nan, np.float32)
+            offset = 0
+            for row0, col0, h, w, keep in windows:
+                tile = out[:, :, :h, offset : offset + w]
+                r0, c0 = max(row0, 0), max(col0, 0)
+                r1, c1 = min(row0 + h, self.height), min(col0 + w, self.width)
+                if indexes and r1 > r0 and c1 > c0:
+                    win = Window.from_slices((r0, r1), (c0, c1))
+                    raw = self.src.read(indexes, window=win, masked=self._native_masked)
+                    values = (
+                        self.planes_masked(raw, positions)
+                        if self._native_masked
+                        else self.planes(raw, positions)
+                    )
+                    tile[:, :, r0 - row0 : r1 - row0, c0 - col0 : c1 - col0] = values.reshape(
+                        len(steps), len(pos), r1 - r0, c1 - c0
+                    )
+                if keep is not None:
+                    tile[:, :, ~keep] = np.nan
+                offset += w
+            return out
+
+    def _native_windows(self, box: Box):
+        from dira.layout import transformer
+
+        t = self.transform
+        if box.crs == self.crs and t.b == t.d == 0 and t.a > 0 and t.e < 0:
+            return [(*self._native_layout.centered_window(box.bounds), None)]
+        lay = self._native_layout
+        project = transformer(box.crs, self.crs)
+        west, south, east, north = project.transform_bounds(*box.bounds)
+        boxes = [Box(self.crs, (west, south, east, north))] if west <= east else []
+        if west > east:
+            boxes = [
+                Box(self.crs, (left + shift, south, right + shift, north))
+                for left, right in ((west, 180.0), (-180.0, east))
+                for shift in (-360.0, 0.0, 360.0)
+                if left < right and right + shift > self.bounds[0] and left + shift < self.bounds[2]
+            ]
+        windows = []
+        for candidate in boxes:
+            r0, c0, r1, c1 = lay.span(candidate)
+            h, w = r1 - r0, c1 - c0
+            if h <= 0 or w <= 0:
+                continue
+            rows, cols = np.meshgrid(np.arange(r0, r1), np.arange(c0, c1), indexing="ij")
+            keep = lay.in_region(box, (rows * self.width + cols).ravel()).reshape(h, w)
+            if west > east:
+                xs, _ = t * (cols + 0.5, rows + 0.5)
+                keep &= (xs >= candidate.bounds[0]) & (xs < candidate.bounds[2])
+            if keep.any():
+                rs = np.flatnonzero(keep.any(axis=1))
+                cs = np.flatnonzero(keep.any(axis=0))
+                top, bottom, left, right = rs.min(), rs.max() + 1, cs.min(), cs.max() + 1
+                windows.append(
+                    (r0 + top, c0 + left, bottom - top, right - left, keep[top:bottom, left:right])
+                )
+        if windows:
+            return windows
+        west, south, east, north = box.bounds
+        x, y = project.transform((west + east) / 2, (south + north) / 2)
+        c, r = (math.floor(v + 1e-6) for v in ~t * (x, y))
+        return [(r, c, 1, 1, None)]
+
+    def _grid_read(self, box: Box, width: int, height: int, indexes, positions) -> np.ndarray:
+        from rasterio.warp import reproject
+        from rasterio.windows import from_bounds as window_from_bounds
+
+        from dira.layout import transformer
+
+        src = self.src
+        t = src.transform
+        if box.crs == self.crs and t.b == t.d == 0 and t.a > 0 and t.e < 0:
+            win = window_from_bounds(*box.bounds, transform=t)
+            if min(win.width, win.height) >= 1e-6:
+                win = win.round(6)
+            clipped = win.crop(src.height, src.width)
+            if not clipped.width or not clipped.height:
+                return np.full((len(indexes), height, width), np.nan, np.float32)
+            sx, sy = width / win.width, height / win.height
+            left, top = (clipped.col_off - win.col_off) * sx, (clipped.row_off - win.row_off) * sy
+            edges = (left, top, left + clipped.width * sx, top + clipped.height * sy)
+            if (
+                all(abs(v - round(v)) < 1e-6 for v in edges)
+                and round(edges[2]) > round(edges[0])
+                and round(edges[3]) > round(edges[1])
+            ):
+                c0, r0, c1, r1 = (round(v) for v in edges)
+                raw = src.read(
+                    indexes,
+                    window=clipped,
+                    out_shape=(len(indexes), r1 - r0, c1 - c0),
+                    resampling=Resampling.average,
+                    masked=True,
+                )
+                values = self.planes_masked(raw, positions)
+                if (r1 - r0, c1 - c0) == (height, width):
+                    return values
+                out = np.full((len(indexes), height, width), np.nan, np.float32)
+                out[:, r0:r1, c0:c1] = values
+                return out
+
+        grid = from_bounds(*box.bounds, width, height)
+        src_crs = self.crs
+        if src_crs.is_geographic:
+            src_crs = rasterio.CRS.from_dict(
+                src_crs.to_dict() | {"lon_wrap": (self.bounds[0] + self.bounds[2]) / 2}
+            )
+        x, y = grid * (width / 2, height / 2)
+        xs, ys = transformer(box.crs, src_crs).transform([x, x + grid.a, x], [y, y, y + grid.e])
+        dx, dy = np.asarray(xs[1:]) - xs[0], np.asarray(ys[1:]) - ys[0]
+        if src_crs.is_geographic:
+            dx = (dx + 180) % 360 - 180
+        inv = ~t
+        scale = np.hypot(inv.a * dx + inv.b * dy, inv.d * dx + inv.e * dy).min()
+        levels = [i for i, f in enumerate(src.overviews(1)) if f <= scale]
+        if levels:
+            level = levels[-1]
+            if level not in self._overviews:
+                self._overviews[level] = rasterio.open(self.path, overview_level=level)
+            src = self._overviews[level]
+        out = np.full((len(indexes), height, width), np.nan, np.float32)
+        reproject(
+            rasterio.band(src, indexes),
+            out,
+            src_crs=src_crs,
+            dst_crs=box.crs,
+            dst_transform=grid,
+            src_nodata=src.nodata,
+            dst_nodata=np.nan,
+            resampling=Resampling.average,
+            warp_mem_limit=32,
+            UNIFIED_SRC_NODATA="NO",
+        )
+        return self.planes(out, positions)
 
     def _band_positions(self, bands: Sequence[str] | None) -> list[int] | None:
         if bands is None:
@@ -620,64 +571,3 @@ class RasterDataset(Dataset):
         if unknown:
             raise ValueError(f"{self.name} has no band {unknown[0]!r}; its bands are {names}")
         return [names.index(b) for b in bands]
-
-    def read_px(
-        self, row0: int, col0: int, h: int, w: int, indexes: Sequence[int]
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """(raw planes, covered) of an h x w pixel box: `indexes` (1-based) as stored, `fill`
-        where no imagery lies, and the (h, w) mask of the pixels inside the imagery."""
-        raw = read_box(self.src, row0, col0, h, w, indexes, fill=self.fill)
-        r, c = np.arange(row0, row0 + h), np.arange(col0, col0 + w)
-        covered = ((r >= 0) & (r < self.height))[:, None] & ((c >= 0) & (c < self.width))[None, :]
-        return raw, covered
-
-    def box(self, row0: int, col0: int, rows: int, cols: int, px: int = 1) -> np.ndarray:
-        """(planes, rows * px, cols * px) float32 of every plane over a box of map pixels, each
-        `px` input pixels a side, in physical units, NaN where there is no imagery."""
-        n = len(self.time_labels or [0]) * self.n_bands
-        raw, covered = self.read_px(
-            row0 * px, col0 * px, rows * px, cols * px, list(range(1, n + 1))
-        )
-        out = self.planes(raw)
-        if not covered.all():
-            out[:, ~covered] = np.nan
-        return out
-
-    def window_planes(
-        self, row0: int, col0: int, size: int, time_indices: Sequence[int] | None
-    ) -> np.ndarray:
-        steps = self._steps(time_indices)
-        idx = [i for t in steps for i in self._indexes(t)]
-        raw, covered = self.read_px(row0, col0, size, size, idx)
-        out = self.planes(raw).reshape(len(steps), self.n_bands, size, size)
-        if not covered.all():
-            out[:, :, ~covered] = np.nan
-        return out
-
-    def resampled(
-        self, r0: int, c0: int, r1: int, c1: int, out_px: int, time_indices: Sequence[int] | None
-    ) -> np.ndarray:
-        """(T, B, out_px, out_px) float32 of a pixel box, through the overviews."""
-        src = self.src
-        idx = [i for t in self._steps(time_indices) for i in self._indexes(t)]
-        canvas = np.full((len(idx), out_px, out_px), np.nan, dtype=np.float32)
-        rr0, rr1, cc0, cc1 = max(r0, 0), min(r1, self.height), max(c0, 0), min(c1, self.width)
-        if rr1 > rr0 and cc1 > cc0 and r1 > r0 and c1 > c0:
-            sy, sx = out_px / (r1 - r0), out_px / (c1 - c0)
-            oy0, oy1 = int(round((rr0 - r0) * sy)), int(round((rr1 - r0) * sy))
-            ox0, ox1 = int(round((cc0 - c0) * sx)), int(round((cc1 - c0) * sx))
-            h, w = max(oy1 - oy0, 1), max(ox1 - ox0, 1)
-            arr = src.read(
-                idx,
-                window=Window.from_slices((rr0, rr1), (cc0, cc1)),
-                out_shape=(len(idx), h, w),
-                resampling=Resampling.average,
-                masked=True,
-            )
-            canvas[:, oy0 : oy0 + h, ox0 : ox0 + w] = self.planes_masked(arr)
-        return canvas.reshape(-1, self.n_bands, out_px, out_px)
-
-    def layout(self, px: int = 1) -> Layout:
-        """Map pixels of `px` input pixels a side over the image, from its top-left."""
-        h, w = math.ceil(self.height / px), math.ceil(self.width / px)
-        return Layout(self.crs, self.transform * Affine.scale(px), h, w)

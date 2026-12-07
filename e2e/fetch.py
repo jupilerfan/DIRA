@@ -1,10 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Cut the case's box out of its staged data on blob storage: the imagery the run maps and the truth
-only the report reads. $DIRA_E2E_BLOB is the folder of staged cases, $DIRA_E2E_SAS a read SAS.
-GDAL prints failing URLs, SAS and all, so every message from here goes through `redact`."""
-
 from __future__ import annotations
 
 import json
@@ -26,10 +22,10 @@ GDAL = dict(
     CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif",
     GDAL_HTTP_MAX_RETRY="4",
     GDAL_HTTP_RETRY_DELAY="1",
-    CPL_LOG=os.devnull,  # GDAL's own error printer: it would print the URL
+    CPL_LOG=os.devnull,
 )
 NODATA = 255
-THREADS = 16  # band groups read at once: one stack is 160 planes
+THREADS = 16
 
 
 def redact(text: str) -> str:
@@ -104,7 +100,6 @@ def to_classes(truth: np.ndarray, case: Case) -> np.ndarray:
 
 
 def dequantize(q: np.ndarray) -> np.ndarray:
-    """The staged S2 composites: reflectance x 1e4 = (q - 1) / 254 * 10000, 0 no data."""
     dn = np.round((q.astype(np.float32) - 1.0) / 254.0 * 10000.0)
     return np.where(q == 0, 0, dn).astype(np.uint16)
 
@@ -131,7 +126,6 @@ def _write(path: Path, arr: np.ndarray, profile: dict, tags=None) -> None:
 
 
 def crop(case: Case, out: Path) -> dict:
-    """data/imagery.tif and truth/truth.tif (class indexes, 255 no data) for the case's box."""
     source, box = case.source, case.box
     img, prof = read_window(f"{source}/{case.stack}", box)
     tags = None
@@ -143,10 +137,10 @@ def crop(case: Case, out: Path) -> dict:
         spans = {
             w["key"]: f"{w['dt_start']}/{w['dt_end']}" for w in read_json(f"{source}/biweeks.json")
         }
-        time_labels = [spans[k] for k in json.loads(t["biweeks"])]  # ISO intervals, as DIRA wants
+        time_labels = [spans[k] for k in json.loads(t["biweeks"])]
         tags = {"time_labels": json.dumps(time_labels), "bands": json.dumps(bands)}
     _write(out / "data" / "imagery.tif", img, prof, tags)
     truth, tprof = read_window(f"{source}/truth/truth.tif", box)
     t = to_classes(truth[0], case)[None]
-    _write(out / "truth" / "truth.tif", t, tprof | {"nodata": NODATA})  # class 0 is valid
+    _write(out / "truth" / "truth.tif", t, tprof | {"nodata": NODATA})
     return {"source": source, "crs": str(prof["crs"]), "bounds": [round(v, 1) for v in box]}

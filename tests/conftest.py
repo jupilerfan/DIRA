@@ -1,37 +1,32 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Shared fixtures: the synthetic world with the toy pipeline of tests/fixtures/parts.py, a run
-on it, and PATH guards so no test can reach a real coding CLI."""
-
+import getpass
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+from hypothesis import HealthCheck, settings
 
-# Tests never share the cache with paid runs on the same machine; set before any dira import
-os.environ["DIRA_CACHE"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
-# and never the developer's ~/.config/dira: config.USER_PATH is read from this at import
-os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tests-{os.getuid()}")
-# nor the developer's ~/.copilot, where the Copilot runner looks for the stored sign-in
-os.environ["COPILOT_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-copilot-tests-{os.getuid()}")
-# nor ~/.cache/dira/cog, the fallback for a dataset built without a cache_dir
-os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{os.getuid()}")
-# xdist workers each with BLAS and OpenMP threads for every core oversubscribe the box: two
-# threads per process, and a worker per two cores for `-n auto`, is several times faster in wall
-# time. Set before numpy loads.
+USER = getpass.getuser()
+os.environ["DIRA_CACHE"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{USER}")
+os.environ["XDG_CONFIG_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-xdg-tests-{USER}")
+os.environ["COPILOT_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-copilot-tests-{USER}")
+os.environ["XDG_CACHE_HOME"] = str(Path(tempfile.gettempdir()) / f"dira-cache-tests-{USER}")
+for _var in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "CODESPACES"):
+    os.environ.pop(_var, None)
+# parallel workers on a loaded machine draw slowly; that is not a failure
+settings.register_profile("dira", suppress_health_check=[HealthCheck.too_slow])
+settings.load_profile("dira")
 THREADS = 2
 for _var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, str(THREADS))
 
-# xdist's loadfile scheduler queues files by test count; the long single-test loop files would
-# queue last and chain onto one worker. Queue the heaviest first instead.
 HEAVY = (
     "test_loop_synthetic.py",
-    "test_loop_features.py",
     "test_mcp_server.py",
-    "test_runner.py",
     "test_unit_server.py",
     "test_runctl.py",
     "test_run_snapshot.py",
@@ -42,13 +37,10 @@ HEAVY = (
 )
 TESTS = Path(__file__).parent
 CLIS = ("copilot", "claude", "codex")
-GUARD = r"""#!/bin/sh
-echo "test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}" >&2
-exit 3
+GUARD = r"""#!python
+import sys
+sys.exit("test forgot tests.fixtures.fake_cli.install; refusing to run the real {name}")
 """
-# the loop tests' settings: one iteration of 12 fake jobs, short timeouts
-LABELERS = 12
-ADVANCED = {"timeout_s": 60}
 
 
 def pytest_configure(config):
@@ -58,7 +50,7 @@ def pytest_configure(config):
 
 def pytest_xdist_auto_num_workers(config):
     if "PYTEST_XDIST_AUTO_NUM_WORKERS" in os.environ:
-        return None  # xdist reads it
+        return None
     return max(1, (os.cpu_count() or THREADS) // THREADS)
 
 
@@ -69,48 +61,42 @@ def pytest_collection_modifyitems(session, config, items):
 
 @pytest.fixture(autouse=True)
 def close_servers():
-    """A run's HTTP tool server outlives the test otherwise."""
     yield
-    from dira.agents import unit_http
+    from dira.agents import unit_server
 
-    unit_http.stop_all()
+    unit_server.stop_all()
 
 
 @pytest.fixture(autouse=True)
 def no_real_cli(tmp_path_factory, monkeypatch):
-    """`copilot`, `claude` and `codex` first on PATH that fail loudly: a test that forgets the
-    fake cannot spend money. A fake's `install` prepends its own bin dir, so it still wins."""
     bindir = tmp_path_factory.getbasetemp() / "no-cli"
     bindir.mkdir(exist_ok=True)
+    from tests.fixtures.fake_cli import native_exe
+
     for name in CLIS:
         exe = bindir / name
-        if not exe.exists():
-            exe.write_text(GUARD.format(name=name))
+        if os.name == "nt":
+            if not exe.with_suffix(".exe").exists():
+                native_exe(bindir, name, GUARD.format(name=name))
+        elif not exe.exists():
+            exe.write_text(GUARD.format(name=name).replace("python", sys.executable, 1))
             exe.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.delenv("DIRA_HOME", raising=False)
     monkeypatch.setattr("dira.agents.runner.RETRY_SLEEP_S", 0.0)
 
 
 @pytest.fixture(scope="session")
 def world(tmp_path_factory) -> Path:
-    """A 256 px hue-coded GeoTIFF at 2.5 m: 64 x 64 map pixels of 10 m, one window."""
-    from tests.fixtures.parts import make_world
+    from tests.fixtures.world import make_world
 
     return make_world(tmp_path_factory.mktemp("world") / "demo.tif", size=256)
 
 
-def make_project_dir(project_dir: Path, world: Path, **project):
-    from dira import config
-    from tests.fixtures.parts import write_project
-
-    cfg = write_project(project_dir, world, labelers=LABELERS, max_iters=3)
-    config.save(project_dir, project=project, advanced=ADVANCED)
-    return config.load(cfg.project_dir)
-
-
 @pytest.fixture
 def project_dir(tmp_path: Path, world: Path):
+    from tests.fixtures.synthetic_run import make_project_dir
+
     return make_project_dir(tmp_path / "dira", world)
 
 

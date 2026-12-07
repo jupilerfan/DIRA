@@ -1,17 +1,17 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""dira/config.toml: the answers the assistant saves, in two layers (machine defaults under
-~/.config/dira, the project's own dira/config.toml), and the loop settings derived from them."""
-
 from __future__ import annotations
 
 import json
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from dira.layout import Box
 
 USER_PATH = (
     Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dira" / "config.toml"
@@ -24,18 +24,14 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "runner": {"name": "", "labeler_model": "", "effort": "high"},
     "advanced": {},
 }
-# `[project] continue_from` has no default: the run directory of an earlier run with the same
-# classes whose active labels this run starts from (and its notes, over the same region).
-ASKED = ("imagery", "classes")  # the keys without a default: the agent asks for them
+ASKED = ("imagery", "classes", "region")
 BRIEF = "BRIEF.md"
-MAX_WORKERS = 48
 
 
 @dataclass
 class Config:
-    project_dir: Path  # the dira/ folder inside the user's project
+    project_dir: Path
     data: dict[str, dict[str, Any]]
-    layers: dict[str, dict] = field(default_factory=dict)  # "user" and "project" as read
 
     def __getitem__(self, section: str) -> dict[str, Any]:
         return self.data.get(section, {})
@@ -45,13 +41,11 @@ class Config:
         return self.data["project"]
 
     def path(self, p) -> Path:
-        """`p` as an absolute path; a relative one is relative to the user's project."""
         path = Path(str(p)).expanduser()
         return path if path.is_absolute() else (self.project_dir.parent / path).resolve()
 
     @property
     def imagery(self) -> list[Path]:
-        """The imagery files, folders or patterns."""
         return [self.path(p) for p in self.project.get("imagery") or []]
 
     @property
@@ -68,8 +62,10 @@ class Config:
         return n
 
     @property
-    def classes(self) -> list[str]:
-        return [str(c) for c in self.project["classes"]]
+    def region(self) -> Box:
+        from dira.layout import Box
+
+        return Box.from_dict(self.project.get("region"))
 
     @property
     def run_root(self) -> Path:
@@ -89,7 +85,7 @@ class Config:
 
 
 def _read(path: Path) -> dict:
-    return tomllib.loads(path.read_text()) if path.exists() else {}
+    return tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def merge(base: dict, over: dict) -> dict:
@@ -105,19 +101,89 @@ def merge(base: dict, over: dict) -> dict:
 def load(project_dir: Path) -> Config:
     project_dir = Path(project_dir)
     user, project = _read(USER_PATH), _read(project_dir / "config.toml")
-    return Config(
-        project_dir, merge(merge(DEFAULTS, user), project), {"user": user, "project": project}
-    )
+    return Config(project_dir, merge(merge(DEFAULTS, user), project))
 
 
 def missing(cfg: Config) -> list[str]:
-    have = cfg.layers.get("project", {}).get("project", {})
-    return [k for k in ASKED if have.get(k) in (None, "", [])]
+    return [k for k in ASKED if cfg.project.get(k) in (None, "", [])]
+
+
+def home() -> Path:
+    return Path(os.environ.get("DIRA_HOME") or Path.cwd() / "dira").resolve()
+
+
+def setup(
+    h: Path,
+    imagery: list[str] | None = None,
+    classes: list[str] | None = None,
+    name: str | None = None,
+    unit_m: float | None = None,
+    region: dict | None = None,
+    brief_text: str | None = None,
+    labelers: int | None = None,
+    runner: str | None = None,
+    labeler_model: str | None = None,
+    effort: str | None = None,
+    max_iters: int | None = None,
+    labeler_capabilities: list[str] | None = None,
+    sampler_capabilities: list[str] | None = None,
+    description: str | None = None,
+    colors: list[str] | None = None,
+) -> dict:
+    from dira import facts, runctl
+    from dira.layout import Box
+    from dira.run import is_run
+
+    if region is not None:
+        try:
+            region = Box.from_dict(region).as_dict()
+        except ValueError as exc:
+            raise ValueError(f"nothing saved: {exc}") from exc
+    project = {
+        "imagery": imagery,
+        "classes": [c.strip() for c in classes] if classes else None,
+        "name": name,
+        "unit_m": unit_m,
+        "region": region,
+        "labelers": labelers,
+        "max_iters": max_iters,
+        "description": description,
+        "colors": colors,
+    }
+    run = {"name": runner, "labeler_model": labeler_model, "effort": effort}
+    given = {
+        s: {k: v for k, v in d.items() if v is not None}
+        for s, d in (("project", project), ("runner", run))
+    }
+    for role, caps in (("labeler", labeler_capabilities), ("sampler", sampler_capabilities)):
+        if caps is not None:
+            given[role] = {"capabilities": caps}
+    cfg = Config(h, merge(load(h).data, given))
+    if not cfg.imagery or not cfg.project.get("classes") or not cfg.project.get("region"):
+        raise ValueError("give imagery, classes and region on the first setup")
+    try:
+        settings_for(cfg)
+    except ValueError as exc:
+        raise ValueError(f"nothing saved: {exc}") from exc
+    if runctl.locked(cfg.run_root):
+        raise ValueError(f"run '{cfg.name}' is live: stop() before changing its setup")
+    save(h, **given)
+    if brief_text:
+        (h / BRIEF).write_text(brief_text.strip() + "\n", encoding="utf-8")
+    warnings = [f"{p} matches no file" for p in cfg.imagery if next(facts.files(p), None) is None]
+    if is_run(cfg.run_root):
+        warnings.append(
+            f"run '{cfg.name}' exists and keeps the config it was created with; run() "
+            "resumes it, setup(name=...) starts a new run"
+        )
+    if not cfg.pipeline_path.exists():
+        todo = "write dira/pipeline.py (see dira://contracts), then check()"
+    else:
+        todo = "check()"
+    return {"warnings": warnings, "next": todo}
 
 
 def toml_value(v: Any) -> str:
-    """A TOML literal for a scalar, a flat list, or a flat table (also the values Codex's
-    `-c key=value` takes)."""
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
@@ -128,7 +194,7 @@ def toml_value(v: Any) -> str:
         return (
             "{" + ", ".join(f"{json.dumps(str(k))} = {toml_value(x)}" for k, x in v.items()) + "}"
         )
-    return json.dumps(str(v), ensure_ascii=False)  # TOML is UTF-8: no surrogate pairs
+    return json.dumps(str(v), ensure_ascii=False)
 
 
 def dumps(data: dict) -> str:
@@ -150,19 +216,17 @@ def dumps(data: dict) -> str:
 
 
 def save(config_dir: Path, **sections: dict) -> Path:
-    """Merge `sections` into `config_dir`/config.toml (created when missing): the project's
-    dira/ folder, or `USER_PATH.parent` for the machine-wide defaults."""
     path = Path(config_dir) / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     data = merge(
         _read(path), {k: {a: b for a, b in v.items() if b is not None} for k, v in sections.items()}
     )
-    path.write_text(dumps(data))
+    path.write_text(dumps(data), encoding="utf-8")
     return path
 
 
-TRIAL = {"max_iters": 2, "labelers": 2}  # the default trial: every part runs once
-SIZE_KEYS = ("batch_size", "workers", "n_max", "max_iters")  # a trial's own, from its knobs
+TRIAL = {"max_iters": 2, "labelers": 2}
+SIZE_KEYS = ("batch_size", "max_iters")
 
 
 def trial(
@@ -172,9 +236,6 @@ def trial(
     labeler_model: str | None = None,
     effort: str | None = None,
 ) -> Config:
-    """`cfg` as a small run of its own, `<name>-trial`: the same pipeline.py, sized only by its
-    own `iters` and `labelers`, so the big run's `[advanced]` sizes stay out. The samplers'
-    `pick` acts only between iterations, so a trial has 2 or more."""
     n = TRIAL["max_iters"] if iters is None else int(iters)
     if n < 2:
         raise ValueError("a trial needs 2 iterations or more: the samplers skip the last")
@@ -188,16 +249,13 @@ def trial(
     run = {k: v for k, v in run.items() if v}
     data = merge(cfg.data, {"project": project, "runner": run})
     data["advanced"] = {k: v for k, v in data.get("advanced", {}).items() if k not in SIZE_KEYS}
-    return Config(cfg.project_dir, data, cfg.layers)
+    return Config(cfg.project_dir, data)
 
 
-def settings_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
-    """The loop settings from the few saved knobs; `[advanced]` overrides any of them.
-    `unit_m` is the pipeline's labeled square (`Pipeline.unit_m`); without it the saved one,
-    if any."""
+def settings_for(cfg: Config) -> dict[str, Any]:
     from dira.agents import runners
     from dira.agents.prompts import ROLES
-    from dira.agents.runners.base import EFFORTS
+    from dira.agents.runners import EFFORTS
 
     p, r = cfg.project, cfg["runner"]
     labelers, iters = int(p["labelers"]), int(p["max_iters"])
@@ -205,20 +263,18 @@ def settings_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
         raise ValueError(f"labelers and max_iters must be 1 or more: {labelers}, {iters}")
     if p.get("unit_m") is not None and float(p["unit_m"]) <= 0:
         raise ValueError(f"unit_m must be more than 0: {p['unit_m']}")
+    if p.get("region") is not None:
+        cfg.region.require_meters()
     names = [str(c).strip().lower() for c in p.get("classes") or []]
-    if names and (len(names) < 2 or "" in names or len(set(names)) < len(names)):
-        raise ValueError(f"give two or more classes whose names differ, case aside: {names}")
-    unit = p.get("unit_m") if unit_m is None else unit_m
+    if names and ("" in names or len(set(names)) < len(names)):
+        raise ValueError(f"give classes whose names differ, case aside: {names}")
     name = str(r.get("name") or runners.default_name())
     default_model = runners.get(name).default_model
     model = r.get("labeler_model") or default_model
     settings: dict[str, Any] = {
         "batch_size": labelers,
-        "workers": min(labelers, MAX_WORKERS),
-        "min_sep_m": None if unit is None else 14 * float(unit),
-        "eps": 0.01,  # the stop rule: under this share of the map changed, WINDOW times running
+        "eps": 0.01,
         "max_iters": iters,
-        "n_max": labelers * iters,
         "runner": name,
         "model": model,
         "effort": str(r.get("effort") or "high"),
@@ -226,22 +282,21 @@ def settings_for(cfg: Config, unit_m: float | None = None) -> dict[str, Any]:
             f"{role}_capabilities": cfg[role].get("capabilities", list(caps))
             for role, caps in ROLES.items()
         },
+        "image_budget": cfg["labeler"].get("image_budget"),
         "timeout_s": 600,
         "seed": 0,
-        "confidence_factor": {"high": 1.0, "medium": 0.6, "low": 0.3},
-        "early_stop": True,  # False: only the caps stop a run, never the plateau rule
-        # the iterations whose maps are kept (the latest ones), 0 for every one
-        "keep_maps": int(p.get("keep_maps") or 0),
+        "early_stop": True,
     }
     if settings["effort"] not in EFFORTS:
         raise ValueError(f"effort must be one of {', '.join(EFFORTS)}: {settings['effort']}")
-    if settings["keep_maps"] < 0:
-        raise ValueError(f"[project] keep_maps must be 0 (no cap) or more: {settings['keep_maps']}")
     unknown = sorted(set(cfg["advanced"]) - set(settings))
     if unknown:
         raise ValueError(f"unknown [advanced] keys: {', '.join(unknown)}")
     settings |= dict(cfg["advanced"])
-    for role, known in ROLES.items():  # checked after any [advanced] override
+    budget = settings["image_budget"]
+    if budget is not None and (type(budget) is not int or budget < 0):
+        raise ValueError(f"[labeler] image_budget must be a nonnegative integer: {budget}")
+    for role, known in ROLES.items():
         caps = settings[f"{role}_capabilities"]
         if not isinstance(caps, list) or not all(isinstance(c, str) and c in known for c in caps):
             raise ValueError(f"[{role}] capabilities must list some of {', '.join(known)}: {caps}")

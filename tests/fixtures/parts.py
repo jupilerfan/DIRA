@@ -1,51 +1,33 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Toy parts for the tests, written to the contracts in dira://contracts and kept plain: the
-synthetic world GeoTIFF read with rasterio, each band's mean over a map pixel `[project] unit_m`
-wide, a small random forest, and three samplers. `build` is the test pipeline; `write_project`
-gives it a dira/ folder."""
-
 from __future__ import annotations
 
-import math
 import warnings
 from pathlib import Path
 
 import numpy as np
 
-from dira import IO_LOCK, Dataset, Encoder, Layout, Pick, Pipeline, Sampler, Trainer
-from dira.samplers import Sites, open_rows, random_picks, scores
+from dira import (
+    IO_LOCK,
+    Box,
+    Dataset,
+    Encoder,
+    Layout,
+    Pick,
+    Pipeline,
+    Sampler,
+    Trainer,
+)
+from dira.dataset import has_data, place, select
+from dira.layout import inside, transformer
+from dira.samplers import open_rows, random_picks, scores
+from tests.fixtures.world import CLASSES, DESCRIPTION
 
 ROOT = Path(__file__).resolve().parents[2]
-CLASSES = ["water", "forest", "field", "built"]
-COLORS = ["#1f77b4", "#2ca02c", "#bcbd22", "#7f7f7f"]
-HUES = np.array([[40, 90, 200], [40, 160, 60], [200, 190, 80], [150, 150, 150]], dtype=np.float32)
-PX = 4  # pixels per truth unit
-UNIT_M = 10.0
-DESCRIPTION = "Synthetic color image: four smooth land-cover regions whose hue follows the class."
-
-
-def make_world(path: Path, size: int = 512, seed: int = 0, noise: float = 25.0) -> Path:
-    """A hue-coded GeoTIFF of four smooth regions, and its truth per unit in truth.npy."""
-    from tests.fixtures.rasters import write
-
-    n = size // PX
-    rng = np.random.default_rng(seed)
-    yy, xx = np.mgrid[0:n, 0:n] / n
-    fields = [np.sin(2 * np.pi * (a * xx + b * yy) + c) for a, b, c in rng.uniform(-2, 2, (4, 3))]
-    truth = np.argmax(np.stack(fields), axis=0).astype(np.int16)
-    rgb = np.clip(HUES[truth] + rng.normal(0, noise, truth.shape + (3,)), 0, 255).astype(np.uint8)
-    img = np.kron(rgb, np.ones((PX, PX, 1), dtype=np.uint8)).transpose(2, 0, 1)
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write(path, img, descriptions=("r", "g", "b"))
-    np.save(path.with_name("truth.npy"), truth)
-    return path
 
 
 def layout(descriptions) -> tuple[list[str] | None, list[str]]:
-    """(time_labels, bands) of a time-major stack named "{time}_{band}", else (None, the names)."""
     from dira.dataset import span
 
     names = [d or f"b{i + 1}" for i, d in enumerate(descriptions)]
@@ -58,19 +40,17 @@ def layout(descriptions) -> tuple[list[str] | None, list[str]]:
         return None, names
     try:
         for h in heads:
-            span(h)  # an ISO date or interval, else a ValueError
+            span(h)
     except ValueError:
         return None, names
     return heads, [p[1] for p in parts[:b]]
 
 
 class World(Dataset):
-    """The synthetic world, read from its GeoTIFF."""
-
     name = "image"
-    true_color = ("r", "g", "b")
+    color: tuple[str, ...] = ("r", "g", "b")
 
-    def __init__(self, path, description="", stretch=None):
+    def __init__(self, path, description=""):
         import rasterio
 
         with IO_LOCK, rasterio.open(path) as src:
@@ -79,44 +59,67 @@ class World(Dataset):
             if src.nodata is not None:
                 arr[raw == src.nodata] = np.nan
             self.crs, self.res = src.crs, float(abs(src.res[0]))
+            self.transform = src.transform
             west, south, east, north = (float(v) for v in src.bounds)
             self.bounds = (west, south, east, north)
-            self.time_labels, names = layout(src.descriptions)
-        self.arr = arr.reshape(
-            len(self.time_labels or [0]), len(names), *arr.shape[1:]
-        )  # T, B, H, W
+            self.labels, names = layout(src.descriptions)
+        self.arr = arr.reshape(len(self.labels or [0]), len(names), *arr.shape[1:])
+        self._native_layout = Layout(self.crs, self.transform, *self.arr.shape[2:])
         self.bands = {n: n for n in names}
         self.description = description or DESCRIPTION
-        self.stretch = tuple(stretch) if stretch else None
         if not {"r", "g", "b"} <= set(names):
-            self.true_color = None  # ty: ignore[invalid-assignment]
+            self.color = ()
 
-    def read(self, lon, lat, width_m, bands=None, time_indices=None, px=None):
+    def dates(self):
+        return list(self.labels or [])
+
+    def read(self, box: Box, bands=None, dates=None, *, width=None, height=None):
+        from rasterio.transform import from_bounds
         from rasterio.warp import transform
 
-        (x,), (y,) = transform("EPSG:4326", self.crs, [lon], [lat])
-        n = max(1, round(width_m / self.res))
-        west, _, _, north = self.bounds or (0.0, 0.0, 0.0, 0.0)
-        col0 = math.floor((x - west) / self.res - n / 2 + 0.5)
-        row0 = math.floor((north - y) / self.res - n / 2 + 0.5)
-        steps = range(self.arr.shape[0]) if time_indices is None else list(time_indices)
-        picks = [list(self.bands).index(b) for b in bands or self.bands]
-        out = np.full((len(steps), len(picks), n, n), np.nan, np.float32)
+        if (width is None) != (height is None):
+            raise ValueError("give both width and height")
         h, w = self.arr.shape[2:]
-        r = slice(max(row0, 0), min(row0 + n, h))
-        c = slice(max(col0, 0), min(col0 + n, w))
-        if r.stop > r.start and c.stop > c.start:  # the window first, then dates and bands
-            win = self.arr[:, :, r, c][list(steps)][:, picks]
-            out[..., r.start - row0 : r.stop - row0, c.start - col0 : c.stop - col0] = win
-        if px:  # nearest neighbour to px x px
-            i = np.arange(px) * n // px
-            out = out[..., i, :][..., i]
-        return out
+        if width is None:
+            if box.crs == self.crs:
+                row0, col0, height, width = self._native_layout.centered_window(box.bounds)
+                rows, cols = np.meshgrid(
+                    np.arange(row0, row0 + height), np.arange(col0, col0 + width), indexing="ij"
+                )
+                keep = np.ones((height, width), bool)
+            else:
+                lay = self._native_layout
+                row0, col0, row1, col1 = lay.span(box)
+                height, width = max(1, row1 - row0), max(1, col1 - col0)
+                rows, cols = np.meshgrid(
+                    np.arange(row0, row0 + height), np.arange(col0, col0 + width), indexing="ij"
+                )
+                keep = lay.in_region(box, (rows * w + cols).ravel()).reshape(height, width)
+        else:
+            if height is None or width < 1 or height < 1:
+                raise ValueError("width and height must be positive")
+            rows, cols = np.indices((height, width))
+            xs, ys = from_bounds(*box.bounds, width, height) * (cols + 0.5, rows + 0.5)
+            if box.crs != self.crs:
+                xs, ys = transform(box.crs, self.crs, xs.ravel(), ys.ravel())
+            cs, rs = ~self.transform * (np.asarray(xs), np.asarray(ys))
+            cols = np.floor(cs).astype(int).reshape(height, width)
+            rows = np.floor(rs).astype(int).reshape(height, width)
+            keep = np.ones((height, width), bool)
+        steps = select(self.labels or [], dates)
+        picks = [list(self.bands).index(b) for b in bands or self.bands]
+        keep &= (rows >= 0) & (rows < h) & (cols >= 0) & (cols < w)
+        out = self.arr[
+            np.asarray(list(steps))[:, None, None, None],
+            np.asarray(picks)[None, :, None, None],
+            rows.clip(0, h - 1)[None, None],
+            cols.clip(0, w - 1)[None, None],
+        ]
+        out[..., ~keep] = np.nan
+        return out, [self.labels[t] for t in steps] if self.labels else [""]
 
 
 class UnitMeans(Encoder):
-    """Each band's mean over a map pixel `pixel_m` wide (one input pixel by default)."""
-
     def __init__(self, ds: World, pixel_m=None):
         self.ds = ds
         self.px = max(1, round(float(pixel_m or ds.res) / ds.res))
@@ -127,7 +130,7 @@ class UnitMeans(Encoder):
         self.calls.append((row0, col0, rows, cols))
         ds = self.ds
         px = self.px
-        planes = ds.arr.reshape(-1, *ds.arr.shape[2:])  # every band of every date
+        planes = ds.arr.reshape(-1, *ds.arr.shape[2:])
         b, h, w = planes.shape
         out = np.full((b, rows * px, cols * px), np.nan, np.float32)
         r0, c0 = row0 * px, col0 * px
@@ -135,22 +138,20 @@ class UnitMeans(Encoder):
         if r1 > r0 and c1 > c0:
             out[:, : r1 - r0, : c1 - c0] = planes[:, r0:r1, c0:c1]
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)  # off the image: all NaN
+            warnings.simplefilter("ignore", RuntimeWarning)
             means = np.nanmean(out.reshape(b, rows, px, cols, px), axis=(2, 4))
         return means.reshape(b, rows * cols).T.astype(np.float32)
 
 
 class Forest(Trainer):
-    """A small random forest."""
+    def __init__(self, k: int, n_estimators: int = 30):
+        self.k, self.n_estimators = k, n_estimators
 
-    def __init__(self, n_estimators: int = 30):
-        self.n_estimators = n_estimators
+    def fit(self, labels, encoder):
+        from dira_examples.trainers import RandomForestTrainer
 
-    def fit(self, X, y, w):
-        from sklearn.ensemble import RandomForestClassifier
-
-        rf = RandomForestClassifier(n_estimators=self.n_estimators, n_jobs=1, random_state=0)
-        return rf.fit(X, y, sample_weight=w)
+        params = {"n_estimators": self.n_estimators, "n_jobs": 1, "random_state": 0}
+        return RandomForestTrainer(["c"] * self.k, **params).fit(labels, encoder)
 
 
 ASK_SCHEMA = {
@@ -160,8 +161,8 @@ ASK_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {"path": {"type": "string"}, "hint": {"type": "string"}},
-                "required": ["path", "hint"],
+                "properties": {"part": {"type": "string"}, "hint": {"type": "string"}},
+                "required": ["part", "hint"],
             },
         }
     },
@@ -170,38 +171,83 @@ ASK_SCHEMA = {
 
 
 class Asker(Sampler):
-    """Asks an agent (`ctx.ask`) where to search once there is a map, and posts its answers as
-    region tasks."""
-
     def pick(self, ctx, n):
         if ctx.predicted_probs is None:
             return []
         answer = ctx.ask(f"Where should {CLASSES} be labeled next?", ASK_SCHEMA) or {}
-        return [Pick(view_path=t["path"], hint=t["hint"]) for t in answer.get("tasks", [])][:n]
+        return [part_pick(ctx.region, t["part"], t["hint"]) for t in answer.get("tasks", [])][:n]
+
+
+def frac_box(region: Box, fx0: float, fy0: float, fx1: float, fy1: float) -> Box:
+    west, south, east, north = region.bounds
+    w, h = east - west, north - south
+    return Box(region.crs, (west + fx0 * w, north - fy1 * h, west + fx1 * w, north - fy0 * h))
+
+
+def lonlat_of(region: Box, fx: float, fy: float) -> tuple[float, float]:
+    west, south, east, north = region.bounds
+    x, y = west + fx * (east - west), north - fy * (north - south)
+    lon, lat = transformer(region.crs, "EPSG:4326").transform(x, y)
+    return float(lon), float(lat)
+
+
+def area(region: Box, fx0: float, fy0: float, fx1: float, fy1: float):
+    west, south, east, north = frac_box(region, fx0, fy0, fx1, fy1).bounds
+    return (*lonlat_of(region, (fx0 + fx1) / 2, (fy0 + fy1) / 2), east - west, north - south)
+
+
+def part_pick(region: Box, name: str, hint: str) -> Pick:
+    west, south, east, north = part(region, name).bounds
+    lon, lat = transformer(region.crs, "EPSG:4326").transform(
+        (west + east) / 2, (south + north) / 2
+    )
+    return Pick(float(lon), float(lat), max(east - west, north - south) / 2, hint)
+
+
+def part(region: Box, name: str) -> Box:
+    if name == "whole":
+        return region
+    west, south, east, north = region.bounds
+    mx, my = (west + east) / 2, (south + north) / 2
+    xs = (west, mx) if name.endswith("left") else (mx, east)
+    ys = (my, north) if name.startswith("top") else (south, my)
+    return Box(region.crs, (xs[0], ys[0], xs[1], ys[1]))
 
 
 class Disputed(Sampler):
-    """Labeled places the map disagrees with, sent back once, up to half the batch."""
-
     def pick(self, ctx, n):
         df = ctx.labels
         if not len(df) or ctx.predicted_probs is None:
             return []
         key = ["lon", "lat"]
-        newest = df[~df["dropped"]].drop_duplicates(key, keep="last")
+        newest = df.drop_duplicates(key, keep="last")
         counts = df.groupby(key).size()
         once = counts.loc[list(zip(newest["lon"], newest["lat"]))].to_numpy() == 1
-        newest = newest[(newest["label"] >= 0) & (newest["row"] >= 0) & once]
+        newest = newest[(newest["row"] >= 0) & once]
         rows = newest["row"].to_numpy(np.int64)
         P = np.nan_to_num(np.asarray(ctx.predicted_probs[rows], dtype=np.float32))
-        wrong = newest[P.argmax(1) != newest["label"].to_numpy()]
+        wrong = newest[P.argmax(1) != newest["code"].to_numpy()]
         hint = "The map disagrees with this label."
         return [Pick(a, b, hint=hint) for a, b in zip(wrong["lon"], wrong["lat"])][: n // 2]
 
 
-class LeastSure(Sampler):
-    """The least certain mapped places; random ones before there is a map."""
+class Listed(Sampler):
+    def __init__(self, points):
+        self.points = [(float(lon), float(lat)) for lon, lat in points]
 
+    def pick(self, ctx, n):
+        done = {place(a, b) for a, b in zip(ctx.labels["lon"], ctx.labels["lat"])}
+        keys = list(dict.fromkeys(place(lon, lat) for lon, lat in self.points))
+        return [
+            Pick(*p)
+            for p in keys
+            if p not in done
+            and inside(ctx.region, *p)
+            and has_data(ctx.dataset, *p, ctx.unit_m, ctx.region.crs)
+        ]
+
+
+class LeastSure(Sampler):
     def pick(self, ctx, n):
         if ctx.predicted_probs is None:
             return random_picks(ctx, n)
@@ -217,51 +263,31 @@ def build(cfg) -> Pipeline:
     data = World(
         cfg.image,
         description=p.get("description", ""),
-        stretch=p.get("stretch"),
     )
-    sites = [Sites([(lon, lat) for lon, lat in p["sites"]])] if "sites" in p else []
-    if sites and not p.get("maps"):  # a run that only labels these points
+    sites = [Listed(p["sites"])] if "sites" in p else []
+    if sites and not p.get("maps"):
         unit_m = p.get("unit_m") or data.res
         classes = list(p["classes"])
-        return Pipeline(cfg.name, classes, [data], samplers=sites, unit_m=unit_m)
+        return Pipeline(cfg.name, classes, [data], samplers=sites, unit_m=unit_m, region=cfg.region)
     return Pipeline(
         name=cfg.name,
         classes=list(p["classes"]),
         colors=list(p.get("colors", [])),
         datasets=[data],
         encoder=UnitMeans(data, p.get("unit_m")),
-        trainer=Forest(),
+        trainer=Forest(len(p["classes"])),
         samplers=sites or [Asker(), Disputed(), LeastSure()],
+        region=cfg.region,
     )
 
 
-PIPELINE = f'''"""The test pipeline: the toy parts of tests/fixtures/parts.py."""
+PIPELINE = f"""import sys
 
-import sys
-
-sys.path.insert(0, {str(ROOT)!r})
+sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / "examples")!r}]
 
 from tests.fixtures.parts import build  # noqa: E402,F401
-'''
+"""
 
 
-def write_project(project_dir: Path, image: Path, labelers: int = 8, max_iters: int = 3, **keys):
-    """A dira/ folder for the toy pipeline on `image`."""
-    from dira import config
-
-    project_dir = Path(project_dir)
-    project = {
-        "name": "demo",
-        "imagery": [str(Path(image).resolve())],
-        "description": DESCRIPTION,
-        "classes": CLASSES,
-        "colors": COLORS,
-        "unit_m": UNIT_M,
-        "stretch": [0, 255],
-        "labelers": int(labelers),
-        "max_iters": int(max_iters),
-    }
-    config.save(project_dir, project=project | keys)
-    cfg = config.load(project_dir)
-    cfg.pipeline_path.write_text(PIPELINE)
-    return cfg
+def region_of(ds):
+    return Box(ds.crs, ds.bounds)

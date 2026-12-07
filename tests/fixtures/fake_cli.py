@@ -1,22 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""Fake `copilot`, `claude` and `codex` binaries for tests: one body, three wire formats.
-
-Each fake parses its CLI's real flags, records argv in the job's run dir, and plays two roles.
-A labeler connects to the HTTP tool server the flags name (Copilot `@mcp.json`, Claude
-`--mcp-config`, Codex `-c mcp_servers.unit.*`), takes the task its prompt gives, reads the table
-and one image at the site, and classifies the chip by the color inside the red outline. With
-FAKE_NOTE it leaves a note. Given a region task, it reads views of the region and pins a site at x
-and y of the last one. Any other prompt is a sampler's `ctx.ask` job: it answers
-FAKE_ASK (JSON; Claude first `Read`s an attached image). Answers travel the way each CLI
-delivers them: a fenced JSON block in the last message (Copilot), `structured_output` in the
-`result` event (Claude), the `-o` file (Codex).
-
-FAKE_MODE: ok | malformed | error | sleep | mcpfail | blind | noview | noschema. FAKE_429_FILE
-holds a countdown of start-time rate-limit failures. The MCP side is plain JSON-RPC over HTTP,
-not the `mcp` client library (0.65 s of import per call)."""
-
 from __future__ import annotations
 
 import os
@@ -36,7 +20,7 @@ SCRIPT = r"""#!{python}
 import base64, hashlib, io, json, os, random, re, sys, tomllib, urllib.request
 from pathlib import Path
 
-FLAVOR = Path(sys.argv[0]).name
+FLAVOR = "{flavor}"
 VERSIONS = {versions}
 argv = sys.argv[1:]
 if argv[:1] == ["--version"]:
@@ -48,9 +32,11 @@ def opt(flag, default=None):
 DEFAULT_CLASSES = ["water", "forest", "field", "built"]
 
 mode = os.environ.get("FAKE_MODE", "ok")
+if mode == "dead":
+    sys.exit("not logged in")
 schema = None; out_file = None; image = None; mcp_spec = None; wanted = None
 if FLAVOR == "copilot":
-    prompt = opt("-p")
+    prompt = sys.stdin.buffer.read().decode("utf-8")
     run_dir = Path(opt("--log-dir"))
     mcp_file = next((a[1:] for a in argv if a.startswith("@")), None)
     if mcp_file:
@@ -74,7 +60,7 @@ elif FLAVOR == "claude":
     m = re.search(r"^Read (\S+) first", prompt)
     image = m.group(1) if m else None
 else:
-    prompt = argv[1]  # `codex exec <prompt> ...`
+    prompt = argv[1]
     out_file = Path(opt("-o"))
     run_dir = out_file.parent
     conf = tomllib.loads("\n".join(
@@ -88,20 +74,19 @@ else:
     image = opt("-i")
 
 (run_dir / "argv.json").write_text(json.dumps(argv))
-if FLAVOR == "copilot":  # the configuration folder DIRA started it with
-    (run_dir / "home.json").write_text(json.dumps(os.environ.get("COPILOT_HOME")))
+if FLAVOR == "copilot":
+    sign_in = {k: os.environ.get(k) for k in ("COPILOT_HOME", "COPILOT_GITHUB_TOKEN")}
+    (run_dir / "home.json").write_text(json.dumps(sign_in))
 counter = Path(os.environ.get("FAKE_COUNTER", "/dev/null"))
 if str(counter) != "/dev/null":
     with counter.open("a") as f:
-        f.write("call\n")
+        f.write(f"{os.getpid()}\n")
 def bind(name):
-    # the per-job state: the rng seeded by the job's run dir, the role and the classes read off
-    # the prompt
     global rng, ROLE, CLASSES
     digest = hashlib.md5(name.encode()).hexdigest()[:8]
     rng = random.Random(int(os.environ.get("FAKE_SEED", "0")) * 100003 + int(digest, 16))
-    ROLE = "labeler" if "# What to answer" in prompt else "asker"
-    m = re.search(r"Classes: (.+?), or unknown", prompt)
+    ROLE = "labeler" if "# Your pick" in prompt else "asker"
+    m = re.search(r"Every label is one of the classes: (.+?)\. ", prompt)
     CLASSES = [c.strip() for c in m.group(1).split(",")] if m else DEFAULT_CLASSES
 
 bind(run_dir.name)
@@ -117,7 +102,8 @@ def usage_copilot(out_tokens):
     Path(opt("--usage-output-file")).write_text(json.dumps({"totalPremiumRequestCost": 1,
         "tokenDetails": {"input": {"tokenCount": 1000}, "output": {"tokenCount": out_tokens},
         "cache_read": {"tokenCount": 2000}, "cache_write": {"tokenCount": 4000}},
-        "modelMetrics": {"gpt-6-astra": {"usage": {"reasoningTokens": 300}}}}))
+        "modelMetrics": {"gpt-6-astra": {"usage": {"outputTokens": out_tokens,
+                                                   "reasoningTokens": 300}}}}))
 
 def start():
     if FLAVOR == "codex":
@@ -161,14 +147,13 @@ def finish(obj, text="Decision:\n```json\n{}\n```"):
         res = {"type": "result", "subtype": "success", "is_error": False, "result": body,
                "total_cost_usd": 0.0123, "usage": USAGE_CLAUDE, "num_turns": 3}
         res["session_id"] = "fake"
-        if mode != "noschema":
-            res["structured_output"] = obj
+        res["structured_output"] = obj
         emit(res)
     else:
         emit({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(obj)}})
         emit({"type": "turn.completed", "usage": USAGE_CODEX})
         out_file.write_text(json.dumps(obj))
-    sys.exit(0)
+    sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 
 def fail_rate_limit():
     if FLAVOR == "copilot":
@@ -189,12 +174,10 @@ def fail_mcp():
         sys.stderr.write("MCP client for `unit` failed to start: handshake not accepted\n")
         sys.exit(1)
     servers("failed")
-    text = "I could not read the site.\n```json\n{}\n```"
-    finish({"label": "unknown", "confidence": "low", "reason": "The read tool is unavailable."},
-           text=text)
+    finish({"summary": "The read tool is unavailable."}, text="I could not read.\n```json\n{}\n```")
 
-def image_read():  # Claude sees an attached image through Read; the other CLIs attach it
-    if FLAVOR == "claude" and image and mcp_spec is None and mode != "noview":
+def image_read():
+    if FLAVOR == "claude" and image and mcp_spec is None:
         block = {"type": "tool_use", "name": "Read", "input": {"file_path": image}}
         emit({"type": "assistant", "message": {"content": [block]}})
 
@@ -204,7 +187,7 @@ def classify(png: bytes) -> str:
     from PIL import Image
     import numpy as np
     a = np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)
-    if a.shape[1] > 1.5 * a.shape[0]:  # imagery beside the map: the chip is the left half
+    if a.shape[1] > 1.5 * a.shape[0]:
         a = a[:, : a.shape[1] // 2]
     red = (a[..., 0] > 200) & (a[..., 1] < 60) & (a[..., 2] < 60)
     ys, xs = np.nonzero(red)
@@ -215,18 +198,17 @@ def classify(png: bytes) -> str:
     d = [sum((c - h) ** 2 for c, h in zip(col, hue)) for hue in HUES]
     return CLASSES[d.index(min(d)) % len(CLASSES)]
 
-def unwrap(msg):  # a JSON-RPC reply's result, or its error raised
+def unwrap(msg):
     if "error" in msg:
         raise RuntimeError(json.dumps(msg["error"]))
     return msg["result"]
 
-class Server:  # the run's tool server over streamable HTTP, one token per job
+class Server:
     def __init__(self, spec):
         self.url = spec["url"]
         self.headers = {"Content-Type": "application/json",
                         "Accept": "application/json, text/event-stream",
                         "MCP-Protocol-Version": "2025-06-18"}
-        # headers come as a dict: Copilot's and Claude's `headers`, Codex's `http_headers`
         for name, value in (spec.get("headers") or spec.get("http_headers") or {}).items():
             self.headers[name] = value
         self.n = 0
@@ -246,7 +228,7 @@ class Server:  # the run's tool server over streamable HTTP, one token per job
     def list_tools(self):
         return self.request("tools/list", {})["tools"]
 
-    def call_tool(self, name, args):  # a ToolError comes back as content with isError
+    def call_tool(self, name, args):
         r = self.request("tools/call", {"name": name, "arguments": args})
         return r["content"], not r.get("isError", False)
 
@@ -256,48 +238,6 @@ def call(s, tool, args):
     text = "\n".join(c["text"] for c in content if c["type"] == "text")
     return text, [c for c in content if c["type"] == "image"], ok
 
-TASK_ID = re.compile(r"^(M\d{4,}) · ", re.M)
-REGION_LINE = re.compile(r"^(M\d{4,}) · label · path: ", re.M)  # a task line without a place
-LONLAT = re.compile(r"lon: (-?[\d.]+) · lat: (-?[\d.]+)")
-
-def place(text):  # the lon and lat of the newest record line in a reply
-    found = LONLAT.findall(text)
-    return {"lon": float(found[-1][0]), "lat": float(found[-1][1])} if found else {}
-
-def my_task():  # the task the harness gave this job, from the prompt's "# Your task" section
-    section = prompt.partition("# Your task")[2].split("\n# ", 1)[0]
-    m = TASK_ID.search(section)
-    return (m.group(1), section) if m else (None, "")
-
-def region(s):  # read views down the region, then pin a site in the last one
-    call(s, "read_memory", {})
-    text, _, ok = call(s, "read", {"path": ""})
-    n = int(re.search(r"zoom \d+ of (\d+)", text).group(1))
-    for start in ("1", "2", "4"):
-        path = ""
-        for _ in range(n):
-            path = f"{path}/{start}" if path else start
-            text, _, ok = call(s, "read", {"path": path})
-            assert ok, text
-        call(s, "write_memory", {"text": "fake note: bright bare patch here", "path": path})
-        for x, y in ((50, 50), (25, 75), (75, 25)):
-            text, _, ok = call(s, "pin", {"x": x, "y": y})
-            if ok:
-                return text
-    return ""
-
-def read_site(s, listed, where):
-    imgs, texts = [], []
-    for t in listed:  # the reader: the table, then one image, at the site's lon and lat
-        if t["name"] != "read":
-            continue
-        m = re.search(r"square to label is ([\d.]+) m", t.get("description") or "")
-        for args in [{}] + ([{"buffer": 8 * float(m.group(1))}] if m else []):
-            text, im, _ = call(s, t["name"], where | args)
-            imgs += im
-            texts.append(text)
-    return imgs, texts
-
 def session():
     s = Server(mcp_spec)
     listed = s.list_tools()
@@ -305,35 +245,53 @@ def session():
     if wanted is not None:
         assert wanted <= tools, (wanted, tools)
     servers("connected")
-    task, task_text = my_task()
-    if task is None:
-        return {}
-    if REGION_LINE.search(task_text):
-        task_text = region(s)
-    m = LONLAT.search(task_text)  # errors depend on the site, not on the job
-    if m:
-        site = int(abs(float(m.group(1))) * 1e5) + int(abs(float(m.group(2))) * 1e5)
-        rng.seed(int(os.environ.get("FAKE_SEED", "0")) * 100003 + site)
-    where = place(task_text)
-    imgs, texts = read_site(s, listed, where)
-    post = os.environ.get("FAKE_NOTE")
-    if post and (wanted is None or "write_memory" in wanted):
-        note = f"- fake note from {run_dir.name}"
-        call(s, "write_memory", {"text": note, "path": "1/2"})
-    png = base64.b64decode(imgs[0]["data"]) if imgs else None
-    earlier = "Earlier labels at your site" in task_text
-    return {"texts": texts, "png": png, "n_imgs": len(imgs), "task": task, "again": earlier}
+    text, imgs, ok = call(s, "read", {})
+    assert ok and imgs, text
+    seen = classify(base64.b64decode(imgs[0]["data"]))
+    earlier, _, _ = call(s, "read", {"dataset": "labels"})
+    if os.environ.get("FAKE_NOTE"):
+        text, _, ok = call(s, "draw", {"labels": [{"note": f"fake note from {run_dir.name}"}]})
+        assert ok, text
+    return s, seen, earlier
 
-flaky = os.environ.get("FAKE_429_FILE")  # a start-time rate limit: nothing has started yet
-if flaky and Path(flaky).exists() and int(Path(flaky).read_text() or "0") > 0:
-    Path(flaky).write_text(str(int(Path(flaky).read_text()) - 1))
+def label(s, seen):
+    if os.environ.get("FAKE_DRAW"):
+        call(s, "draw", {"labels": json.loads(os.environ["FAKE_DRAW"])[run_dir.name]})
+        return "its FAKE_DRAW items"
+    mode = os.environ.get("FAKE_SHAPE", "point")
+    err = float(os.environ.get("FAKE_ERROR", "0.1"))
+    cls = rng.choice([c for c in CLASSES if c != seen]) if rng.random() < err else seen
+    if os.environ.get("FAKE_MISS"):
+        shape = [22, 22]
+    elif mode == "polygon":
+        shape = [[197, 197], [251, 197], [251, 251], [197, 251]]
+    else:
+        shape = [224, 224]
+    text, _, ok = call(s, "draw", {"labels": [{"shape": shape, "label": cls}]})
+    assert ok, text
+    return cls
+
+def take_429(flaky):
+    for k in range(int(Path(flaky).read_text())):
+        try:
+            os.close(os.open(f"{flaky}.{k}", os.O_CREAT | os.O_EXCL))
+            return True
+        except FileExistsError:
+            continue
+    return False
+
+flaky = os.environ.get("FAKE_429_FILE")
+if flaky and take_429(flaky):
     sys.stderr.write('Error: Failed to load models\n\nError: 429 "too many requests"\n')
     sys.exit(1)
 
 def dispatch():
     start()
     if mode == "sleep":
-        import time; time.sleep(float(os.environ.get("FAKE_SLEEP", "5")))
+        import signal, time
+        if os.environ.get("FAKE_IGNORE_TERM"):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        time.sleep(float(os.environ.get("FAKE_SLEEP", "5")))
         sys.exit(0)
     if mode == "error":
         fail_rate_limit()
@@ -341,13 +299,13 @@ def dispatch():
         servers("connected"); image_read(); finish({"label": 7})
     if mode == "mcpfail":
         fail_mcp()
-    if mode == "blind":  # a valid answer without ever touching the unit server
+    if mode == "blind":
         servers("connected")
-        finish({"label": CLASSES[0], "confidence": "high", "reason": "fake guessed blind"})
+        finish({"summary": "fake guessed blind"})
     role_flow()
 
 def role_flow():
-    if ROLE == "asker":  # a sampler's `ctx.ask`: the scripted answer
+    if ROLE == "asker":
         servers("connected")
         image_read()
         ac = counter.with_name("ask_calls.txt") if str(counter) != "/dev/null" else None
@@ -355,52 +313,50 @@ def role_flow():
             with ac.open("a") as f:
                 f.write("ask\n")
         finish(json.loads(os.environ.get("FAKE_ASK", "{}")))
-
-    got = session()
-    task, png = got.get("task"), got.get("png")
-    seen = classify(png) if png is not None else "unknown"
-    err = float(os.environ.get("FAKE_ERROR", "0.1"))
-    abstain = float(os.environ.get("FAKE_ABSTAIN", "0.05"))
-    if task is None:
-        finish({"label": "unknown", "confidence": "low", "reason": "no open task"})
-    elif not got.get("again") and rng.random() < abstain:
-        finish({"label": "unknown", "confidence": "low", "reason": "fake abstain"})
-    elif not got.get("again") and rng.random() < err:
-        wrong = rng.choice([c for c in CLASSES if c != seen])
-        finish({"label": wrong, "confidence": "medium", "reason": "fake error"})
-    else:
-        tag = "again: " if got.get("again") else ""
-        reason = f"{tag}fake saw {seen} in {got['n_imgs']} images; {got['texts'][0][:40]}"
-        finish({"label": seen, "confidence": "high", "reason": reason})
+    s, seen, earlier = session()
+    cls = label(s, seen)
+    again = "again: " if "labels: 0 in" not in earlier else ""
+    finish({"summary": f"{again}fake saw {seen}, labeled {cls}"})
 
 dispatch()
 """
 
 
-def _executable(path: Path, text: str) -> None:
-    path.write_text(text)
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
-
-
 def install(
     tmp_path: Path, setenv: Callable[[str, str], None], cli: str = "copilot", **env: str
 ) -> Path:
-    """Install the fake `cli` first on PATH via setenv (monkeypatch.setenv or os.environ)."""
     if cli not in CLIS:
         raise ValueError(f"unknown cli {cli!r}")
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    exe = bindir / cli
-    script = SCRIPT.replace("{python}", sys.executable).replace("{versions}", repr(VERSIONS))
-    _executable(exe, script)
-    setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    script = SCRIPT.replace("{versions}", repr(VERSIONS)).replace("{flavor}", cli)
+    if os.name == "nt":
+        exe = native_exe(bindir, cli, script.replace("{python}", "python"))
+    else:
+        exe = bindir / cli
+        exe.write_text(script.replace("{python}", sys.executable), encoding="utf-8")
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     setenv("FAKE_COUNTER", str(tmp_path / "calls.txt"))
     for k, v in env.items():
         setenv(k, v)
     return exe
 
 
+def native_exe(bindir: Path, name: str, script: str) -> Path:
+    # a .cmd shim would mangle newlines, % and quotes in the arguments
+    from distlib.scripts import ScriptMaker
+
+    src = bindir / ".src"
+    src.mkdir(exist_ok=True)
+    (src / f"{name}.py").write_text(script, encoding="utf-8")
+    maker = ScriptMaker(str(src), str(bindir))
+    maker.executable = sys.executable
+    maker.clobber = True
+    (made,) = maker.make(f"{name}.py")
+    return Path(made)
+
+
 def calls(tmp_path: Path, role: str = "") -> int:
-    """Fake CLI starts so far; `role="ask"` counts the samplers' `ctx.ask` jobs alone."""
     p = tmp_path / ("ask_calls.txt" if role == "ask" else "calls.txt")
     return len(p.read_text().splitlines()) if p.exists() else 0

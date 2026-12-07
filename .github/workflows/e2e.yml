@@ -1,9 +1,8 @@
 name: E2E
 
-# Real loop runs on real imagery (e2e/), a required check on main. Each case cuts a fixed box from
-# the staged research cases, labels it with Copilot and scores the map against truth. A run fails
-# under the case's quality floors (e2e/cases.py). No path filter: a required check must report on
-# every pull request.
+# Real loop runs on real imagery (e2e/). Each case cuts a fixed box from the staged research
+# cases, labels it with Copilot and scores the map against truth. A run fails under the case's
+# quality floors (e2e/cases.py).
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

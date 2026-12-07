@@ -1,9 +1,6 @@
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
-"""The report of one end-to-end run, from the files DIRA writes and the truth the agents never
-saw: report/summary.json, summary.md, <case>-map.png and <case>-overlay.png."""
-
 from __future__ import annotations
 
 import json
@@ -18,34 +15,32 @@ from rasterio.warp import Resampling, reproject
 from rasterio.warp import transform as warp_xy
 from sklearn.metrics import f1_score
 
-from dira import chips, render
+from dira import labels as lab
+from dira import render
 from dira.agents.runner import read_jsonl
-from dira.core import read_json
-from dira.diagnostics import run_dirs
-from dira.run import Run, is_run
+from dira.core import palette, read_json
+from dira.run import is_run
 from e2e.cases import Case
 from e2e.fetch import NODATA, redact
 
-OUTPUTS = ("map.tif", "labels.geojson", "report.md")
+OUTPUTS = ("map.tif", "labels.parquet", "report.md")
 PANEL = 360
 WRONG = "#e00000"
-
-
-def stage_times(run_root: Path) -> dict[str, float]:
-    out: Counter = Counter()
-    for r in read_jsonl(run_root / "timing.jsonl"):
-        out[r["name"]] += r["t1"] - r["t0"]
-    return {k: round(v, 1) for k, v in out.items()}
 
 
 def jobs(run_root: Path) -> list[dict]:
     if not is_run(run_root):
         return []
     out = []
-    for it, kind, job in run_dirs(Run(run_root)).values():
+    for job in sorted(run_root.glob("iterations/*/runs/*/*")):
+        it, kind = int(job.parents[2].name), job.parent.name
         d = read_json(job / "result.json", {})
         calls = read_jsonl(job / "tools.jsonl")
-        err = (job / "cc.err").read_text(errors="replace") if (job / "cc.err").exists() else ""
+        err = (
+            (job / "cc.err").read_text(errors="replace", encoding="utf-8")
+            if (job / "cc.err").exists()
+            else ""
+        )
         out.append(
             {
                 "iteration": it,
@@ -67,7 +62,6 @@ def jobs(run_root: Path) -> list[dict]:
 
 
 def truth_on_map(truth_path: Path, map_path: Path) -> tuple[np.ndarray, np.ndarray, dict]:
-    """The map's class codes and the truth's majority class in each map cell."""
     with rasterio.open(map_path) as m, rasterio.open(truth_path) as t:
         pred = m.read(1)
         truth = np.full(pred.shape, NODATA, np.uint8)
@@ -99,41 +93,48 @@ def map_scores(pred: np.ndarray, truth: np.ndarray, k: int) -> dict:
     }
 
 
-def scored_labels(labels_path: Path, truth: np.ndarray, grid: dict) -> list[dict]:
-    feats = read_json(labels_path, {}).get("features", [])
+def scored_labels(labels_path: Path, truth: np.ndarray, grid: dict, case: Case) -> list[dict]:
+    rows = lab.labeled(lab.load(labels_path), list(case.classes))
+    if not len(rows):
+        return []
+    centers = [g.centroid for g in rows["geometry"]]
+    xs, ys = warp_xy("EPSG:4326", grid["crs"], [c.x for c in centers], [c.y for c in centers])
+    cols, rws = (~grid["transform"]) * (np.asarray(xs), np.asarray(ys))
     out = []
-    for f in feats:
-        p = f["properties"]
-        if p.get("dropped") or p.get("code", -1) < 0:
-            continue
-        lon, lat = f["geometry"]["coordinates"]
-        xs, ys = warp_xy("EPSG:4326", grid["crs"], [lon], [lat])
-        col, row = (~grid["transform"]) * (xs[0], ys[0])
-        r, c = int(row), int(col)
-        inside = 0 <= r < truth.shape[0] and 0 <= c < truth.shape[1]
-        t = int(truth[r, c]) if inside else NODATA
-        out.append({"row": r, "col": c, "code": p["code"], "truth": None if t == NODATA else t})
+    for r, k, code, geom in zip(rws.astype(int), cols.astype(int), rows["code"], rows["geometry"]):
+        inside = 0 <= r < truth.shape[0] and 0 <= k < truth.shape[1]
+        t = int(truth[r, k]) if inside else NODATA
+        shape = geom.geom_type.lower()
+        out.append(
+            {
+                "row": int(r),
+                "col": int(k),
+                "code": int(code),
+                "truth": None if t == NODATA else t,
+                "shape": shape,
+            }
+        )
     return out
 
 
 def paint(codes: np.ndarray, case: Case) -> Image.Image:
-    lut = np.full((256, 3), 255, np.uint8)  # white for no data
-    lut[: len(case.classes)] = render.palette(list(case.classes), list(case.colors))
+    lut = np.full((256, 3), 255, np.uint8)
+    lut[: len(case.classes)] = palette(list(case.classes), list(case.colors))
     return Image.fromarray(lut[codes])
 
 
-def true_color(imagery: Path) -> Image.Image:
+def true_color(imagery: Path, case: Case) -> Image.Image:
     with rasterio.open(imagery) as src:
         tags = src.tags()
-        if "bands" in tags and "time_labels" in tags:  # a time-major stack: mid-season RGB
+        if case.true_color:
             bands = json.loads(tags["bands"])
             t = len(json.loads(tags["time_labels"])) // 2
-            idx = [t * len(bands) + bands.index(b) + 1 for b in ("b04", "b03", "b02")]
+            idx = [t * len(bands) + bands.index(b) + 1 for b in case.true_color]
         else:
             idx = [1, 2, 3]
         arr = src.read(idx).astype(np.float32)
     arr[arr <= 0] = np.nan
-    return Image.fromarray(chips.to_rgb(arr))
+    return Image.fromarray(render.to_rgb(arr))
 
 
 def _fit(img: Image.Image, side: int) -> Image.Image:
@@ -148,32 +149,22 @@ def legend(d: ImageDraw.ImageDraw, x: int, y: int, case: Case) -> int:
     return x
 
 
-def draw_map(pred: np.ndarray, case: Case, path: Path) -> None:
-    side = max(400, min(800, 4 * max(pred.shape)))
-    out = Image.new("RGB", (side, side + 30), "white")
-    out.paste(_fit(paint(pred, case), side), (0, 0))
-    legend(ImageDraw.Draw(out), 6, side + 10, case)
-    out.save(path)
-
-
 def draw_overlay(
     imagery: Path, pred: np.ndarray, truth: np.ndarray, labels: list[dict], case: Case, path: Path
 ) -> None:
-    """Imagery, map and truth; on the map and the truth, each label is a dot in its class color,
-    ringed in red when the truth disagrees."""
     panels = [
-        _fit(true_color(imagery), PANEL),
+        _fit(true_color(imagery, case), PANEL),
         _fit(paint(pred, case), PANEL),
         _fit(paint(truth, case), PANEL),
     ]
     sy, sx = PANEL / pred.shape[0], PANEL / pred.shape[1]
     for panel in panels[1:]:
         d = ImageDraw.Draw(panel)
-        for lab in labels:
-            y, x = (lab["row"] + 0.5) * sy, (lab["col"] + 0.5) * sx
-            if lab["truth"] is not None and lab["truth"] != lab["code"]:
+        for one in labels:
+            y, x = (one["row"] + 0.5) * sy, (one["col"] + 0.5) * sx
+            if one["truth"] is not None and one["truth"] != one["code"]:
                 d.ellipse((x - 8, y - 8, x + 8, y + 8), outline=WRONG, width=3)
-            d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=case.colors[lab["code"]], outline="black")
+            d.ellipse((x - 5, y - 5, x + 5, y + 5), fill=case.colors[one["code"]], outline="black")
     out = Image.new("RGB", (3 * PANEL + 20, PANEL + 44), "white")
     d = ImageDraw.Draw(out)
     for i, (p, title) in enumerate(zip(panels, ("imagery", "map + labels", "truth + labels"))):
@@ -194,7 +185,7 @@ def sas_leaks(folder: Path) -> list[str]:
     for f in folder.rglob("*"):
         if f.is_file() and f.stat().st_size < 50_000_000:
             data = f.read_bytes()
-            if sig.encode() in data:  # the SAS holds its sig
+            if sig.encode() in data:
                 hits.append(str(f.relative_to(folder)))
     return hits
 
@@ -225,8 +216,7 @@ def write(
     if (out_dir / "map.tif").exists():
         pred, truth, grid = truth_on_map(folder / "truth" / "truth.tif", out_dir / "map.tif")
         scores = map_scores(pred, truth, len(case.classes))
-        labels = scored_labels(out_dir / "labels.geojson", truth, grid)
-        draw_map(pred, case, rep / f"{case.name}-map.png")
+        labels = scored_labels(out_dir / "labels.parquet", truth, grid, case)
         imagery = folder / "data" / "imagery.tif"
         draw_overlay(imagery, pred, truth, labels, case, rep / f"{case.name}-overlay.png")
     scored = [lab for lab in labels if lab["truth"] is not None]
@@ -238,7 +228,6 @@ def write(
         for k, v in meta["floors"].items()
         if got[k] < v
     ]
-    stages = stage_times(run_root)
     total = sum(times.values())
     summary = {
         **meta,
@@ -252,7 +241,6 @@ def write(
         },
         "map": scores,
         "latency_s": {k: round(v, 1) for k, v in times.items()} | {"total": round(total, 1)},
-        "loop_stages_s": stages,
         "jobs": {
             "n": len(js),
             "ok": sum(j["ok"] for j in js),
@@ -267,17 +255,17 @@ def write(
         "job_list": js,
         "progress": {k: prog.get(k) for k in ("stage", "iterations_done", "reason", "error")},
     }
-    summary = json.loads(redact(json.dumps(summary, default=str)))  # job notes, args, errors
+    summary = json.loads(redact(json.dumps(summary, default=str)))
     errors = summary["errors"]
     leaks = sas_leaks(folder)
     if leaks:
         errors.append(f"the SAS appears in {', '.join(leaks)}")
         for f in leaks:
             p = folder / f
-            p.write_bytes(redact(p.read_text(errors="replace")).encode())
+            p.write_bytes(redact(p.read_text(errors="replace", encoding="utf-8")).encode())
     summary["ok"] = not errors
-    (rep / "summary.md").write_text(markdown(summary, case))
-    (rep / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
+    (rep / "summary.md").write_text(markdown(summary, case), encoding="utf-8")
+    (rep / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
     return summary
 
 
@@ -294,7 +282,6 @@ def _pct(v) -> str:
 
 def markdown(s: dict, case: Case) -> str:
     lab, m, lat = s["labeling"], s["map"], s["latency_s"]
-    img = os.environ.get("E2E_IMAGES_URL", ".")  # where the PNGs are published, in CI
     lines = [
         f"# {s['case']} · seed {s['seed']}",
         "",
@@ -310,8 +297,6 @@ def markdown(s: dict, case: Case) -> str:
         f"| Map accuracy | {_pct(m.get('accuracy'))} |",
         f"| Premium requests | {s['jobs']['premium_requests']} |",
         "",
-        f"![map]({img}/{s['case']}-map.png)",
-        "",
         "## Map F1 by class",
         "",
         "| class | F1 | in truth | in map |",
@@ -326,26 +311,7 @@ def markdown(s: dict, case: Case) -> str:
         )
     lines += ["", "## Latency (s)", "", "| " + " | ".join(lat) + " |"]
     lines += ["|" + "---|" * len(lat), "| " + " | ".join(f"{v:.0f}" for v in lat.values()) + " |"]
-    st = s["loop_stages_s"]
-    if st:
-        lines += ["", "Loop stages: " + ", ".join(f"{k} {v:.0f}" for k, v in st.items())]
-    lines += ["", "## Jobs", "", "| iteration | kind | ok | failed | retried | slowest |"]
-    lines += ["|---|---|---|---|---|---|"]
-    groups: dict[tuple, list] = {}
-    for j in s["job_list"]:
-        groups.setdefault((j["iteration"], j["kind"]), []).append(j)
-    for (it, kind), js in sorted(groups.items()):
-        slow = max(js, key=lambda j: j["wall_s"] or 0)
-        lines.append(
-            f"| {it} | {kind} | {sum(j['ok'] for j in js)} | {sum(not j['ok'] for j in js)} | "
-            f"{sum(j['attempts'] > 1 for j in js)} | {slow['id']} · {slow['wall_s'] or 0:.0f} s |"
-        )
-    calls = s["tool_calls"]
-    lines += ["", "## Tool calls", "", ", ".join(f"{k} {v}" for k, v in sorted(calls.items()))]
-    lines += [f"Failed: {len(s['failed_tool_calls'])}"]
-    for c in s["failed_tool_calls"][:20]:
-        lines.append(f"- {c['job']} `{c['tool']}` {json.dumps(c['args'])[:200]}")
     lines += ["", "## Errors", ""]
     lines += [f"- {e}" for e in s["errors"]] or ["None."]
-    lines += ["", f"![overlay]({img}/{s['case']}-overlay.png)", ""]
+    lines += ["", f"![overlay]({s['case']}-overlay.png)", ""]
     return "\n".join(lines)

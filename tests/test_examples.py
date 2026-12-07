@@ -779,7 +779,9 @@ def test_random_forest_trainer_learns_points_and_polygons_also_outside_the_regio
 def test_the_example_samplers_pick_disagreements_and_unsure_open_places(synthetic_run):
     from dira_examples.samplers.disagreement import DisagreementSampler
     from dira_examples.samplers.uncertainty import UncertaintySampler
+    from shapely.geometry import Point
 
+    from dira import labels as lab
     from dira import sample
     from tests.fixtures.synthetic_run import fabricate
 
@@ -795,6 +797,22 @@ def test_the_example_samplers_pick_disagreements_and_unsure_open_places(syntheti
     assert len(picks) == 3 and {(x.lon, x.lat) for x in picks} <= wrong
     assert all("disagrees" in x.hint for x in picks)
     assert len(DisagreementSampler(share=1).pick(ctx, 10)) == 4
+    old = df.iloc[0]
+    lon, lat = old["geometry"].x + 1e-6, old["geometry"].y
+    assert p.layout.pixels(lon, lat)[0] == p.layout.pixels(old["geometry"].x, old["geometry"].y)[0]
+    seen = p.pipeline.classes[
+        int(np.asarray(ctx.predicted_probs[ctx.labels["row"].iloc[0]]).argmax())
+    ]
+    assert seen != old["label"]
+    again = df.iloc[[0]].assign(
+        geometry=[Point(lon, lat)], label=seen, iteration=1, job="j1_00", id="j1_00/d1"
+    )
+    lab.append(p.root / lab.FILE, again)
+    ctx = sample.context(p, sample.last_map(p))
+    picks = DisagreementSampler(share=1).pick(ctx, 10)
+    assert len(picks) == 3 and (old["geometry"].x, old["geometry"].y) not in {
+        (x.lon, x.lat) for x in picks
+    }
     unsure = UncertaintySampler().pick(ctx, 5)
     rows = ctx.places.tolist()
     at = [rows.index([x.lon, x.lat]) for x in unsure]

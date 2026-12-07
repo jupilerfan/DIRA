@@ -798,8 +798,14 @@ def test_the_example_samplers_pick_disagreements_and_unsure_open_places(syntheti
     unsure = UncertaintySampler().pick(ctx, 5)
     rows = ctx.places.tolist()
     at = [rows.index([x.lon, x.lat]) for x in unsure]
-    unc = 1 - ctx.predicted_probs[at].max(1)
-    assert len(unsure) == 10 and (np.diff(unc) <= 0).all()
+    probs = np.asarray(ctx.predicted_probs[at], dtype=np.float32)
+    unc, cls = 1 - probs.max(1), probs.argmax(1)
+    assert len(unsure) == 10 and len(set(cls[:2])) == 2
+    assert all((np.diff(unc[cls == c]) <= 0).all() for c in set(cls))
+    lonlat = np.array([[x.lon, x.lat] for x in unsure])
+    xy = lonlat * [111_320 * np.cos(np.radians(lonlat[:, 1].mean())), 110_540]
+    gaps = np.hypot(*(xy[:, None] - xy[None]).transpose(2, 0, 1))[np.triu_indices(10, 1)]
+    assert gaps.min() >= 14 * ctx.unit_m
     assert not set(at) & set(ctx.labels["row"])
 
 

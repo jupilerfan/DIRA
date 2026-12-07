@@ -104,7 +104,12 @@ labeler_model = "gpt-6-astra"
 
 [labeler]
 capabilities = ["web"]          # web search and fetch
+image_budget = 40               # the most images a labeler may view per task
 ```
+
+Without `image_budget`, labelers can view any number of images. With it, each labeler's prompt
+states the budget, every image `read` returns counts toward it, and `read` refuses further images
+once it's used up. Tables and `draw` don't count.
 
 A run stops when under 1% of the map changes three iterations in a row, when its samplers
 pick nothing, or at `max_iters`. An existing run keeps the settings it was created with: give a

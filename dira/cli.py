@@ -143,9 +143,10 @@ def run(root: str | None, home: str | None, iters: int | None, detach: bool) -> 
     def on_term(signum, frame) -> None:
         runner.kill_live()
         run.progress(stopped=True, stage="stopped")
-        os._exit(143)
+        os._exit(128 + signum)
 
     signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
     try:
         log = loop.run(run, int(iters or run.settings["max_iters"]))
     except Exception as exc:

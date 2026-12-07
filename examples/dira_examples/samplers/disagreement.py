@@ -18,7 +18,11 @@ class DisagreementSampler(Sampler):
         if not len(df) or ctx.predicted_probs is None:
             return []
         df = df[[g.geom_type == "Point" for g in df["geometry"]]]
-        newest = df[df["row"] >= 0].drop_duplicates("row", keep=False)
+        key = ["lon", "lat"]
+        newest = df.drop_duplicates(key, keep="last")
+        newest = newest[newest["row"] >= 0]
+        once = df.groupby(key).size()
+        newest = newest[once.loc[list(zip(newest["lon"], newest["lat"]))].to_numpy() == 1]
         rows = newest["row"].to_numpy(np.int64)
         if not len(rows):
             return []

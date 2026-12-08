@@ -95,8 +95,7 @@ def stored_token(config_json: Path) -> str | None:
         data = json.loads(body)
     except json.JSONDecodeError:
         return None
-    tokens = data.get("copilotTokens") if isinstance(data, dict) else None
-    if not isinstance(tokens, dict) or not tokens:
+    if not isinstance(data, dict):
         return None
     last = data.get("lastLoggedInUser")
     if not isinstance(last, dict):
@@ -104,7 +103,12 @@ def stored_token(config_json: Path) -> str | None:
     login = last.get("login")
     if not isinstance(login, str) or not login:
         return None
-    token = tokens.get(f"{last.get('host') or 'https://github.com'}:{login}")
+    key = f"{last.get('host') or 'https://github.com'}:{login}"
+    tokens = data.get("copilotTokens")
+    token = tokens.get(key) if isinstance(tokens, dict) else None
+    auth = data.get("authTokens")
+    if not token and isinstance(auth, dict) and isinstance(auth.get(key), dict):
+        token = auth[key].get("token")
     return token if isinstance(token, str) and token else None
 
 

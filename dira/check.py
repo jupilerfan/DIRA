@@ -104,7 +104,7 @@ def _place(pipeline: Pipeline) -> tuple[float, float]:
     from rasterio.warp import transform
 
     from dira.dataset import has_data
-    from dira.samplers import random_places
+    from dira.samplers import fill, random_places
 
     ds, unit_m, region = pipeline.dataset, pipeline.unit_m, pipeline.region
     west, south, east, north = region.bounds
@@ -113,10 +113,9 @@ def _place(pipeline: Pipeline) -> tuple[float, float]:
     if has_data(ds, *center, unit_m, region.crs):
         return center
     ctx = _ctx(pipeline)
-    for sampler in pipeline.samplers:
-        for p in sampler.pick(ctx, 1):
-            if has_data(ds, p.lon, p.lat, unit_m, region.crs):
-                return p.lon, p.lat
+    picked = fill(pipeline.samplers, ctx, 1)
+    if picked:
+        return picked[0][1].lon, picked[0][1].lat
     got = random_places(ctx, 1)
     if not got:
         raise ValueError(

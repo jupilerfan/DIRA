@@ -23,8 +23,8 @@ scores the map or the labels against truth that the labelers never see, and writ
 | `marchfeld` | Map 7 crops, Marchfeld, Austria | macro F1 | 0.380 |
 | `tagus` | Map 8 crops, Tagus valley, Portugal | macro F1 | 0.437 |
 | `lower_hutt` | Map buildings in 0.3 m aerial photos, Lower Hutt, New Zealand | building IoU | 0.519 |
-| `lucas` | Label the crop at 72 LUCAS survey points in Germany, France and Spain | accuracy | 0.75 |
-| `dynamic_world` | Label land cover at 27 Dynamic World expert points | accuracy | 0.87 |
+| `lucas` | Label the crop at 72 LUCAS survey points in Germany, France and Spain | class-averaged accuracy | 0.75 |
+| `dynamic_world` | Label land cover at 27 Dynamic World expert points | class-averaged accuracy | 0.87 |
 | `linz_tiles` | Outline every building in 6 aerial tiles, Lower Hutt | F1 at IoU 0.5 | 0.814 |
 
 With Copilot, each labeling job is one premium request: a map example uses 24 and takes 4 to 7

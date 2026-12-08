@@ -28,8 +28,8 @@ LABELERS, ITERS = 12, 2
 
 
 def fetch(case: Case) -> Path:
-    folder = CACHE / case.name
-    if (folder / "case.json").exists():
+    folder = CACHE / f"{case.name}-{case.sha256[:12]}"
+    if folder.exists():
         return folder
     CACHE.mkdir(parents=True, exist_ok=True)
     part = CACHE / f"{case.name}.zip.part"
@@ -42,8 +42,12 @@ def fetch(case: Case) -> Path:
     if digest != case.sha256:
         part.unlink()
         sys.exit(f"{url} has sha256 {digest}, not {case.sha256}")
+    tmp = CACHE / f"{folder.name}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(part) as z:
-        z.extractall(CACHE)
+        z.extractall(tmp)
+    (tmp / case.name).rename(folder)
+    shutil.rmtree(tmp)
     part.unlink()
     return folder
 
@@ -121,11 +125,12 @@ def wait(runs: dict[str, dict], budget_s: float, t0: float, log: Path) -> None:
         for name, r in runs.items():
             if "finished" in r or "error" in r:
                 continue
+            running = runctl.locked(r["root"])
             prog = read_json(r["root"] / "progress.json", {})
             if prog.get("iterations_done", 0) > done.get(name, 0):
                 done[name] = prog["iterations_done"]
                 print(f"iter   {name} {done[name]} done                 {time.time() - t0:5.0f} s")
-            state = runctl.run_state(True, runctl.locked(r["root"]), prog)
+            state = runctl.run_state(True, running, prog)
             if state == "crashed":
                 r |= prog | {"error": "the run died without a final state"}
             elif state != "running":
@@ -171,27 +176,26 @@ def main(argv: list[str] | None = None) -> int:
     base = dict(os.environ) | {"PYTHONPATH": os.pathsep.join(filter(None, path))}
     runs: dict[str, dict] = {}
     jobs = 0
-    for g in info["groups"]:
-        name = (
-            f"{case.name}-{g['name']}-{args.seed}"
-            if len(info["groups"]) > 1
-            else f"{case.name}-{args.seed}"
-        )
-        home = out / g["name"] / "dira"
-        jobs += write_project(info, g, folder, home, name, args)
-        env = base | {"XDG_CONFIG_HOME": str(out / "xdg"), "DIRA_HOME": str(home)}
-        runs[g["name"]] = {"root": home / "runs" / name, "out": home / "out" / name, "env": env}
-        p = dira("check", env=env, log=log)
-        if p.returncode:
-            runs[g["name"]]["error"] = f"dira check failed: {p.stdout.strip()[-500:]}"
-            continue
-        p = dira("run", env=env, log=log)
-        if p.returncode:
-            runs[g["name"]]["error"] = f"dira run failed to start: {p.stdout.strip()[-500:]}"
-    print(
-        f"run    {len(runs)} run(s), {jobs} labeling jobs, {args.runner} {args.model} {args.effort}"
-    )
     try:
+        for g in info["groups"]:
+            name = (
+                f"{case.name}-{g['name']}-{args.seed}"
+                if len(info["groups"]) > 1
+                else f"{case.name}-{args.seed}"
+            )
+            home = out / g["name"] / "dira"
+            jobs += write_project(info, g, folder, home, name, args)
+            env = base | {"XDG_CONFIG_HOME": str(out / "xdg"), "DIRA_HOME": str(home)}
+            runs[g["name"]] = {"root": home / "runs" / name, "out": home / "out" / name, "env": env}
+            p = dira("check", env=env, log=log)
+            if p.returncode:
+                runs[g["name"]]["error"] = f"dira check failed: {p.stdout.strip()[-500:]}"
+                continue
+            p = dira("run", env=env, log=log)
+            if p.returncode:
+                runs[g["name"]]["error"] = f"dira run failed to start: {p.stdout.strip()[-500:]}"
+        who = f"{args.runner} {args.model} {args.effort}"
+        print(f"run    {len(runs)} run(s), {jobs} labeling jobs, {who}")
         wait(runs, args.budget_s, time.time(), log)
     except KeyboardInterrupt:
         for r in runs.values():

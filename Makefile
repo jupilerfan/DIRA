@@ -1,3 +1,6 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
 .PHONY: help lint requirements format typecheck test security verify
 .DEFAULT_GOAL := help
 

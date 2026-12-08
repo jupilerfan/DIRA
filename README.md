@@ -95,7 +95,7 @@ observations covering a growing season, you might start with a request like this
 > landscape. Start with a small trial so I can inspect the labels before we map the region.
 
 Substitute `data/s2/` with your own imagery, keeping in mind that the selected views will be
-sent to your model provider (see [Security](#security)). From there, the agent inspects
+sent to your model provider (see [Security and privacy](#security-and-privacy)). From there, the agent inspects
 the imagery's bands, dates, and spatial extent, and works with you to settle on the target
 region, class definitions, and any domain guidance that should go into the Labelers' brief,
 such as local emergence or harvest dates that separate similar crops.
@@ -201,14 +201,35 @@ settings, labels and job transcripts under `dira/runs/<name>/` and writes its ou
 own `name`. Put defaults you share across projects in `~/.config/dira/config.toml` (or
 `$XDG_CONFIG_HOME/dira/config.toml` when set; on Windows, `~` is `%USERPROFILE%`).
 
-## Security
+## Security and privacy
+
+DIRA is a research tool that runs on your machine. It is not a hosted service.
+
+### What DIRA reads, writes and starts
+
+- **Reads:** the imagery your `dira/pipeline.py` reads, your project's `dira/` folder,
+  `~/.config/dira/config.toml` if it exists, and, for Copilot jobs, the sign-in token in your
+  Copilot `config.json` (see below).
+- **Writes:** your project's `dira/` folder (settings, runs, cache, maps and reports), and a
+  scratch folder for each labeler job under `~/.cache/dira/` (or `DIRA_CACHE`), which DIRA
+  deletes after the job. The examples download their data to `~/.cache/dira/examples/`.
+- **Starts:** your coding CLI for each labeler job, a `--version` check of each CLI, and one
+  background process for each run. On Windows, it uses PowerShell to start that process and
+  `taskkill` to stop it.
+- **Network:** DIRA itself sends no telemetry and calls no web service. During a run, it serves
+  its labeling tools on `127.0.0.1` at a random port, for its own labeler jobs. The coding CLIs
+  send prompts and image crops to their AI service (Anthropic, GitHub Copilot or OpenAI) under
+  your account. The examples download their data from `opendata.aiforgood.ai`.
+
+### Agents and your account
 
 Labeler and Sampler agents run unattended under your signed-in account. DIRA gives them only
 its own tools: they cannot run shell commands or edit files, but they read the imagery, the
-brief and the notes of the run. Web search and fetch are on by default, and a search or fetch
-can reveal a site's coordinates or your brief's text. Turn them off with `capabilities = []`
-under `[labeler]` and `[sampler]`, and don't use DIRA on imagery or briefs that must stay
-private.
+brief and the notes of the run. Web search and fetch are on by default. A search or fetch can
+reveal a site's coordinates or your brief's text, a web page can try to steer an agent, and
+Copilot agents can fetch any URL, including addresses on your local network. Turn web access
+off with `capabilities = []` under `[labeler]` and `[sampler]`, and don't use DIRA on imagery
+or briefs that must stay private.
 
 `dira/pipeline.py` runs as Python on your machine, a brief goes into every agent's prompt, and
 run folders hold pickled models. Open only pipelines, briefs and runs you trust.
@@ -219,7 +240,32 @@ your Copilot `config.json`, passed only through the environment. Codespaces' inj
 `GITHUB_TOKEN` ranks below your stored sign-in. If neither is available, jobs keep your
 configured Copilot home, which can load your personal hooks, plugins and MCP servers. On macOS,
 Copilot keeps its sign-in in the keychain, so this is the usual case there. Set
-`COPILOT_GITHUB_TOKEN` to keep jobs isolated. DIRA deletes scratch homes after each job.
+`COPILOT_GITHUB_TOKEN` to keep jobs isolated. DIRA deletes scratch homes after each job. Claude
+Code jobs load your Claude Code settings, hooks and plugins unless `ANTHROPIC_API_KEY` is set.
+
+### Run DIRA in a sandbox
+
+We recommend that you run your coding assistant and DIRA in a sandbox, a container or a virtual
+machine that can reach only your project and your imagery. GitHub Copilot CLI and Claude Code
+both offer a sandbox mode; see their documentation.
+
+### Your responsibility
+
+- DIRA's agents act with your accounts and permissions, and they can make mistakes. Review your
+  pipeline, brief and settings before a run, and check the labels and the map before you use
+  them.
+- Your image crops and brief go to your CLI's AI service, which may process them outside your
+  region. Make sure this meets your organization's rules before you use DIRA on sensitive data.
+- DIRA works with third-party software, services, models and data. Their own licenses and terms
+  apply, and you are responsible for reviewing them.
+- Follow all export laws that apply to you, including the U.S. Export Administration
+  Regulations.
+- DIRA is provided "as is", without warranty of any kind. See [LICENSE](LICENSE).
+
+Maintainers review every change before it reaches `main`. To install a version you have
+reviewed, add its commit to the install command:
+`uv tool install --from git+https://github.com/microsoft/DIRA.git@<commit> dira-mcp`. Report
+security vulnerabilities as [SECURITY.md](SECURITY.md) describes.
 
 ## Contributing
 

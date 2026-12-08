@@ -1,9 +1,12 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
 name: CI
 
 on:
   pull_request:
   push:
-    branches: [minimal-dira, main]
+    branches: [main]
   schedule:
     - cron: "0 4 * * 1"  # weekly, every OS on every Python
   workflow_dispatch:  # "Run workflow" checks a branch on every OS and Python
@@ -12,7 +15,7 @@ permissions:
   contents: read
 
 # A new push to a PR cancels that PR's older run. Every other run gets its own group, because a
-# shared group would still replace a pending run, so each push to minimal-dira and main finishes
+# shared group would still replace a pending run, so each push to main finishes
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

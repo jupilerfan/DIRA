@@ -76,8 +76,7 @@ its score next to the paper's. See [examples/README.md](examples/README.md).
 - **CI checks every PR on Ubuntu and Windows with Python 3.12.** macOS 3.12 also runs for changes to
   `pyproject.toml`, `uv.lock`, `.github/workflows/`, `tools/`, `dira/proc.py`, `dira/runctl.py` or
   `dira/agents/runner.py`. To request macOS on another PR, add `ci:macos`, then push a new commit.
-  Adding the label alone does not start CI. Pushes to `minimal-dira` check Ubuntu and Windows on
-  Python 3.12, 3.13 and 3.14, plus macOS on 3.12. Pushes to `main`, weekly runs (Monday 04:00 UTC)
+  Adding the label alone does not start CI. Pushes to `main`, weekly runs (Monday 04:00 UTC)
   and manual runs ("Run workflow" on any branch) check all three OSes on all three Python versions.
   Each check job runs `tools/checks.py verify`, then tests the installed wheel outside the checkout
   with `tools/wheel_smoke.py`. Run an example when you change labeling, the loop or the MCP
@@ -91,12 +90,9 @@ license header the other files use.
 
 How we review and merge:
 
-- **One approval is enough, from anyone on the team.** When you open a PR, assign a suitable
-  reviewer.
-- **Approve when the PR is good to go, even with small comments.** The author fixes them and
-  merges without another round.
-- **The author merges once the PR is approved and `make verify` passes.** Or turn on auto-merge, and the PR
-  merges on its own when both happen.
+- **A maintainer reviews every PR.** DIRA runs on users' machines, so we read each change for
+  file, process and network access beyond what it needs.
+- **A PR merges after a maintainer approves it and CI passes.** Maintainers merge PRs.
 - **Keep `main` green.** If a merge breaks something, revert it first and fix it after.
 
 ## Issues

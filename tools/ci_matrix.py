@@ -4,8 +4,8 @@
 """Print the CI job matrix for this event as a GitHub Actions output line.
 
 macOS runners are scarce, so a PR runs macOS only when it changes something that can break there
-while Linux passes, or carries the `ci:macos` label. Pushes to minimal-dira add one macOS job;
-pushes to main, the weekly schedule and manual runs check every OS on every supported Python.
+while Linux passes, or carries the `ci:macos` label. Pushes to main, the weekly schedule and
+manual runs check every OS on every supported Python.
 """
 
 from __future__ import annotations
@@ -29,14 +29,13 @@ MACOS_PATHS = (
 )
 
 
-def jobs(event: str, ref: str, changed: list[str], label: bool) -> list[dict[str, str]]:
+def jobs(event: str, changed: list[str], label: bool) -> list[dict[str, str]]:
     if event == "pull_request":
         mac = label or any(path.startswith(MACOS_PATHS) for path in changed)
         oses = FAST + [MACOS] if mac else FAST
         return [{"os": o, "python": PYTHONS[0]} for o in oses]
     full = [{"os": o, "python": p} for o in FAST for p in PYTHONS]
-    macs = PYTHONS[:1] if event == "push" and ref == "refs/heads/minimal-dira" else PYTHONS
-    return full + [{"os": MACOS, "python": p} for p in macs]
+    return full + [{"os": MACOS, "python": p} for p in PYTHONS]
 
 
 def changed_files(cwd: str | None = None) -> list[str]:
@@ -51,5 +50,5 @@ if __name__ == "__main__":
     event = os.environ["GITHUB_EVENT_NAME"]
     changed = changed_files() if event == "pull_request" else []
     label = os.environ.get("MACOS_LABEL") == "true"
-    include = jobs(event, os.environ["GITHUB_REF"], changed, label)
+    include = jobs(event, changed, label)
     print(f"matrix={json.dumps({'include': include})}")

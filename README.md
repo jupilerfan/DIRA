@@ -148,24 +148,17 @@ square each Labeler inspects, and use a Sampler that picks places without a map.
 
 | Component | What it decides | Example |
 |---|---|---|
-| Dataset | How to read an area, band or date from your imagery | [Sentinel imagery](examples/dira_examples/datasets/sentinel.py) |
-| Encoder | What features describe each map pixel | [Band and neighborhood statistics](examples/dira_examples/encoders/pixels.py) |
-| Trainer | How to learn class predictions from features and labels | [Random forest](examples/dira_examples/trainers.py) |
-| Sampler | Which places to send to labelers next | [Map uncertainty](examples/dira_examples/samplers/uncertainty.py) |
+| Dataset | How to read an area, band or date from your imagery | [Sentinel-2 imagery](examples/parts/sentinel.py) |
+| Encoder | What features describe each map pixel | [TESSERA embeddings](examples/parts/tessera.py), [band and neighborhood statistics](examples/parts/pixels.py) |
+| Trainer | How to learn class predictions from features and labels | [Random forest](examples/parts/trainers.py) |
+| Sampler | Which places to send to labelers next | [Map uncertainty](examples/parts/uncertainty.py), [fixed sites](examples/parts/sites.py) |
 
 Because these components are decoupled, you can change how imagery is read without changing
-how locations are sampled, and vice versa. For example, switching the crop-mapping project
-from Sentinel-2 to Landsat mainly involves updating the Dataset: whereas the Sentinel-2
-reader maps `red` to `b04` and scales reflectance by `0.0001`, the [Landsat reader](examples/dira_examples/datasets/landsat.py)
-handles Landsat's band names, scaling factors, and offsets, after which running `check`
-verifies the new reader against your files before any Labelers are launched.
-
-Conversely, if your imagery stays the same and you want to change which locations are
-inspected next, you only need to adjust the Sampler. While the uncertainty sampler prioritizes
-locations where the model is least confident, the [disagreement sampler](examples/dira_examples/samplers/disagreement.py)
-revisits labeled points where the current map predicts a different class, such as a field
-previously labeled as winter wheat that the model now classifies as maize, so that another
-Labeler can take a second look.
+how locations are sampled, and vice versa. The [examples](examples/README.md) show this on the
+use cases of the DIRA paper: six crop maps share one pipeline that only changes its imagery and
+classes, a building map swaps the Dataset and Encoder for aerial photos, and three labeling
+tasks drop the Encoder and Trainer and label fixed sites. Each example runs with one command and
+reports its score next to the paper's.
 
 For the exact Python interfaces, ask your agent to read `dira://contracts`. If your custom
 pipeline imports additional libraries, install them into the same Python environment that runs

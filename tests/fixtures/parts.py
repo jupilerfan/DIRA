@@ -148,7 +148,7 @@ class Forest(Trainer):
         self.k, self.n_estimators = k, n_estimators
 
     def fit(self, labels, encoder):
-        from dira_examples.trainers import RandomForestTrainer
+        from parts.trainers import RandomForestTrainer
 
         params = {"n_estimators": self.n_estimators, "n_jobs": 1, "random_state": 0}
         return RandomForestTrainer(["c"] * self.k, **params).fit(labels, encoder)

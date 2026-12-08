@@ -7,9 +7,9 @@ import math
 import warnings
 
 import numpy as np
+from parts.raster import PIXEL_STATS, RasterDataset, map_px_for
 
 from dira import Box, Encoder, Layout
-from dira_examples.raster import PIXEL_STATS, RasterDataset, map_px_for
 
 
 class PixelStatsEncoder(Encoder):

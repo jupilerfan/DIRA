@@ -207,7 +207,7 @@ def next_step(state: str, trial: bool, outputs: list[str]) -> str:
             else ("summarize report.md" if outputs else "run() to resume")
         )
     if state == "failed":
-        return "fix pipeline.py, then run(trial=true)" if trial else "run() to resume"
+        return "fix the error, then run(trial=true)" if trial else "run() to resume"
     return "run(trial=true)" if trial else "run() to resume"
 
 

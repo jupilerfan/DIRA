@@ -26,7 +26,7 @@ or any other split; the Dataset reads it at any WGS84 place, and DIRA lays no gr
 Before you write pipeline.py, tell the user your design in plain words, a line or two for each
 part: how the Dataset reads the imagery, which features the Encoder computes and why, the
 Trainer, and what each Sampler picks. Wait for the user's yes or changes. Ask again before you
-change a part. dira://contracts says what each part must provide.
+change a part. contracts() says what each part must provide.
 Every pick gets one of the classes, with no unknown: unless the classes cover every place in
 the region, add a catch-all class such as "other".
 Offer to write dira/BRIEF.md with the user: what the labelers should know about the area and
@@ -34,6 +34,8 @@ how to tell the classes apart, researched on the web if they want.
 
 Pointers:
 - inspect(paths) gives facts about the files and the installed CLIs.
+- contracts() gives the interfaces and a pipeline.py example; contracts(more=true) covers large
+  regions. The same text is in the dira://contracts and dira://contracts/more resources.
 - setup(...) saves the run settings.
 - check() tests the parts in pipeline.py. Labelers need a live run.
 - run(trial=true) runs a small loop of 2 or more iterations. The user picks its size.
@@ -109,7 +111,7 @@ BRIEF_AND_MORE = """\
 
 ## More
 
-dira://contracts/more covers large regions: wide views, and maps of many pixels.
+contracts(more=true) covers large regions: wide views, and maps of many pixels.
 """
 CONTRACTS = "\n".join(
     [SKELETON, *map(section, (Dataset, Encoder, Trainer, Sampler)), BRIEF_AND_MORE]
@@ -223,7 +225,7 @@ def check() -> dict:
     failed, and the parts only a live run tests."""
     cfg = config.load(config.home())
     if not cfg.pipeline_path.exists():
-        raise ToolError("no dira/pipeline.py yet: write it (see dira://contracts), then check()")
+        raise ToolError("no dira/pipeline.py yet: write it (see contracts()), then check()")
     return _check.check(cfg)
 
 
@@ -272,6 +274,14 @@ def stop() -> dict:
     """Stop the run started last and keep finished jobs. Return the next step: a stopped trial
     starts over with run(trial=true); run() resumes the big run."""
     return runctl.stop(config.load(config.home()))
+
+
+@server.tool(name="contracts")
+def contracts_tool(more: bool = False) -> str:
+    """Return what each part of dira/pipeline.py must provide: the Dataset, Encoder, Trainer and
+    Sampler interfaces and a pipeline.py example. With `more`, return how DIRA handles large
+    regions: wide views and maps of many pixels. Read this before you write pipeline.py."""
+    return MORE if more else CONTRACTS
 
 
 @server.resource("dira://contracts", mime_type="text/markdown")

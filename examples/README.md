@@ -38,7 +38,7 @@ so expect scores near the paper's, not the same numbers.
 ## The parts
 
 Copy what you need into your own `dira/pipeline.py`. A run keeps a copy of that one file, so
-keep your parts in it. `dira://contracts` says what each part must provide.
+keep your parts in it. DIRA's `contracts` tool says what each part must provide.
 
 | Part | File | What it does |
 |---|---|---|

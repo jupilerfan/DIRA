@@ -56,7 +56,7 @@ def import_module(path: Path):
 def load_pipeline(cfg: config.Config, path: Path | None = None) -> Pipeline:
     path = path or cfg.pipeline_path
     if not path.exists():
-        raise FileNotFoundError(f"{path} is missing: write it (see dira://contracts)")
+        raise FileNotFoundError(f"{path} is missing: write it (see DIRA's contracts tool)")
     mod = import_module(path)
     build = getattr(mod, "build", None)
     if build is None:

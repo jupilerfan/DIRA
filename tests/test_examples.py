@@ -3,11 +3,9 @@
 
 import numpy as np
 import pytest
-from dira_examples import raster
-from dira_examples.datasets.landsat import Landsat8
-from dira_examples.datasets.sentinel import Sentinel1, Sentinel2
-from dira_examples.encoders.pixels import PixelStatsEncoder
-from dira_examples.samplers.judge import JudgeSampler
+from parts import raster
+from parts.pixels import PixelStatsEncoder
+from parts.sentinel import Sentinel2
 
 from tests.fixtures.synthetic_run import label_rows
 from tests.fixtures.world import make_world, write_project
@@ -234,23 +232,14 @@ def test_wrapped_native_reads_return_only_the_selected_longitude_strips(tmp_path
     ds.close()
 
 
-@pytest.mark.parametrize(
-    "sensor,category,reflectance,mean",
-    [
-        ("Sentinel2", "scl", "b04", 0.5),
-        ("Landsat8", "qa_pixel", "red", -0.0625),
-    ],
-)
-def test_qa_bands_do_not_prepare_copies_or_change_reflectance_overviews(
-    tmp_path, sensor, category, reflectance, mean
-):
+def test_qa_bands_do_not_prepare_copies_or_change_reflectance_overviews(tmp_path):
     import rasterio
     from rasterio.enums import Resampling
 
     from dira import Box
     from tests.fixtures.rasters import write
 
-    cls = {"Sentinel2": Sentinel2, "Landsat8": Landsat8}[sensor]
+    category, reflectance, mean = "scl", "b04", 0.5
     codes = np.where(np.indices((512, 512)).sum(0) % 2, 1, 9).astype(np.uint16)
     path = write(
         tmp_path / "categories.tif",
@@ -264,7 +253,7 @@ def test_qa_bands_do_not_prepare_copies_or_change_reflectance_overviews(
         src.build_overviews([2, 4], Resampling.average)
         assert set(np.unique(src.read(2, out_shape=(128, 128)))) == {5}
     cache = tmp_path / "cache"
-    ds = cls(path, cache_dir=cache)
+    ds = Sentinel2(path, cache_dir=cache)
     assert ds.path == path and not cache.exists()
     box = Box(ds.crs, ds.bounds)
     west, south, east, north = ds.bounds
@@ -277,21 +266,6 @@ def test_qa_bands_do_not_prepare_copies_or_change_reflectance_overviews(
     assert not cache.exists()
     with rasterio.open(path) as src:
         assert set(np.unique(src.read(2, out_shape=(128, 128)))) == {5}
-    ds.close()
-
-
-def test_sentinel1_selected_reads_and_encoder_planes_keep_db(tmp_path):
-    from dira import Box
-    from tests.fixtures.rasters import write
-
-    raw = np.broadcast_to(np.array([0.1, 0.01], np.float32)[:, None, None], (2, 32, 32)).copy()
-    raw[:, 0, 0] = 0
-    ds = Sentinel1(
-        write(tmp_path / "s1.tif", raw, res=10, descriptions=("vv", "vh")), cache_dir=tmp_path
-    )
-    out = ds.read(Box(ds.crs, ds.bounds), ["vh"], width=32, height=32)[0]
-    assert out[0, 0, 16, 16] == pytest.approx(-20) and np.isnan(out[0, 0, 0, 0])
-    assert np.allclose(PixelStatsEncoder(ds).encode(16, 16, 1, 1)[0, :2], [-10, -20])
     ds.close()
 
 
@@ -717,27 +691,6 @@ def test_display_respects_source_nodata_before_averaging(tmp_path, nodata):
     ds.close()
 
 
-def test_rotated_display_converts_backscatter_after_sampling(tmp_path):
-    import rasterio
-    from rasterio import Affine
-
-    from dira import Box
-    from tests.fixtures.rasters import write
-
-    raw = np.where(np.indices((64, 64))[1] % 2, 0.1, 0.001).astype(np.float32)
-    path = write(tmp_path / "backscatter.tif", raw[None], res=10, descriptions=("vv",))
-    with rasterio.open(path, "r+") as src:
-        src.transform = src.transform * Affine.rotation(30)
-    linear = raster.RasterDataset(path, cache_dir=tmp_path)
-    db = Sentinel1(path, cache_dir=tmp_path)
-    x, y = linear.transform * (32.25, 32.25)
-    box = Box(linear.crs, (x - 70, y - 70, x + 70, y + 70))
-    expected = 10 * np.log10(linear.read(box, width=7, height=7)[0])
-    np.testing.assert_allclose(db.read(box, width=7, height=7)[0], expected, atol=1e-5)
-    linear.close()
-    db.close()
-
-
 def test_random_forest_trainer_learns_points_and_polygons_also_outside_the_region(tmp_path):
     import pickle
 
@@ -776,9 +729,8 @@ def test_random_forest_trainer_learns_points_and_polygons_also_outside_the_regio
     assert not P[:, 2:].any()
 
 
-def test_the_example_samplers_pick_disagreements_and_unsure_open_places(synthetic_run):
-    from dira_examples.samplers.disagreement import DisagreementSampler
-    from dira_examples.samplers.uncertainty import UncertaintySampler
+def test_the_uncertainty_sampler_picks_unsure_open_places_apart(synthetic_run):
+    from parts.uncertainty import UncertaintySampler
 
     from dira import sample
     from tests.fixtures.synthetic_run import fabricate
@@ -786,15 +738,9 @@ def test_the_example_samplers_pick_disagreements_and_unsure_open_places(syntheti
     p = synthetic_run
     first = UncertaintySampler().pick(sample.context(p, sample.last_map(p)), 5)
     assert len(first) == 5 and all(not x.hint for x in first)
-    assert DisagreementSampler().pick(sample.context(p, sample.last_map(p)), 10) == []
-    df = fabricate(p, n_disagreements=4)
+    fabricate(p, n_disagreements=4)
     p.meta["iteration"] = 1
     ctx = sample.context(p, sample.last_map(p))
-    picks = DisagreementSampler(share=0.3).pick(ctx, 10)
-    wrong = {(g.x, g.y) for g in df["geometry"][:4]}
-    assert len(picks) == 3 and {(x.lon, x.lat) for x in picks} <= wrong
-    assert all("disagrees" in x.hint for x in picks)
-    assert len(DisagreementSampler(share=1).pick(ctx, 10)) == 4
     unsure = UncertaintySampler().pick(ctx, 5)
     rows = ctx.places.tolist()
     at = [rows.index([x.lon, x.lat]) for x in unsure]
@@ -807,27 +753,3 @@ def test_the_example_samplers_pick_disagreements_and_unsure_open_places(syntheti
     gaps = np.hypot(*(xy[:, None] - xy[None]).transpose(2, 0, 1))[np.triu_indices(10, 1)]
     assert gaps.min() >= 14 * ctx.unit_m
     assert not set(at) & set(ctx.labels["row"])
-
-
-def test_the_example_judge_picks_the_cells_it_names(tmp_path, world, monkeypatch):
-    import json
-
-    from dira import loop
-    from dira.label import picks_of
-    from tests.fixtures.fake_cli import install
-    from tests.fixtures.synthetic_run import make_run
-
-    hint = "find water by the road"
-    ask = {"tasks": [{"view": 1, "cell": "B2", "hint": hint}]}
-    install(tmp_path, monkeypatch.setenv, FAKE_ASK=json.dumps(ask))
-    p = make_run(tmp_path, world, labelers=4)
-    samplers = [JudgeSampler(every=1, views=2), *p.pipeline.samplers[1:]]
-    monkeypatch.setattr(p.pipeline, "samplers", samplers)
-    log = loop.run(p, 2)
-    assert "JudgeSampler" not in log[0]["sample"]["by_sampler"]
-    assert log[1]["sample"]["by_sampler"]["JudgeSampler"] == 1
-    assert (p.it_dir(1) / "judge_views.png").exists()
-    [judged] = [x for x in picks_of(p, 1) if x.hint == hint]
-    assert judged.buffer and judged.buffer < max(np.diff(p.pipeline.region.bounds[::2]))
-    jobs = sorted((p.it_dir(1) / "runs" / "label").glob("j*"))
-    assert sum(hint in (d / "prompt.md").read_text() for d in jobs) == 1

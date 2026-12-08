@@ -3,11 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
-import numpy as np
-
-from dira_examples.raster import RasterDataset
+from parts.raster import RasterDataset
 
 S2 = {
     "b01": "coastal aerosol 443 nm (60 m)",
@@ -42,26 +38,3 @@ class Sentinel2(RasterDataset):
     scale = dict.fromkeys(S2_REFLECTANCE, 1e-4)
     nodata = 0
     blurb = "Sentinel-2 L2A surface reflectance (0 to 1), 10 m."
-
-
-class Sentinel1(RasterDataset):
-    name = "sentinel1"
-    all_bands = {
-        "vv": "VV backscatter, dB",
-        "vh": "VH backscatter, dB",
-        "hh": "HH backscatter, dB",
-        "hv": "HV backscatter, dB",
-    }
-    aliases = {"gamma0_vv": "vv", "gamma0_vh": "vh", "sigma0_vv": "vv", "sigma0_vh": "vh"}
-    blurb = (
-        "Sentinel-1 RTC backscatter in dB (VV, VH), 10 m: water and smooth ground dark, "
-        "built-up and rough surfaces bright."
-    )
-
-    def planes(self, arr: np.ndarray, positions: Sequence[int] | None = None) -> np.ndarray:
-        out = super().planes(arr, positions)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            np.log10(out, out=out)
-        out *= 10.0
-        out[~np.isfinite(out)] = np.nan
-        return out

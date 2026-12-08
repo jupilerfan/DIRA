@@ -46,7 +46,7 @@ Where to start reading:
 | Parts users write | `dira/core.py`, `dira/dataset.py`, `dira/samplers/__init__.py` |
 | The loop | `dira/loop.py` (sample, label, train), `dira/label.py` and `dira/agents/` (labeler jobs), `dira/read.py` and `dira/labels.py` (the labelers' read and draw tools), `dira/train.py` |
 | Runs and reports | `dira/run.py`, `dira/labels.py` (labels.parquet), `dira/runctl.py` (status), `dira/proc.py` (locks and processes on each OS), `dira/export.py` |
-| Examples and tests | `examples/` (copied by users, not installed), `tests/` (`tests/fixtures/fake_cli.py` stands in for every coding CLI), `e2e/` |
+| Examples and tests | `examples/` (copied by users, not installed), `tests/` (`tests/fixtures/fake_cli.py` stands in for every coding CLI) |
 
 ## Try your change on a real run
 
@@ -61,24 +61,12 @@ claude mcp add --scope user dira -e PYTHONPATH=/path/to/DIRA/examples -- /path/t
 
 Use `copilot mcp add` or `codex mcp add` the same way. Then ask your assistant to map some
 imagery.
-### End-to-end cases on real imagery
 
-`e2e/` runs the whole loop on a fixed box of real imagery and scores the map against truth the
-labelers never see. `chesapeake` maps a 2 km box of 1 m NAIP into 5 land-cover classes; `cdl` maps
-a 5 km box of Sentinel-2 composites over Iowa into corn, soybean and other. Each run fetches its
-own data from the research team's staged cases, so it needs the blob folder and a read SAS:
+### The paper examples
 
-```sh
-export DIRA_E2E_BLOB=<staged cases folder URL> DIRA_E2E_SAS=<read SAS>
-.venv/bin/python -m e2e.run chesapeake                  # Copilot, Haiku 5.5 at medium effort
-.venv/bin/python -m e2e.run cdl --fake                  # the tests' fake CLI: free, checks plumbing
-```
+`examples/run.py` runs one use case of the DIRA paper on real imagery, in light mode, and reports
+its score next to the paper's. See [examples/README.md](examples/README.md).
 
-Each run has 12 labelers for 3 iterations, takes about 2 minutes, and writes
-`e2e-out/<case>-<seed>/report/`: `summary.md` (labeling accuracy, map F1, latency, errors),
-`summary.json` (also every job and tool call) and `<case>-overlay.png`. It fails when the run
-crashes, a job fails, an output is missing, or, with the default settings, labeling accuracy or
-map macro-F1 falls under the case's `floors` in `e2e/cases.py`.
 ## Pull requests
 
 - **Keep each PR small, one idea per PR.** Small PRs get reviewed and merged quickly.
@@ -92,7 +80,7 @@ map macro-F1 falls under the case's `floors` in `e2e/cases.py`.
   Python 3.12, 3.13 and 3.14, plus macOS on 3.12. Pushes to `main`, weekly runs (Monday 04:00 UTC)
   and manual runs ("Run workflow" on any branch) check all three OSes on all three Python versions.
   Each check job runs `tools/checks.py verify`, then tests the installed wheel outside the checkout
-  with `tools/wheel_smoke.py`. Run the e2e cases when you change labeling, the loop or the MCP
+  with `tools/wheel_smoke.py`. Run an example when you change labeling, the loop or the MCP
   tools.
 - **Changing dependencies?** Edit `pyproject.toml`, run `uv lock`, then run `make requirements` to
   update `requirements.txt` and `THIRD_PARTY_NOTICES.md`. If your machine can't reach PyPI, say so

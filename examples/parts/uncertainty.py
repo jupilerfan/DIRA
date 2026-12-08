@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import zip_longest
 
 import numpy as np
@@ -12,10 +13,14 @@ from dira.samplers import Pick, SampleContext, open_rows, random_picks, scores
 
 
 class UncertaintySampler(Sampler):
-    def __init__(self, min_sep_units: float = 14):
+    def __init__(self, hint: str = "", min_sep_units: float = 14):
+        self.hint = hint
         self.min_sep_units = min_sep_units
 
     def pick(self, ctx: SampleContext, n: int) -> list[Pick]:
+        return [replace(p, hint=self.hint) for p in self._pick(ctx, n)]
+
+    def _pick(self, ctx: SampleContext, n: int) -> list[Pick]:
         if ctx.predicted_probs is None:
             return random_picks(ctx, n)
         rows = open_rows(ctx)

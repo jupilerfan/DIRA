@@ -24,15 +24,11 @@ outside this repository.
 - Imagery: USDA National Agriculture Imagery Program (NAIP), Talbot County, Maryland, 2013. Public
   domain.
 
-## Data that the e2e cases read
+## Data that the examples read
 
-The repository holds no imagery or labels for these cases. `e2e/fetch.py` reads them at run time.
-
-- `chesapeake`: USDA NAIP imagery (public domain) and the 1 m land cover of the Chesapeake
-  Conservancy Conservation Innovation Center, as published on
-  [LILA](https://lila.science/datasets/chesapeakelandcover). Follow its terms there.
-- `cdl`: Sentinel-2 composites, which contain modified Copernicus Sentinel data 2025, and the USDA
-  NASS Cropland Data Layer (public domain).
+`examples/run.py` downloads the data of the examples at run time from
+`https://opendata.aiforgood.ai/dira/examples/v1/`. Their sources, licenses and notices are in
+[examples/LICENSES.md](examples/LICENSES.md) and in the `LICENSE.md` of each zip.
 
 ## Services and dependencies
 

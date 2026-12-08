@@ -282,7 +282,7 @@ def test_projected_imagery_lands_where_the_labeler_draws(
     synthetic_run, tmp_path, region_epsg, primary_epsg, rotation
 ):
     import rasterio
-    from dira_examples import raster
+    from parts import raster
     from rasterio import Affine
     from rasterio.enums import Resampling
     from rasterio.warp import transform as warp

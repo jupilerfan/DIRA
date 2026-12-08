@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "dira"
-CHECK_PATHS = [PACKAGE, "tests", "e2e", "examples", "scripts", "tools"]
+CHECK_PATHS = [PACKAGE, "tests", "examples", "scripts", "tools"]
 UV_RUN = ["uv", "run"]
 HEADER = "Copyright (c) Microsoft Corporation"
 REQUIREMENTS = [

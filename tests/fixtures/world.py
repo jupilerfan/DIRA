@@ -15,7 +15,28 @@ COLORS = ["#1f77b4", "#2ca02c", "#bcbd22", "#7f7f7f"]
 HUES = np.array([[40, 90, 200], [40, 160, 60], [200, 190, 80], [150, 150, 150]], dtype=np.float32)
 PX = 4
 UNIT_M = 10.0
-PIPELINE = (Path(__file__).resolve().parents[2] / "examples/pipelines/geotiff.py").read_text()
+PIPELINE = """from parts.pixels import PixelStatsEncoder
+from parts.raster import RasterDataset
+from parts.trainers import RandomForestTrainer
+from parts.uncertainty import UncertaintySampler
+
+from dira import Pipeline
+
+
+def build(cfg):
+    p = cfg["project"]
+    data = RasterDataset(cfg.image, description=p.get("description", ""), cache_dir=cfg.cache_dir)
+    return Pipeline(
+        name=cfg.name,
+        classes=list(p["classes"]),
+        colors=list(p.get("colors", [])),
+        datasets=[data],
+        encoder=PixelStatsEncoder(data, pixel_m=p["unit_m"]),
+        region=cfg.region,
+        trainer=RandomForestTrainer(p["classes"]),
+        samplers=[UncertaintySampler()],
+    )
+"""
 DESCRIPTION = "Synthetic color image: four smooth land-cover regions whose hue follows the class."
 
 

@@ -242,9 +242,11 @@ Copilot jobs use a scratch `COPILOT_HOME` when DIRA can carry over your sign-in:
 your Copilot `config.json`, passed only through the environment. Codespaces' injected
 `GITHUB_TOKEN` ranks below your stored sign-in. If neither is available, jobs keep your
 configured Copilot home, which can load your personal hooks, plugins and MCP servers. On macOS,
-Copilot keeps its sign-in in the keychain, so this is the usual case there. Set
-`COPILOT_GITHUB_TOKEN` to keep jobs isolated. DIRA deletes scratch homes after each job. Claude
-Code jobs load your Claude Code settings, hooks and plugins unless `ANTHROPIC_API_KEY` is set.
+Copilot keeps its sign-in in the keychain, so this is the usual case there. Set `GH_TOKEN` to
+keep jobs isolated: Copilot CLI does not pass `COPILOT_GITHUB_TOKEN` or `GITHUB_TOKEN` to the MCP
+servers it starts, so `dira serve` never sees them. DIRA deletes scratch homes after each job.
+Claude Code jobs load your Claude Code settings, hooks and plugins unless `ANTHROPIC_API_KEY` is
+set.
 
 ### Run DIRA in a sandbox
 

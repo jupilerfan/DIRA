@@ -195,11 +195,21 @@ def test_each_cli_runs_jobs_with_only_read_and_draw(tmp_path, world, monkeypatch
         assert (res["cost_usd"] is not None) == want.priced
 
 
+GH = "https://github.com:"
+
+
 @pytest.mark.parametrize(
     "env, tokens, scratch, token",
     [
-        pytest.param({}, {"octo": "mine"}, True, "mine", id="selected-account"),
-        pytest.param({}, {"other": "theirs"}, False, None, id="other-account"),
+        pytest.param(
+            {}, {"copilotTokens": {GH + "octo": "mine"}}, True, "mine", id="selected-account"
+        ),
+        pytest.param(
+            {}, {"authTokens": {GH + "octo": {"token": "mine"}}}, True, "mine", id="auth-tokens"
+        ),
+        pytest.param(
+            {}, {"copilotTokens": {GH + "other": "theirs"}}, False, None, id="other-account"
+        ),
         pytest.param(
             {"CODESPACES": "true", "GITHUB_TOKEN": "injected"}, {}, False, None, id="codespaces"
         ),
@@ -215,7 +225,7 @@ def test_copilot_jobs_sign_in_only_as_the_selected_account(
         json.dumps(
             {
                 "lastLoggedInUser": {"host": "https://github.com", "login": "octo"},
-                "copilotTokens": {f"https://github.com:{k}": v for k, v in tokens.items()},
+                **tokens,
             }
         )
     )

@@ -177,7 +177,7 @@ def setup(
             "resumes it, setup(name=...) starts a new run"
         )
     if not cfg.pipeline_path.exists():
-        todo = "write dira/pipeline.py (see dira://contracts), then check()"
+        todo = "write dira/pipeline.py (see contracts()), then check()"
     else:
         todo = "check()"
     return {"warnings": warnings, "next": todo}

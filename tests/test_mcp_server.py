@@ -17,7 +17,7 @@ from tests.fixtures.fake_cli import install
 from tests.fixtures.parts import PIPELINE, World, region_of
 from tests.fixtures.synthetic_run import ADVANCED
 
-TOOLS = ["check", "inspect", "run", "setup", "status", "stop"]
+TOOLS = ["check", "contracts", "inspect", "run", "setup", "status", "stop"]
 
 
 def test_setup_requires_a_complete_region_without_saving_partial_changes(
@@ -60,6 +60,11 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
                 out["resources"] = [str(r.uri) for r in (await s.list_resources()).resources]
                 contracts = await s.read_resource("dira://contracts")
                 out["contracts"] = getattr(contracts.contents[0], "text", "")
+                for more in (False, True):
+                    res = await s.call_tool("contracts", {"more": more})
+                    out[f"contracts_tool_{more}"] = getattr(res.content[0], "text", "")
+                more_res = await s.read_resource("dira://contracts/more")
+                out["contracts_more"] = getattr(more_res.contents[0], "text", "")
                 prompt = await s.get_prompt("map", {"imagery": str(world)})
                 out["prompt"] = getattr(prompt.messages[0].content, "text", "")
 
@@ -102,6 +107,8 @@ def test_tools_end_to_end(tmp_path, world, monkeypatch):
     assert out["resources"] == ["dira://contracts", "dira://contracts/more"]
     assert "## Sampler" in out["contracts"] and "two tools, `read`\nand `draw`" in out["contracts"]
     assert "def fit(self, labels, encoder)" in out["contracts"]
+    assert out["contracts_tool_False"] == out["contracts"]
+    assert out["contracts_tool_True"] == out["contracts_more"]
     assert (
         out["prompt"].startswith(f"Map {world} with DIRA.") and "catch-all class" in out["prompt"]
     )

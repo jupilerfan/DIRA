@@ -79,10 +79,12 @@ For coding CLIs that have no `mcp add`, paste this into its MCP configuration:
 Check that your agent reaches the server before you start a run. Open a new agent session in
 your project folder and ask:
 
-> Read `dira://contracts` from the DIRA server and show me the Dataset's `read` signature.
+> Call the DIRA server's `contracts` tool and show me the Dataset's `read` signature. Do not
+> use the shell.
 
 If the connection is working, the agent will return a signature containing `box`, `bands`,
-and `dates`. Otherwise, confirm that the registered `dira` executable runs in the same shell
+and `dates`. If the agent says it has no DIRA tools, or answers by running `dira` in a shell,
+confirm that the registered `dira` executable runs in the same shell
 environment from which you launch the agent.
 
 ## Map your own imagery
@@ -160,7 +162,8 @@ classes, a building map swaps the Dataset and Encoder for aerial photos, and thr
 tasks drop the Encoder and Trainer and label fixed sites. Each example runs with one command and
 reports its score next to the paper's.
 
-For the exact Python interfaces, ask your agent to read `dira://contracts`. If your custom
+For the exact Python interfaces, ask your agent to call DIRA's `contracts` tool (also served as
+the `dira://contracts` resource for agents that read MCP resources). If your custom
 pipeline imports additional libraries, install them into the same Python environment that runs
 `dira serve`.
 

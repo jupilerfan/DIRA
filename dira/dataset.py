@@ -75,10 +75,11 @@ class Dataset(ABC):
       steps' indices and raises the error an agent should read when nothing matches.
       Supply both `width` and `height` for an exact north-up output grid in `box.crs`,
       spanning `box.bounds`, with that many columns and rows. Reject just one dimension.
-      Images request 448 pixels on the longest edge. Use windows, overviews or a bounded warp,
-      never a full native-resolution array followed by resizing; read the overview level suited
-      to the requested grid. Categorical bands must use category-preserving sampling, not
-      averaging. Omit both dimensions for native samples inside the box: tables average them.
+      Images request 448 pixels on the longest edge, or `[labeler] image_px` when set. Use
+      windows, overviews or a bounded warp, never a full native-resolution array followed by
+      resizing; read the overview level suited to the requested grid. Categorical bands must
+      use category-preserving sampling, not averaging. Omit both dimensions for native samples
+      inside the box: tables average them.
     - `dates() -> list[str]`: the date labels the dataset holds, oldest first; `[]` for
       static data (the default). The `read` tool offers dates and date statistics only when a
       dataset has some.

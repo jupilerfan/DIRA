@@ -189,12 +189,18 @@ labeler_model = "gpt-6-astra"
 [labeler]
 capabilities = ["web"]          # the default: web search and fetch; [] turns it off
 image_budget = 40               # the most images a labeler may view per task
+image_px = 448                  # the longest side of each image, in pixels (64 to 2048)
 ```
 
 Without `image_budget`, labelers can view any number of images. With it, each labeler's prompt
 states the budget, every image `read` returns counts toward it, and `read` refuses further images
 once it's used up. Tables, the labels listing and `draw` don't count. `setup` doesn't save
 `image_budget`: add it to `dira/config.toml` yourself.
+
+`image_px` sets the size of the images labelers see, 448 pixels by default. Some models, such as
+Mistral, Gemini and Qwen, give image coordinates on a 0 to 1000 scale whatever the image size;
+`image_px = 1000` lets them point at pixels in their own scale. Larger images cost more tokens.
+Add it to `dira/config.toml` yourself too.
 
 By default, a mapping run stops once less than 1% of the map changes for three consecutive
 iterations, when the Samplers return no further locations, or when `max_iters` is reached.

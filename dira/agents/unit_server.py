@@ -73,6 +73,7 @@ def job_tools(run, run_dir: Path) -> dict:
         committed=committed,
         own=own,
         images_left=run.settings["image_budget"],
+        image_px=run.settings.get("image_px", read.OUT_PX),
     )
     fns = {
         "read": read.tool(job, pipeline.datasets),

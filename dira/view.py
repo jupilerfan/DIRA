@@ -17,17 +17,18 @@ from dira.layout import Box, transformer
 @dataclass(frozen=True)
 class View:
     box: Box
+    px: int = render.OUT_PX
 
     @classmethod
-    def at(cls, crs, lon: float, lat: float, width_m: float) -> View:
-        return cls(box_at(crs, lon, lat, width_m))
+    def at(cls, crs, lon: float, lat: float, width_m: float, px: int = render.OUT_PX) -> View:
+        return cls(box_at(crs, lon, lat, width_m), px)
 
     @classmethod
-    def of(cls, crs, view) -> View:
+    def of(cls, crs, view, px: int = render.OUT_PX) -> View:
         if not isinstance(view, (list, tuple)) or len(view) != 4:
             raise ValueError("view is [west, south, east, north] in degrees")
         bounds = transformer("EPSG:4326", crs).transform_bounds(*[float(v) for v in view])
-        return cls(Box(crs, bounds))
+        return cls(Box(crs, bounds), px)
 
     @property
     def crs(self):
@@ -35,7 +36,7 @@ class View:
 
     def size(self) -> tuple[int, int]:
         west, south, east, north = self.box.bounds
-        return render.size_for(east - west, north - south)
+        return render.size_for(east - west, north - south, self.px)
 
     def ground(self, x, y) -> tuple[float, float]:
         west, south, east, north = self.box.bounds
@@ -55,7 +56,8 @@ class View:
     def zoom(self, z) -> View:
         if not isinstance(z, (list, tuple)) or len(z) != 4 or not (z[0] < z[2] and z[1] < z[3]):
             raise ValueError("zoom is [left, top, right, bottom] in pixels of your view")
-        return View(Box(self.crs, (*self.ground(z[0], z[3]), *self.ground(z[2], z[1]))))
+        box = Box(self.crs, (*self.ground(z[0], z[3]), *self.ground(z[2], z[1])))
+        return View(box, self.px)
 
 
 def pick_square(lon: float, lat: float, unit_m: float, crs) -> Any:

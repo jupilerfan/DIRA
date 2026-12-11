@@ -199,7 +199,8 @@ once it's used up. Tables, the labels listing and `draw` don't count. `setup` do
 
 `image_px` sets the size of the images labelers see, 448 pixels by default. Some models, such as
 Mistral, Gemini and Qwen, give image coordinates on a 0 to 1000 scale whatever the image size;
-`image_px = 1000` lets them point at pixels in their own scale. Larger images cost more tokens.
+`image_px = 1000` makes a square view of one date 1000 by 1000 pixels, so they can point at pixels
+in their own scale. Larger images cost more tokens.
 Add it to `dira/config.toml` yourself too.
 
 By default, a mapping run stops once less than 1% of the map changes for three consecutive

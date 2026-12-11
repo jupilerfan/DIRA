@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.env
+.venv
+.DS_Store
+.claude/settings.local.json
+/dira-demo/
+/examples-out/
+
+# Local decks and talk materials
+presentation/
+.cache/

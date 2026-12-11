@@ -1,0 +1,40 @@
+# Copyright (c) Microsoft Corporation. All rights reserved.
+# Licensed under the MIT License.
+
+from __future__ import annotations
+
+from parts.raster import RasterDataset
+
+S2 = {
+    "b01": "coastal aerosol 443 nm (60 m)",
+    "b02": "blue 490 nm",
+    "b03": "green 560 nm",
+    "b04": "red 665 nm",
+    "b05": "red edge 705 nm (20 m)",
+    "b06": "red edge 740 nm (20 m)",
+    "b07": "red edge 783 nm (20 m)",
+    "b08": "NIR 842 nm",
+    "b8a": "narrow NIR 865 nm (20 m)",
+    "b09": "water vapor 945 nm (60 m)",
+    "b11": "SWIR 1610 nm (20 m)",
+    "b12": "SWIR 2190 nm (20 m)",
+    "scl": "scene classification codes (not scaled)",
+}
+S2_REFLECTANCE = tuple(b for b in S2 if b != "scl")
+
+
+class Sentinel2(RasterDataset):
+    name = "sentinel2"
+    all_bands = S2
+    aliases = {f"b{i}": f"b0{i}" for i in range(1, 10)} | {
+        "blue": "b02",
+        "green": "b03",
+        "red": "b04",
+        "nir": "b08",
+        "swir1": "b11",
+        "swir2": "b12",
+    }
+    color = ("b04", "b03", "b02")
+    scale = dict.fromkeys(S2_REFLECTANCE, 1e-4)
+    nodata = 0
+    blurb = "Sentinel-2 L2A surface reflectance (0 to 1), 10 m."

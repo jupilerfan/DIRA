@@ -19,7 +19,7 @@ from dira.job import Job
 from dira.layout import Box, transformer
 from dira.samplers import Pick
 from tests.fixtures import call, center_pick, is_red, job_dir, png_array, serve
-from tests.fixtures.synthetic_run import label_rows
+from tests.fixtures.synthetic_run import label_rows, make_run
 
 CRS = "EPSG:32615"
 WIDE = Box(CRS, (440000.0, 4650000.0, 442000.0, 4651000.0))
@@ -272,6 +272,37 @@ def test_an_image_budget_counts_images_only_and_holds_under_concurrent_reads(syn
     log = read_jsonl(d / "tools.jsonl")
     assert sum(r["n_images"] for r in log) == 3
     assert [r["ok"] for r in log if r["tool"] == "read"].count(False) == 2
+
+
+def test_image_px_sizes_every_view_and_maps_draws_through_it(tmp_path, world):
+    for bad in (32, 4096, "1000"):
+        with pytest.raises(ValueError, match="image_px must be an integer from 64 to 2048"):
+            make_run(tmp_path / str(bad), world, labeler={"image_px": bad})
+    p = make_run(tmp_path, world, labeler={"image_px": 1000})
+    pick = center_pick(p)
+    use, env, d = _session(p, pick)
+
+    async def listed(s):
+        return {t.name: t for t in (await s.list_tools()).tools}
+
+    doc = call(env, listed)["read"].description
+    assert "an image (1000 px)" in doc and "[250, 250, 750, 750] zooms in" in doc
+
+    first = use("read")
+    assert _text(first).startswith("image · true color · 1000 x 1000 px · 200 x 200 m")
+    assert "Your pick (red square) is at x 500, y 500." in _text(first)
+    (img,) = _images(first)
+    ys, xs = is_red(img).nonzero()
+    assert img.shape == (1000, 1000, 3) and abs(xs.mean() - 500) < 3 and abs(ys.mean() - 500) < 3
+
+    zoomed = _text(use("read", zoom=[250, 250, 750, 750]))
+    assert zoomed.startswith("image · true color · 1000 x 1000 px · 100 x 100 m")
+    assert "Your pick (red square) is at x 500, y 500." in zoomed
+    res = use("draw", labels=[{"shape": [1500, 40], "label": "water"}])
+    assert res.is_error and "outside your view: x 0 to 1000" in _text(res)
+    assert not use("draw", labels=[{"shape": [500, 500], "label": "water"}]).is_error
+    (drawn,) = lab.load(d / lab.FILE)["geometry"]
+    assert drawn.equals_exact(Point(pick.lon, pick.lat), 1e-7)
 
 
 @pytest.mark.parametrize(

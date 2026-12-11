@@ -256,6 +256,7 @@ def settings_for(cfg: Config) -> dict[str, Any]:
     from dira.agents import runners
     from dira.agents.prompts import ROLES
     from dira.agents.runners import EFFORTS
+    from dira.render import OUT_PX
 
     p, r = cfg.project, cfg["runner"]
     labelers, iters = int(p["labelers"]), int(p["max_iters"])
@@ -283,6 +284,7 @@ def settings_for(cfg: Config) -> dict[str, Any]:
             for role, caps in ROLES.items()
         },
         "image_budget": cfg["labeler"].get("image_budget"),
+        "image_px": cfg["labeler"].get("image_px", OUT_PX),
         "timeout_s": 600,
         "seed": 0,
         "early_stop": True,
@@ -296,6 +298,9 @@ def settings_for(cfg: Config) -> dict[str, Any]:
     budget = settings["image_budget"]
     if budget is not None and (type(budget) is not int or budget < 0):
         raise ValueError(f"[labeler] image_budget must be a nonnegative integer: {budget}")
+    px = settings["image_px"]
+    if type(px) is not int or not 64 <= px <= 2048:
+        raise ValueError(f"[labeler] image_px must be an integer from 64 to 2048: {px}")
     for role, known in ROLES.items():
         caps = settings[f"{role}_capabilities"]
         if not isinstance(caps, list) or not all(isinstance(c, str) and c in known for c in caps):

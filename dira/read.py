@@ -34,12 +34,14 @@ def width(buffer) -> float:
     return 2.0 * b
 
 
-def describe(datasets: Sequence[Dataset], unit_m: float, dates: dict[str, list[str]]) -> str:
+def describe(
+    datasets: Sequence[Dataset], unit_m: float, dates: dict[str, list[str]], px: int = OUT_PX
+) -> str:
     series = any(dates.values())
     ds = datasets[0]
     names = list(ds.bands)
     rgb = ", ".join(f'"{x}"' for x in (ds.color if len(ds.color) == 3 else names[:3]))
-    q = OUT_PX // 4
+    q = px // 4
     lines = ["Read imagery, or the labels, at a place or in your current view."]
     if len(datasets) > 1:
         lines.append("dataset: the one to read, by name; omit for the default. The datasets:")
@@ -51,10 +53,10 @@ def describe(datasets: Sequence[Dataset], unit_m: float, dates: dict[str, list[s
         "Where to read, one of:\n"
         f"- lon, lat: a table of every band, the mean over the {unit_m:g} m square there, with "
         'n_px, the count of valid pixels ("-" is cloud or no data).\n'
-        f"- lon, lat, buffer: an image ({OUT_PX} px) of the square from the place to buffer meters "
+        f"- lon, lat, buffer: an image ({px} px) of the square from the place to buffer meters "
         "on each side. It becomes your current view.\n"
         "- view=[west, south, east, north] in degrees: an image of that box; your new view.\n"
-        f"- zoom=[left, top, right, bottom] in pixels of your view: on a {OUT_PX} px view, "
+        f"- zoom=[left, top, right, bottom] in pixels of your view: on a {px} px view, "
         f"[{q}, {q}, {3 * q}, {3 * q}] zooms in, [{-2 * q}, {-2 * q}, {6 * q}, {6 * q}] zooms out, "
         f"[{2 * q}, 0, {6 * q}, {4 * q}] moves half a view east.\n"
         "- x, y: the table at that pixel of your view, from its top-left corner.\n"
@@ -282,7 +284,7 @@ def tool(job: Job, datasets: Sequence[Dataset]):
                 before = job.view
                 try:
                     if view is not None:
-                        job.view = View.of(job.crs, view)
+                        job.view = View.of(job.crs, view, job.image_px)
                     if zoom is not None:
                         job.view = job.current().zoom(zoom)
                     return listing(job)
@@ -307,9 +309,9 @@ def tool(job: Job, datasets: Sequence[Dataset]):
             before = job.view
             try:
                 if lon is not None:
-                    job.view = View.at(job.crs, *point(lon, lat), width(buffer))
+                    job.view = View.at(job.crs, *point(lon, lat), width(buffer), job.image_px)
                 elif view is not None:
-                    job.view = View.of(job.crs, view)
+                    job.view = View.of(job.crs, view, job.image_px)
                 if zoom is not None:
                     job.view = job.current().zoom(zoom)
                 out = image(job, d, bands, expression, period, overlay)
@@ -321,7 +323,7 @@ def tool(job: Job, datasets: Sequence[Dataset]):
                 out[0] += f"\nImages left: {job.images_left}."
             return out
 
-    read.__doc__ = describe(datasets, job.unit_m, dated)
+    read.__doc__ = describe(datasets, job.unit_m, dated, job.image_px)
     drop = set() if any(dated.values()) else {"period", "stat"}
     sig = inspect.signature(read)
     params = [p for n, p in sig.parameters.items() if n not in drop]

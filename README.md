@@ -1,4 +1,8 @@
-# DIRA
+# DIRA: AI agents for mapping satellite imagery
+
+[![arXiv](https://img.shields.io/badge/arXiv-2612.19155-b31b1b.svg)](https://arxiv.org/abs/2612.19155)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.12 to 3.14](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg)](pyproject.toml)
 
 ![DIRA cover: a land-cover map of Kariobangi and Dandora, Nairobi, beside the aerial photo it came from.](docs/assets/dira-cover.png)
 *Dira* is Swahili for compass.
@@ -130,7 +134,8 @@ accumulated labels on the left and the predicted map on the right.
 
 ## How it works
 
-The figure below comes from the DIRA paper. The upper panel shows Labelers working in
+The figure below comes from the [DIRA paper](https://arxiv.org/abs/2612.19155).
+The upper panel shows Labelers working in
 parallel, the Trainer learning a map from their labels, and Samplers picking the next places.
 The lower panel follows one Labeler as it zooms in and checks a vegetation index before it
 decides whether a site is water. The paper's version also has search tasks and lets a Labeler
@@ -157,7 +162,8 @@ square each Labeler inspects, and use a Sampler that picks places without a map.
 
 Because these components are decoupled, you can change how imagery is read without changing
 how locations are sampled, and vice versa. The [examples](examples/README.md) show this on the
-use cases of the DIRA paper: six crop maps share one pipeline that only changes its imagery and
+use cases of the [DIRA paper](https://arxiv.org/abs/2612.19155):
+six crop maps share one pipeline that only changes its imagery and
 classes, a building map swaps the Dataset and Encoder for aerial photos, and three labeling
 tasks drop the Encoder and Trainer and label fixed sites. Each example runs with one command and
 reports its score next to the paper's.
@@ -277,6 +283,22 @@ Maintainers review every change before it reaches `main`. To install a version y
 reviewed, add its commit to the install command:
 `uv tool install --from git+https://github.com/microsoft/DIRA.git@<commit> dira-mcp`. Report
 security vulnerabilities as [SECURITY.md](SECURITY.md) describes.
+
+## Citation
+
+If you use DIRA in your research, please cite the paper:
+
+```bibtex
+@misc{zaytar2026dira,
+  title         = {DIRA: An Agentic Feedback Loop for Earth Mapping},
+  author        = {Akram Zaytar and Nils Lehmann and Caleb Robinson and Rohan Sawahn and Gilles Q. Hacheme and Andres Hernandez and Josef Wagner and Girmaw A. Tadesse and Anthony Ortiz and Rahul Dodhia and Inbal Becker-Reshef and Juan M. Lavista Ferres},
+  year          = {2026},
+  eprint        = {2612.19155},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  url           = {https://arxiv.org/abs/2612.19155}
+}
+```
 
 ## Contributing
 

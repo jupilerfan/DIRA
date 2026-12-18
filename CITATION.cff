@@ -1,0 +1,62 @@
+cff-version: 1.2.0
+message: "If you use DIRA, please cite the paper below."
+title: "DIRA: Distributed Imagery Reasoning Agents"
+license: MIT
+repository-code: "https://github.com/microsoft/DIRA"
+authors:
+  - given-names: Akram
+    family-names: Zaytar
+  - given-names: Nils
+    family-names: Lehmann
+  - given-names: Caleb
+    family-names: Robinson
+  - given-names: Rohan
+    family-names: Sawahn
+  - given-names: Gilles Q.
+    family-names: Hacheme
+  - given-names: Andres
+    family-names: Hernandez
+  - given-names: Josef
+    family-names: Wagner
+  - given-names: Girmaw A.
+    family-names: Tadesse
+  - given-names: Anthony
+    family-names: Ortiz
+  - given-names: Rahul
+    family-names: Dodhia
+  - given-names: Inbal
+    family-names: Becker-Reshef
+  - given-names: Juan M.
+    family-names: Lavista Ferres
+preferred-citation:
+  type: article
+  title: "DIRA: An Agentic Feedback Loop for Earth Mapping"
+  authors:
+    - given-names: Akram
+      family-names: Zaytar
+    - given-names: Nils
+      family-names: Lehmann
+    - given-names: Caleb
+      family-names: Robinson
+    - given-names: Rohan
+      family-names: Sawahn
+    - given-names: Gilles Q.
+      family-names: Hacheme
+    - given-names: Andres
+      family-names: Hernandez
+    - given-names: Josef
+      family-names: Wagner
+    - given-names: Girmaw A.
+      family-names: Tadesse
+    - given-names: Anthony
+      family-names: Ortiz
+    - given-names: Rahul
+      family-names: Dodhia
+    - given-names: Inbal
+      family-names: Becker-Reshef
+    - given-names: Juan M.
+      family-names: Lavista Ferres
+  year: 2026
+  journal: "arXiv preprint arXiv:2612.19155"
+  doi: "10.48550/arXiv.2612.19155"
+  url: "https://arxiv.org/abs/2612.19155"
